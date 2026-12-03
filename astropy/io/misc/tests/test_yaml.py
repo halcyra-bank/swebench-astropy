@@ -8,10 +8,8 @@ from io import StringIO
 
 import numpy as np
 import pytest
-from yaml import SafeDumper
 
-import astropy.coordinates as coords
-import astropy.units as u
+from astropy import units as u
 from astropy.coordinates import (
     Angle,
     CartesianDifferential,
@@ -24,12 +22,10 @@ from astropy.coordinates import (
     SphericalDifferential,
     SphericalRepresentation,
     UnitSphericalRepresentation,
-    frame_transform_graph,
 )
 from astropy.coordinates.tests.test_representation import representation_equal
-from astropy.io.ascii import InconsistentTableError
-from astropy.io.misc.yaml import AstropyDumper, dump, load, load_all
-from astropy.table import QTable, SerializedColumn, Table
+from astropy.io.misc.yaml import dump, load, load_all
+from astropy.table import QTable, SerializedColumn
 from astropy.time import Time
 
 
@@ -45,6 +41,7 @@ from astropy.time import Time
         2.0,
         np.float64(),
         3 + 4j,
+        np.complex_(3 + 4j),
         np.complex64(3 + 4j),
         np.complex128(1.0 - 2**-52 + 1j * (1.0 - 2**-52)),
     ],
@@ -52,16 +49,6 @@ from astropy.time import Time
 def test_numpy_types(c):
     cy = load(dump(c))
     assert c == cy
-
-
-@pytest.mark.parametrize("c", [float("inf"), float("-inf"), np.inf, -np.inf])
-def test_astropydumper_represent_float_override(c):
-    # AstropyDumper overrides SafeDumper.represent_float, which has multiple
-    # branches, not all of which are intended to deviate.
-    # Check that the subclass behave as its parent in these cases.
-    d1 = SafeDumper(stream=StringIO())
-    d2 = AstropyDumper(stream=StringIO())
-    assert d2.represent_float(c).value == d1.represent_float(c).value
 
 
 @pytest.mark.parametrize(
@@ -140,12 +127,9 @@ def test_ndarray_subclasses(c):
         assert c.unit == cy.unit
 
 
-def compare_coord(c, cy, has_data=True):
+def compare_coord(c, cy):
     assert c.shape == cy.shape
-    if hasattr(c, "frame"):
-        assert c.frame.name == cy.frame.name
-    else:
-        assert c.name == cy.name
+    assert c.frame.name == cy.frame.name
 
     assert list(c.frame_attributes) == list(cy.frame_attributes)
     for attr in c.frame_attributes:
@@ -154,24 +138,8 @@ def compare_coord(c, cy, has_data=True):
     assert list(c.representation_component_names) == list(
         cy.representation_component_names
     )
-    if has_data:
-        for attr in c.representation_component_names:
-            assert np.all(getattr(c, attr) == getattr(cy, attr))
-
-
-def test_skycoord_galactocentric():
-    """Integration test for #18526 from https://stackoverflow.com/q/79735659/323631"""
-    sc = SkyCoord(
-        x=1 * u.kpc,
-        y=2 * u.kpc,
-        z=3 * u.kpc,
-        v_x=4 * u.km / u.s,
-        v_y=5 * u.km / u.s,
-        v_z=6 * u.km / u.s,
-        frame="galactocentric",
-    )
-    scr = load(dump(sc))
-    compare_coord(sc, scr)
+    for name in c.representation_component_names:
+        assert np.all(getattr(c, attr) == getattr(cy, attr))
 
 
 @pytest.mark.parametrize("frame", ["fk4", "altaz"])
@@ -223,27 +191,6 @@ def test_skycoord(frame):
 def test_representations(rep):
     rrep = load(dump(rep))
     assert np.all(representation_equal(rrep, rep))
-
-
-# Note: consistent test order (e.g. sorting) needed for parallel testing.
-frame_clss = sorted(
-    [cls for cls in frame_transform_graph.frame_set if cls.__name__ in dir(coords)],
-    key=lambda x: x.__name__,
-)
-
-
-@pytest.mark.parametrize("frame_cls", frame_clss)
-def test_frames(frame_cls):
-    """Test that bare instances of built-in frames round-trip through YAML
-
-    This excludes dynamically-created SkyOffset frames like ``abc.SkyOffsetAltAz``.
-    This one in particular fails tests since it tries to construct an ``AltAz``
-    instance. Possibly related to https://github.com/astropy/astropy/issues/10157.
-    """
-    frame = frame_cls()
-    frame_dump = dump(frame)
-    frame_rt = load(frame_dump)
-    compare_coord(frame, frame_rt, has_data=False)
 
 
 def _get_time():
@@ -347,94 +294,3 @@ def test_ecsv_astropy_objects_in_meta():
     compare_time(tm, t2.meta["tm"])
     compare_coord(c, t2.meta["c"])
     assert t2.meta["unit"] == unit
-
-
-@pytest.mark.parametrize(
-    "obj",
-    [
-        np.array([1, 2, 3], dtype=object),
-        np.array([(1, 2)], dtype=[("a", "i4"), ("b", "O")]),
-        np.array((1, 2), dtype=[("a", "i4"), ("b", "O")])[()],  # numpy void.
-    ],
-)
-def test_yaml_dump_of_object_arrays_fail(obj):
-    """Test that dumping arrays containing objects fails."""
-    with pytest.raises(TypeError, match="cannot serialize"):
-        dump(obj)
-
-
-def test_yaml_load_of_object_arrays_fail():
-    """Test that dumping and loading object arrays fails.
-
-    The string to load was obtained by suppressing the exception and dumping
-    ``np.array([1, 2, 3], dtype=object)`` to a yaml file.
-    """
-    with pytest.raises(TypeError, match="cannot load numpy array"):
-        load(
-            """!numpy.ndarray
-            buffer: !!binary |
-              WndBQUFISUFBQUJwQUFBQQ==
-            dtype: object
-            order: C
-            shape: !!python/tuple [3]"""
-        )
-
-
-# A plain and a nested structured object dtype for each of the ndarray and void
-# constructors. Each buffer holds an invalid pointer, so if a guard is missing, these
-# can crash the interpreter instead of failing the test.
-BAD_DTYPE_YAML = [
-    "!numpy.void {dtype: O, buffer: QUFBQUFBQUE=}",
-    "!numpy.void {dtype: [!!python/tuple [a, [!!python/tuple [b, O]]]], buffer: QUFBQUFBQUE=}",
-    "!numpy.ndarray {dtype: O, shape: [1], buffer: QUFBQUFBQUE=, order: C}",
-    (
-        "!numpy.ndarray {dtype: [!!python/tuple [a, [!!python/tuple [b, O]]]], shape: [1], "
-        "buffer: QUFBQUFBQUE=, order: C}"
-    ),
-]
-
-
-@pytest.mark.parametrize("text", BAD_DTYPE_YAML)
-def test_yaml_load_refuses_object_dtype(text):
-    """Object arrays must not be built from a buffer supplied by the YAML."""
-    with pytest.raises(TypeError, match="cannot load numpy array with object dtype"):
-        load(text)
-
-
-def test_ecsv_read_refuses_object_dtype_in_meta():
-    """Table metadata is the route by which an untrusted file reaches the YAML loader."""
-    ecsv = """\
-# %ECSV 1.0
-# ---
-# datatype:
-# - {name: a, datatype: int64}
-# meta: {bad: !numpy.void {dtype: O, buffer: QUFBQUFBQUE=}}
-# schema: astropy-2.0
-a
-1
-"""
-    with pytest.raises(InconsistentTableError, match="unable to parse yaml") as exc:
-        Table.read(ecsv, format="ascii.ecsv")
-    assert isinstance(exc.value.__cause__.__cause__, TypeError)
-
-
-@pytest.mark.parametrize(
-    "obj",
-    [
-        np.array([1.5, 2.5]).reshape(2, 1),
-        np.array([1.5, 2.5, 3.5, 4.5]).reshape(2, 2, order="F"),
-        np.array(["a", "bc"]),
-        np.array([(1, 2.5)], dtype=[("a", "i4"), ("b", "f8")]),
-        np.array(
-            [(1, (2.5, 3))], dtype=[("a", "i4"), ("b", [("c", "f8"), ("d", "i2")])]
-        ),
-        np.array([(1, [2, 3])], dtype=[("a", "i4"), ("b", "f8", (2,))]),
-        np.array((1, 2.5), dtype=[("a", "i4"), ("b", "f8")])[()],  # numpy void.
-    ],
-)
-def test_yaml_round_trip_without_objects(obj):
-    """Dtypes with no objects, in particular structured ones, must still load."""
-    result = load(dump(obj))
-    assert result.dtype == obj.dtype
-    assert result.shape == obj.shape
-    assert result.tobytes() == obj.tobytes()

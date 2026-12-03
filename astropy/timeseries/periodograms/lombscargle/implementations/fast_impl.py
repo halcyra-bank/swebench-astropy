@@ -3,7 +3,7 @@ import numpy as np
 from .utils import trig_sum
 
 
-def lombscargle_fast(  # ruff: ignore[PLR0917]
+def lombscargle_fast(
     t,
     y,
     dy,
@@ -15,23 +15,21 @@ def lombscargle_fast(  # ruff: ignore[PLR0917]
     normalization="standard",
     use_fft=True,
     trig_sum_kwds=None,
-    *,
-    algorithm="lra",
 ):
     """Fast Lomb-Scargle Periodogram.
 
-    This implements the Press & Rybicki [1]_ or Low Rank Approximation [4]_ method for fast O[N log(N)]
+    This implements the Press & Rybicki method [1]_ for fast O[N log(N)]
     Lomb-Scargle periodograms.
 
     Parameters
     ----------
     t, y, dy : array-like
-        Times, values, and errors of the data points. These should be
+        times, values, and errors of the data points. These should be
         broadcastable to the same shape. None should be `~astropy.units.Quantity`.
     f0, df, Nf : (float, float, int)
-        Parameters describing the frequency grid, f = f0 + df * arange(Nf).
+        parameters describing the frequency grid, f = f0 + df * arange(Nf).
     center_data : bool (default=True)
-        Specify whether to subtract the mean of the data before the fit.
+        Specify whether to subtract the mean of the data before the fit
     fit_mean : bool (default=True)
         If True, then compute the floating-mean periodogram; i.e. let the mean
         vary with the fit.
@@ -40,18 +38,11 @@ def lombscargle_fast(  # ruff: ignore[PLR0917]
         Options are 'standard', 'model', 'log', or 'psd'.
     use_fft : bool (default=True)
         If True, then use the Press & Rybicki O[NlogN] algorithm to compute
-        the result. Otherwise, use a slower O[N^2] algorithm.
+        the result. Otherwise, use a slower O[N^2] algorithm
     trig_sum_kwds : dict or None, optional
-        Extra keyword arguments to pass to the ``trig_sum`` utility.
-        Options are ``oversampling``, ``Mfft`` and ``eps``. See documentation
+        extra keyword arguments to pass to the ``trig_sum`` utility.
+        Options are ``oversampling`` and ``Mfft``. See documentation
         of ``trig_sum`` for details.
-    algorithm : 'lra' (default), or 'fasper'
-        This option is ignored if use_fft is False.
-        Specify the approximation used to approximate the NUDFT of type 1. If the value is not valid falls back to the default option.
-        Supported options are:
-
-        - 'fasper': use Press & Rybicki's piecewise Lagrange polynomial extirpolation.
-        - 'lra': Use the more accurate (but slower) Low Rank Approximation by Ruiz-Antolin and Townsend. This is the default option.
 
     Returns
     -------
@@ -72,10 +63,6 @@ def lombscargle_fast(  # ruff: ignore[PLR0917]
         of unevenly sampled data". ApJ 1:338, p277, 1989
     .. [2] M. Zechmeister and M. Kurster, A&A 496, 577-584 (2009)
     .. [3] W. Press et al, Numerical Recipes in C (2002)
-    .. [4] Ruiz-Antolin, D. and Townsend, A. "A nonuniform fast Fourier transform based on low rank approximation". SIAM 40.1 (2018)
-
-    .. versionchanged:: 8.0
-        The default algorithm has been changed from 'fasper' to 'lra'
     """
     if dy is None:
         dy = 1
@@ -103,7 +90,7 @@ def lombscargle_fast(  # ruff: ignore[PLR0917]
 
     # set up arguments to trig_sum
     kwargs = dict.copy(trig_sum_kwds or {})
-    kwargs.update(f0=f0, df=df, use_fft=use_fft, N=Nf, algorithm=algorithm)
+    kwargs.update(f0=f0, df=df, use_fft=use_fft, N=Nf)
 
     # ----------------------------------------------------------------------
     # 1. compute functions of the time-shift tau at each frequency

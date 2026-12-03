@@ -1,6 +1,6 @@
 /*============================================================================
-  WCSLIB 8.10 - an implementation of the FITS WCS standard.
-  Copyright (C) 1995-2026, Mark Calabretta
+  WCSLIB 7.12 - an implementation of the FITS WCS standard.
+  Copyright (C) 1995-2022, Mark Calabretta
 
   This file is part of WCSLIB.
 
@@ -18,11 +18,11 @@
   along with WCSLIB.  If not, see http://www.gnu.org/licenses.
 
   Author: Mark Calabretta, Australia Telescope National Facility, CSIRO.
-  http://www.atnf.csiro.au/computing/software/wcs
-  $Id: wcsmath.h,v 8.10 2026/09/27 05:44:33 mcalabre Exp $
+  http://www.atnf.csiro.au/people/Mark.Calabretta
+  $Id: wcsmath.h,v 7.12 2022/09/09 04:57:58 mcalabre Exp $
 *=============================================================================
 *
-* WCSLIB 8.10 - C routines that implement the FITS World Coordinate System
+* WCSLIB 7.12 - C routines that implement the FITS World Coordinate System
 * (WCS) standard.  Refer to the README file provided with WCSLIB for an
 * overview of the library.
 *
@@ -57,10 +57,10 @@
 #endif
 
 #define PI 3.141592653589793238462643
-#define D2R (PI/180.0)
-#define R2D (180.0/PI)
+#define D2R PI/180.0
+#define R2D 180.0/PI
 #define SQRT2 1.4142135623730950488
-#define SQRT2INV (1.0/SQRT2)
+#define SQRT2INV 1.0/SQRT2
 
 #ifdef UNDEFINED
 #undef UNDEFINED

@@ -1,26 +1,34 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 import numbers
-import operator
-from functools import cached_property
 
 import numpy as np
 
-from astropy.units.core import CompositeUnit, Unit, dimensionless_unscaled
-from astropy.units.errors import UnitConversionError, UnitsError, UnitTypeError
-from astropy.units.quantity_helper.converters import check_output
-from astropy.units.quantity_helper.helpers import get_converter
+from astropy.units import (
+    CompositeUnit,
+    Unit,
+    UnitConversionError,
+    UnitsError,
+    UnitTypeError,
+    dimensionless_unscaled,
+    photometric,
+)
 
 from .core import FunctionQuantity, FunctionUnitBase
+from .units import dB, dex, mag
 
 __all__ = [
-    "Decibel",
-    "DecibelUnit",
-    "Dex",
-    "DexUnit",
-    "LogQuantity",
     "LogUnit",
     "MagUnit",
+    "DexUnit",
+    "DecibelUnit",
+    "LogQuantity",
     "Magnitude",
+    "Decibel",
+    "Dex",
+    "STmag",
+    "ABmag",
+    "M_bol",
+    "m_bol",
 ]
 
 
@@ -43,10 +51,8 @@ class LogUnit(FunctionUnitBase):
     """
 
     # the four essential overrides of FunctionUnitBase
-    @cached_property
+    @property
     def _default_function_unit(self):
-        from .units import dex
-
         return dex
 
     @property
@@ -57,17 +63,12 @@ class LogUnit(FunctionUnitBase):
         """Transformation from value in physical to value in logarithmic units.
         Used in equivalency.
         """
-        # Local import to avoid circular dependency.
-        from .units import dex
-
         return dex.to(self._function_unit, np.log10(x))
 
     def to_physical(self, x):
         """Transformation from value in logarithmic to value in physical units.
         Used in equivalency.
         """
-        from .units import dex
-
         return 10 ** self._function_unit.to(dex, x)
 
     # ^^^^ the four essential overrides of FunctionUnitBase
@@ -141,10 +142,8 @@ class MagUnit(LogUnit):
         unit such as ``2 mag``.
     """
 
-    @cached_property
+    @property
     def _default_function_unit(self):
-        from .units import mag
-
         return mag
 
     @property
@@ -166,10 +165,8 @@ class DexUnit(LogUnit):
         unit such as ``0.5 dex``.
     """
 
-    @cached_property
+    @property
     def _default_function_unit(self):
-        from .units import dex
-
         return dex
 
     @property
@@ -183,7 +180,7 @@ class DexUnit(LogUnit):
             else:
                 return f"[{self.physical_unit.to_string(format=format)}]"
         else:
-            return super().to_string(format=format)
+            return super().to_string()
 
 
 class DecibelUnit(LogUnit):
@@ -200,18 +197,13 @@ class DecibelUnit(LogUnit):
         unit such as ``2 dB``.
     """
 
-    @cached_property
+    @property
     def _default_function_unit(self):
-        from .units import dB
-
         return dB
 
     @property
     def _quantity_class(self):
         return Decibel
-
-
-UFUNC_TO_SUPPORTED_OPERATOR = {np.add: operator.add, np.subtract: operator.sub}
 
 
 class LogQuantity(FunctionQuantity):
@@ -234,7 +226,7 @@ class LogQuantity(FunctionQuantity):
 
     dtype : `~numpy.dtype`, optional
         The ``dtype`` of the resulting Numpy array or scalar that will
-        hold the value.  If not provided, it is determined automatically
+        hold the value.  If not provided, is is determined automatically
         from the input value.
 
     copy : bool, optional
@@ -263,65 +255,49 @@ class LogQuantity(FunctionQuantity):
     # only override of FunctionQuantity
     _unit_class = LogUnit
 
-    def __array_ufunc__(self, function, method, *inputs, **kwargs):
-        # Addition and subtraction are possible for LogQuantity, but
-        # anything else we can just pass on.
-        # TODO: for dimensionless, also support reduce, etc.?
-        if (
-            method != "__call__"
-            or (op := UFUNC_TO_SUPPORTED_OPERATOR.get(function)) is None
-        ):
-            return super().__array_ufunc__(function, method, *inputs, **kwargs)
+    # additions that work just for logarithmic units
+    def __add__(self, other):
+        # Add function units, thus multiplying physical units. If no unit is
+        # given, assume dimensionless_unscaled; this will give the appropriate
+        # exception in LogUnit.__add__.
+        new_unit = self.unit + getattr(other, "unit", dimensionless_unscaled)
+        # Add actual logarithmic values, rescaling, e.g., dB -> dex.
+        result = self._function_view + getattr(other, "_function_view", other)
+        return self._new_view(result, new_unit)
 
-        # Get single output from output tuple (if present).
-        out = kwargs.get("out", (None,))[0]
+    def __radd__(self, other):
+        return self.__add__(other)
 
-        # Add or subtract the function units, thus multiplying or dividing
-        # physical units. If no unit is given, assume dimensionless; this
-        # will raise appropriately in LogUnit.__add__ or __sub__.
-        units = [getattr(a, "unit", dimensionless_unscaled) for a in inputs]
-        try:
-            new_unit = op(*units)
-        except TypeError:
-            # Operation on units failed.  This can happen only if the units
-            # were not LogUnit so did not support addition or subtraction
-            # (LogUnit.__add__ and LogUnit.__sub__ can only raise UnitsError).
-            # In turn, this implies the inputs were not LogQuantity, i.e., we
-            # got here because of a LogQuantity output, with something like
-            # np.add(1*u.dex, 2*u.dex, out=u.Dex(0)) (which would go directly
-            # to LogQuantity.__array_ufunc__ since LogQuantity is a subclass
-            # of Quantity).  We assert this somewhat complex logic, so that if
-            # anything changes, test cases will break.
-            assert out is self
-            assert not any(isinstance(a, LogQuantity) for a in inputs)
-            new_unit = out._unit_class(function_unit=units[0])
+    def __iadd__(self, other):
+        new_unit = self.unit + getattr(other, "unit", dimensionless_unscaled)
+        # Do calculation in-place using _function_view of array.
+        function_view = self._function_view
+        function_view += getattr(other, "_function_view", other)
+        self._set_unit(new_unit)
+        return self
 
-        # Use function views for the calculation, and take into account
-        # conversions of dB to dex, etc. In principle, we could do this
-        # using a Quantity calculation with the function views, but faster
-        # to short-circuit. Plus, it allows to convert directly to the
-        # desired function unit of the result.
-        new_fu = new_unit.function_unit
-        arrays = []
-        for input_ in inputs:
-            fv = getattr(input_, "_function_view", input_)
-            array = fv.value
-            if (converter := get_converter(fv.unit, new_fu)) is not None:
-                array = converter(array)
-            arrays.append(array)
+    def __sub__(self, other):
+        # Subtract function units, thus dividing physical units.
+        new_unit = self.unit - getattr(other, "unit", dimensionless_unscaled)
+        # Subtract actual logarithmic values, rescaling, e.g., dB -> dex.
+        result = self._function_view - getattr(other, "_function_view", other)
+        return self._new_view(result, new_unit)
 
-        if out is not None:
-            fv = getattr(out, "_function_view", out)
-            array = check_output(fv, new_fu, arrays, function=function)
-            arrays.append(array)
+    def __rsub__(self, other):
+        new_unit = self.unit.__rsub__(getattr(other, "unit", dimensionless_unscaled))
+        result = self._function_view.__rsub__(getattr(other, "_function_view", other))
+        # Ensure the result is in right function unit scale
+        # (with rsub, this does not have to be one's own).
+        result = result.to(new_unit.function_unit)
+        return self._new_view(result, new_unit)
 
-        result = function(*arrays)
-
-        if out is not None:
-            out._set_unit(new_unit)
-            return out
-        else:
-            return self._new_view(result, new_unit)
+    def __isub__(self, other):
+        new_unit = self.unit - getattr(other, "unit", dimensionless_unscaled)
+        # Do calculation in-place using _function_view of array.
+        function_view = self._function_view
+        function_view -= getattr(other, "_function_view", other)
+        self._set_unit(new_unit)
+        return self
 
     def __mul__(self, other):
         # Multiply by a float or a dimensionless quantity
@@ -414,15 +390,9 @@ class LogQuantity(FunctionQuantity):
         unit = self.unit._copy(dimensionless_unscaled)
         return self._wrap_function(np.std, axis, dtype, out=out, ddof=ddof, unit=unit)
 
-    def __array_function__(self, function, types, args, kwargs):
-        # TODO: generalize this to all supported functions!
-        if function is np.ptp:
-            unit = self.unit._copy(dimensionless_unscaled)
-            return self._wrap_function(np.ptp, *args[1:], unit=unit, **kwargs)
-        elif function is np.diff:
-            return self.diff(*args[1:], **kwargs)
-        else:
-            return super().__array_function__(function, types, args, kwargs)
+    def ptp(self, axis=None, out=None):
+        unit = self.unit._copy(dimensionless_unscaled)
+        return self._wrap_function(np.ptp, axis, out=out, unit=unit)
 
     def diff(self, n=1, axis=-1):
         unit = self.unit._copy(dimensionless_unscaled)
@@ -447,3 +417,25 @@ class Decibel(LogQuantity):
 
 class Magnitude(LogQuantity):
     _unit_class = MagUnit
+
+
+dex._function_unit_class = DexUnit
+dB._function_unit_class = DecibelUnit
+mag._function_unit_class = MagUnit
+
+
+STmag = MagUnit(photometric.STflux)
+STmag.__doc__ = "ST magnitude: STmag=-21.1 corresponds to 1 erg/s/cm2/A"
+
+ABmag = MagUnit(photometric.ABflux)
+ABmag.__doc__ = "AB magnitude: ABmag=-48.6 corresponds to 1 erg/s/cm2/Hz"
+
+M_bol = MagUnit(photometric.Bol)
+M_bol.__doc__ = (
+    f"Absolute bolometric magnitude: M_bol=0 corresponds to L_bol0={photometric.Bol.si}"
+)
+
+m_bol = MagUnit(photometric.bol)
+m_bol.__doc__ = (
+    f"Apparent bolometric magnitude: m_bol=0 corresponds to f_bol0={photometric.bol.si}"
+)

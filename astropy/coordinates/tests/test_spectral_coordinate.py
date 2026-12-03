@@ -19,10 +19,8 @@ from astropy.coordinates import (
     SpectralQuantity,
     get_body_barycentric_posvel,
 )
-from astropy.coordinates.sites import _GREENWICH
+from astropy.coordinates.sites import get_builtin_sites
 from astropy.coordinates.spectral_coordinate import (
-    NoDistanceWarning,
-    NoVelocityWarning,
     SpectralCoord,
     _apply_relativistic_doppler_shift,
 )
@@ -32,6 +30,9 @@ from astropy.utils import iers
 from astropy.utils.data import get_pkg_data_filename
 from astropy.utils.exceptions import AstropyUserWarning, AstropyWarning
 from astropy.wcs.wcsapi.fitswcs import VELOCITY_FRAMES as FITSWCS_VELOCITY_FRAMES
+
+
+GREENWICH = get_builtin_sites()["greenwich"]
 
 
 def assert_frame_allclose(
@@ -128,10 +129,8 @@ def target(request):
 
 
 def test_create_spectral_coord_observer_target(observer, target):
-    with (
-        nullcontext()
-        if target is None
-        else pytest.warns(AstropyUserWarning, match="No velocity defined on frame")
+    with nullcontext() if target is None else pytest.warns(
+        AstropyUserWarning, match="No velocity defined on frame"
     ):
         coord = SpectralCoord([100, 200, 300] * u.nm, observer=observer, target=target)
 
@@ -166,10 +165,8 @@ def test_create_from_spectral_coord(observer, target):
     """
     Checks that parameters are correctly copied to the new SpectralCoord object
     """
-    with (
-        nullcontext()
-        if target is None
-        else pytest.warns(AstropyUserWarning, match="No velocity defined on frame")
+    with nullcontext() if target is None else pytest.warns(
+        AstropyUserWarning, match="No velocity defined on frame"
     ):
         spec_coord1 = SpectralCoord(
             [100, 200, 300] * u.nm,
@@ -654,12 +651,7 @@ def test_los_shift_radial_velocity():
     sc6 = sc4.with_radial_velocity_shift(-3 * u.km / u.s)
     assert_quantity_allclose(sc6.radial_velocity, -2 * u.km / u.s)
 
-    with (
-        pytest.warns(AstropyUserWarning, match="No velocity defined on frame"),
-        pytest.warns(
-            NoDistanceWarning, match="Distance on coordinate object is dimensionless"
-        ),
-    ):
+    with pytest.warns(AstropyUserWarning, match="No velocity defined on frame"):
         sc7 = SpectralCoord(
             500 * u.nm,
             radial_velocity=1 * u.km / u.s,
@@ -753,7 +745,7 @@ def test_spectral_coord_jupiter():
     Checks radial velocity between Earth and Jupiter
     """
     obstime = time.Time("2018-12-13 9:00")
-    obs = _GREENWICH.get_gcrs(obstime)
+    obs = GREENWICH.get_gcrs(obstime)
 
     pos, vel = get_body_barycentric_posvel("jupiter", obstime)
     jupiter = SkyCoord(
@@ -774,7 +766,7 @@ def test_spectral_coord_alphacen():
     Checks radial velocity between Earth and Alpha Centauri
     """
     obstime = time.Time("2018-12-13 9:00")
-    obs = _GREENWICH.get_gcrs(obstime)
+    obs = GREENWICH.get_gcrs(obstime)
 
     # Coordinates were obtained from the following then hard-coded to avoid download
     # acen = SkyCoord.from_name('alpha cen')
@@ -800,7 +792,7 @@ def test_spectral_coord_m31():
     Checks radial velocity between Earth and M31
     """
     obstime = time.Time("2018-12-13 9:00")
-    obs = _GREENWICH.get_gcrs(obstime)
+    obs = GREENWICH.get_gcrs(obstime)
 
     # Coordinates were obtained from the following then hard-coded to avoid download
     # m31 = SkyCoord.from_name('M31')
@@ -849,7 +841,7 @@ def test_shift_to_rest_star_withobserver():
     rest_line_wls = [5007, 6563] * u.AA
 
     obstime = time.Time("2018-12-13 9:00")
-    obs = _GREENWICH.get_gcrs(obstime)
+    obs = GREENWICH.get_gcrs(obstime)
     acen = SkyCoord(
         ra=219.90085 * u.deg,
         dec=-60.83562 * u.deg,
@@ -881,7 +873,7 @@ def test_shift_to_rest_star_withobserver():
         frame=barycentric_spc.target.realize_frame(None),
     )
     vcorr = barytarg.radial_velocity_correction(
-        kind="barycentric", obstime=obstime, location=_GREENWICH
+        kind="barycentric", obstime=obstime, location=GREENWICH
     )
 
     drv = baryrest_spc.radial_velocity - observed_spc.radial_velocity
@@ -901,18 +893,16 @@ gcrs_not_origin = GCRS(CartesianRepresentation([1 * u.km, 0 * u.km, 0 * u.km]))
 @pytest.mark.parametrize(
     "sc_kwargs",
     [
-        {"radial_velocity": 0 * u.km / u.s},
-        {"observer": gcrs_origin, "radial_velocity": 0 * u.km / u.s},
-        {"target": gcrs_origin, "radial_velocity": 0 * u.km / u.s},
-        {"observer": gcrs_origin, "target": gcrs_not_origin},
+        dict(radial_velocity=0 * u.km / u.s),
+        dict(observer=gcrs_origin, radial_velocity=0 * u.km / u.s),
+        dict(target=gcrs_origin, radial_velocity=0 * u.km / u.s),
+        dict(observer=gcrs_origin, target=gcrs_not_origin),
     ],
 )
 def test_los_shift(sc_kwargs):
     wl = [4000, 5000] * u.AA
-    with (
-        nullcontext()
-        if "observer" not in sc_kwargs and "target" not in sc_kwargs
-        else pytest.warns(AstropyUserWarning, match="No velocity defined on frame")
+    with nullcontext() if "observer" not in sc_kwargs and "target" not in sc_kwargs else pytest.warns(
+        AstropyUserWarning, match="No velocity defined on frame"
     ):
         sc_init = SpectralCoord(wl, **sc_kwargs)
 
@@ -1031,11 +1021,8 @@ def test_spectral_coord_from_sky_coord_without_distance():
     with pytest.warns(AstropyUserWarning, match="No velocity defined on frame"):
         coord = SpectralCoord([1, 2, 3] * u.micron, observer=obs)
     # coord.target = SkyCoord.from_name('m31')  # <- original issue, but below is the same but requires no remote data access
-    with (
-        pytest.warns(
-            AstropyUserWarning, match="Distance on coordinate object is dimensionless"
-        ),
-        pytest.warns(NoVelocityWarning, match="No velocity defined on frame"),
+    with pytest.warns(
+        AstropyUserWarning, match="Distance on coordinate object is dimensionless"
     ):
         coord.target = SkyCoord(ra=10.68470833 * u.deg, dec=41.26875 * u.deg)
 
@@ -1071,21 +1058,7 @@ def test_spectralcoord_accuracy(specsys):
                 -row["obslon"], row["obslat"]
             ).get_itrs(obstime=row["obstime"])
 
-            with (
-                pytest.warns(
-                    NoVelocityWarning,
-                    match=(
-                        r"^No velocity defined on frame, assuming \(0\., 0\., 0\.\) km / s\.$"
-                    ),
-                ),
-                pytest.warns(
-                    NoDistanceWarning,
-                    match=(
-                        "^Distance on coordinate object is dimensionless, an arbitrary "
-                        r"distance value of 1000000\.0 kpc will be set instead\.$"
-                    ),
-                ),
-            ):
+            with pytest.warns(AstropyUserWarning, match="No velocity defined on frame"):
                 sc_topo = SpectralCoord(
                     545 * u.nm, observer=observer, target=row["target"]
                 )
@@ -1093,10 +1066,8 @@ def test_spectralcoord_accuracy(specsys):
             # FIXME: A warning is emitted for dates after MJD=57754.0 even
             # though the leap second table should be valid until the end of
             # 2020.
-            with (
-                nullcontext()
-                if row["obstime"].mjd < 57754
-                else pytest.warns(AstropyWarning, match="Tried to get polar motions")
+            with nullcontext() if row["obstime"].mjd < 57754 else pytest.warns(
+                AstropyWarning, match="Tried to get polar motions"
             ):
                 sc_final = sc_topo.with_observer_stationary_relative_to(velocity_frame)
 
@@ -1117,15 +1088,6 @@ def test_spectralcoord_accuracy(specsys):
                     atol=0.02,
                     rtol=0.002,
                 )
-
-
-def test_spectralcoord_with_spectral_equivalency():
-    # Regression test for #19001 - enabling the `u.spectral()` equivalency could cause
-    # the relativistic Doppler shift to be applied in the wrong direction.
-    sc = SpectralCoord(250 * u.MHz, radial_velocity=1000 * u.km / u.s)
-    assert_quantity_allclose(sc.to_rest(), 250.835306 * u.MHz)  # sanity check
-    with u.set_enabled_equivalencies(u.spectral()):
-        assert_quantity_allclose(sc.to_rest(), 250.835306 * u.MHz)
 
 
 # TODO: add test when target is not ICRS

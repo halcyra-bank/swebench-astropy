@@ -9,42 +9,34 @@ configuration files for Astropy and affiliated packages.
     found at https://configobj.readthedocs.io .
 """
 
-from __future__ import annotations
-
 import contextlib
 import importlib
 import io
-import operator
 import os
 import pkgutil
-import sys
 import warnings
-from collections.abc import Generator
 from contextlib import contextmanager, nullcontext
-from functools import reduce
-from inspect import getdoc
-from pathlib import Path
+from os import path
 from textwrap import TextWrapper
-from typing import Final
 from warnings import warn
 
-import configobj  # type: ignore[import-untyped]
-import numpy as np
-from configobj import validate
-
+from astropy.extern.configobj import configobj, validate
 from astropy.utils import find_current_module, silence
+from astropy.utils.decorators import deprecated
 from astropy.utils.exceptions import AstropyDeprecationWarning, AstropyWarning
+from astropy.utils.introspection import resolve_name
 
-from .paths import get_config_dir_path
+from .paths import get_config_dir
 
 __all__ = (
-    "ConfigItem",
-    "ConfigNamespace",
     "InvalidConfigurationItemWarning",
-    "create_config_file",
-    "generate_config",
+    "ConfigurationMissingWarning",
     "get_config",
     "reload_config",
+    "ConfigNamespace",
+    "ConfigItem",
+    "generate_config",
+    "create_config_file",
 )
 
 
@@ -52,6 +44,17 @@ class InvalidConfigurationItemWarning(AstropyWarning):
     """A Warning that is issued when the configuration value specified in the
     astropy configuration file does not match the type expected for that
     configuration value.
+    """
+
+
+# This was raised with Astropy < 4.3 when the configuration file was not found.
+# It is kept for compatibility and should be removed at some point.
+@deprecated("5.0")
+class ConfigurationMissingWarning(AstropyWarning):
+    """A Warning that is issued when the configuration directory cannot be
+    accessed (usually due to a permissions problem). If this warning appears,
+    configuration items will be set to their defaults rather than read from the
+    configuration file, and no configuration will persist across sessions.
     """
 
 
@@ -104,78 +107,25 @@ class ConfigNamespace(metaclass=_ConfigNamespaceMeta):
         conf = Conf()
     """
 
-    def __iter__(self) -> Generator[str, None, None]:
+    def __iter__(self):
         for key, val in self.__class__.__dict__.items():
             if isinstance(val, ConfigItem):
                 yield key
 
-    def __str__(self):
-        if (docstring := getdoc(self)) is not None:
-            header = f"{docstring}\n\n"
-        else:
-            current_module = str(find_current_module(2)).split("'")[1]
-            header = f"Configuration parameters for `{current_module}`\n\n"
-        return header + "\n\n".join(map(str, self.values()))
-
     keys = __iter__
     """Iterate over configuration item names."""
 
-    def values(self) -> Generator[ConfigItem, None, None]:
+    def values(self):
         """Iterate over configuration item values."""
         for val in self.__class__.__dict__.values():
             if isinstance(val, ConfigItem):
                 yield val
 
-    def items(self) -> Generator[tuple[str, ConfigItem], None, None]:
+    def items(self):
         """Iterate over configuration item ``(name, value)`` pairs."""
         for key, val in self.__class__.__dict__.items():
             if isinstance(val, ConfigItem):
                 yield key, val
-
-    def help(self, name: str | None = None) -> None:
-        """Print info about configuration items.
-
-        Parameters
-        ----------
-        name : `str`, optional
-            Name of the configuration item to be described. If no name is
-            provided then info about all the configuration items will be
-            printed.
-
-        Raises
-        ------
-        KeyError
-           If name is not a valid configuration item.
-
-        RuntimeError
-            If called within a python runtime running with optimization level >= 2
-            (-OO CLI flag).
-
-        Examples
-        --------
-        >>> from astropy import conf
-        >>> conf.help("unicode_output")
-        ConfigItem: unicode_output
-          cfgtype='boolean'
-          defaultvalue=False
-          description='When True, use Unicode characters when outputting values, and displaying widgets at the console.'
-          module=astropy
-          value=False
-        """
-        if sys.flags.optimize >= 2:
-            raise RuntimeError(
-                "The help method is not available under Python's optimized mode."
-            )
-
-        if name is None:
-            print(self)
-        else:
-            try:
-                print(type(self).__dict__[name])
-            except KeyError:
-                raise KeyError(
-                    f"'{name}' is not among configuration items {tuple(self)}"
-                ) from None
 
     def set_temp(self, attr, value):
         """
@@ -219,7 +169,7 @@ class ConfigNamespace(metaclass=_ConfigNamespaceMeta):
         for item in self.values():
             item.reload()
 
-    def reset(self, attr: str | None = None) -> None:
+    def reset(self, attr=None):
         """
         Reset a configuration item to its default.
 
@@ -305,11 +255,11 @@ class ConfigItem:
     Rootname sets the base path for all config files.
     """
 
-    name: str  # this attribute is set by the parent ConfigNamespace
-
     def __init__(
         self, defaultvalue="", description=None, cfgtype=None, module=None, aliases=None
     ):
+        from astropy.utils import isiterable
+
         if module is None:
             module = find_current_module(2)
             if module is None:
@@ -325,7 +275,7 @@ class ConfigItem:
 
         # now determine cfgtype if it is not given
         if cfgtype is None:
-            if np.iterable(defaultvalue) and not isinstance(defaultvalue, str):
+            if isiterable(defaultvalue) and not isinstance(defaultvalue, str):
                 # it is an options list
                 dvstr = [str(v) for v in defaultvalue]
                 cfgtype = "option(" + ", ".join(dvstr) + ")"
@@ -446,13 +396,13 @@ class ConfigItem:
             baseobj[self.name] = newobj[self.name]
         return baseobj.get(self.name)
 
-    def __repr__(self) -> str:
+    def __repr__(self):
         return (
             f"<{self.__class__.__name__}: name={self.name!r} value={self()!r} at"
             f" 0x{id(self):x}>"
         )
 
-    def __str__(self) -> str:
+    def __str__(self):
         return "\n".join(
             (
                 f"{self.__class__.__name__}: {self.name}",
@@ -549,7 +499,7 @@ class ConfigItem:
 
 # this dictionary stores the primary copy of the ConfigObj's for each
 # root package
-_cfgobjs: Final[dict[str, configobj.ConfigObj]] = {}
+_cfgobjs = {}
 
 
 def get_config_filename(packageormod=None, rootname=None):
@@ -563,11 +513,13 @@ def get_config_filename(packageormod=None, rootname=None):
     return cfg.filename
 
 
-def get_config(
-    packageormod: str | None = None,
-    reload: bool = False,
-    rootname: str | None = None,
-) -> configobj.ConfigObj | configobj.Section:
+# This is used by testing to override the config file, so we can test
+# with various config files that exercise different features of the
+# config system.
+_override_config_file = None
+
+
+def get_config(packageormod=None, reload=False, rootname=None):
     """Gets the configuration object or section associated with a particular
     package or module.
 
@@ -601,12 +553,13 @@ def get_config(
         from cannot be determined.
     """
     if packageormod is None:
-        if (mod := find_current_module(2)) is None:
+        packageormod = find_current_module(2)
+        if packageormod is None:
             msg1 = "Cannot automatically determine get_config module, "
             msg2 = "because it is not called from inside a valid module"
             raise RuntimeError(msg1 + msg2)
         else:
-            packageormod = mod.__name__
+            packageormod = packageormod.__name__
 
         _autopkg = True
 
@@ -623,16 +576,17 @@ def get_config(
         else:
             rootname = "astropy"  # so we don't break affiliated packages
 
-    cobj = _cfgobjs.get(pkgname)
+    cobj = _cfgobjs.get(pkgname, None)
 
     if cobj is None or reload:
-        cfgfile = str(
-            get_config_dir_path(rootname, ensure_exists=False)
-            .joinpath(pkgname)
-            .with_suffix(".cfg")
-        )
+        cfgfn = None
         try:
-            cobj = configobj.ConfigObj(cfgfile, interpolation=False)
+            # This feature is intended only for use by the unit tests
+            if _override_config_file is not None:
+                cfgfn = _override_config_file
+            else:
+                cfgfn = path.join(get_config_dir(rootname=rootname), pkgname + ".cfg")
+            cobj = configobj.ConfigObj(cfgfn, interpolation=False)
         except OSError:
             # This can happen when HOME is not set
             cobj = configobj.ConfigObj(interpolation=False)
@@ -649,17 +603,6 @@ def get_config(
         return cobj
 
 
-def _recursive_subclasses(class_):
-    """
-    Return all subclasses of all subclasses.
-    """
-    subclasses = class_.__subclasses__()
-    if not subclasses:
-        return []
-    next = reduce(operator.concat, [_recursive_subclasses(cls) for cls in subclasses])
-    return [*next, *subclasses]
-
-
 def generate_config(pkgname="astropy", filename=None, verbose=False):
     """Generates a configuration file, from the list of `ConfigItem`
     objects for each subpackage.
@@ -672,9 +615,6 @@ def generate_config(pkgname="astropy", filename=None, verbose=False):
         The package for which to retrieve the configuration object.
     filename : str or file-like or None
         If None, the default configuration path is taken from `get_config`.
-    verbose : bool, optional
-        If `True`, do not silence the output or the deprecation warnings
-        raised while importing the subpackages. Default is `False`.
 
     """
     if verbose:
@@ -709,13 +649,13 @@ def generate_config(pkgname="astropy", filename=None, verbose=False):
 
     with contextlib.ExitStack() as stack:
         if isinstance(filename, (str, os.PathLike)):
-            Path(filename).parent.mkdir(parents=True, exist_ok=True)
             fp = stack.enter_context(open(filename, "w"))
         else:
             # assume it's a file object, or io.StringIO
             fp = filename
 
-        subclasses = _recursive_subclasses(ConfigNamespace)
+        # Parse the subclasses, ordered by their module name
+        subclasses = ConfigNamespace.__subclasses__()
         processed = set()
 
         for conf in sorted(subclasses, key=lambda x: x.__module__):
@@ -752,7 +692,7 @@ def generate_config(pkgname="astropy", filename=None, verbose=False):
                     else:
                         fp.write(
                             f"# {item.name} ="
-                            f" {','.join(map(str, item.defaultvalue))}\n\n"
+                            f' {",".join(map(str, item.defaultvalue))}\n\n'
                         )
                 else:
                     fp.write(f"# {item.name} = {item.defaultvalue}\n\n")
@@ -795,6 +735,110 @@ def is_unedited_config_file(content, template_content=None):
     return not any(len(v) > 0 for v in raw_cfg.values())
 
 
+# This function is no more used by astropy but it is kept for the other
+# packages that may use it (e.g. astroquery). It should be removed at some
+# point.
+# this is not in __all__ because it's not intended that a user uses it
+@deprecated("5.0")
+def update_default_config(pkg, default_cfg_dir_or_fn, version=None, rootname="astropy"):
+    """
+    Checks if the configuration file for the specified package exists,
+    and if not, copy over the default configuration.  If the
+    configuration file looks like it has already been edited, we do
+    not write over it, but instead write a file alongside it named
+    ``pkg.version.cfg`` as a "template" for the user.
+
+    Parameters
+    ----------
+    pkg : str
+        The package to be updated.
+    default_cfg_dir_or_fn : str
+        The filename or directory name where the default configuration file is.
+        If a directory name, ``'pkg.cfg'`` will be used in that directory.
+    version : str, optional
+        The current version of the given package.  If not provided, it will
+        be obtained from ``pkg.__version__``.
+    rootname : str
+        Name of the root configuration directory.
+
+    Returns
+    -------
+    updated : bool
+        If the profile was updated, `True`, otherwise `False`.
+
+    Raises
+    ------
+    AttributeError
+        If the version number of the package could not determined.
+
+    """
+    if path.isdir(default_cfg_dir_or_fn):
+        default_cfgfn = path.join(default_cfg_dir_or_fn, pkg + ".cfg")
+    else:
+        default_cfgfn = default_cfg_dir_or_fn
+
+    if not path.isfile(default_cfgfn):
+        # There is no template configuration file, which basically
+        # means the affiliated package is not using the configuration
+        # system, so just return.
+        return False
+
+    cfgfn = get_config(pkg, rootname=rootname).filename
+
+    with open(default_cfgfn, encoding="latin-1") as fr:
+        template_content = fr.read()
+
+    doupdate = False
+    if cfgfn is not None:
+        if path.exists(cfgfn):
+            with open(cfgfn, encoding="latin-1") as fd:
+                content = fd.read()
+
+            identical = content == template_content
+
+            if not identical:
+                doupdate = is_unedited_config_file(content, template_content)
+        elif path.exists(path.dirname(cfgfn)):
+            doupdate = True
+            identical = False
+
+    if version is None:
+        version = resolve_name(pkg, "__version__")
+
+    # Don't install template files for dev versions, or we'll end up
+    # spamming `~/.astropy/config`.
+    if version and "dev" not in version and cfgfn is not None:
+        template_path = path.join(
+            get_config_dir(rootname=rootname), f"{pkg}.{version}.cfg"
+        )
+        needs_template = not path.exists(template_path)
+    else:
+        needs_template = False
+
+    if doupdate or needs_template:
+        if needs_template:
+            with open(template_path, "w", encoding="latin-1") as fw:
+                fw.write(template_content)
+            # If we just installed a new template file and we can't
+            # update the main configuration file because it has user
+            # changes, display a warning.
+            if not identical and not doupdate:
+                warn(
+                    f"The configuration options in {pkg} {version} may have changed, "
+                    "your configuration file was not updated in order to "
+                    "preserve local changes.  A new configuration template "
+                    f"has been saved to '{template_path}'.",
+                    ConfigurationChangedWarning,
+                )
+
+        if doupdate and not identical:
+            with open(cfgfn, "w", encoding="latin-1") as fw:
+                fw.write(template_content)
+            return True
+
+    return False
+
+
 def create_config_file(pkg, rootname="astropy", overwrite=False):
     """
     Create the default configuration file for the specified package.
@@ -819,7 +863,7 @@ def create_config_file(pkg, rootname="astropy", overwrite=False):
     # local import to prevent using the logger before it is configured
     from astropy.logger import log
 
-    cfgfn = Path(get_config_filename(pkg, rootname=rootname))
+    cfgfn = get_config_filename(pkg, rootname=rootname)
 
     # generate the default config template
     template_content = io.StringIO()
@@ -830,14 +874,13 @@ def create_config_file(pkg, rootname="astropy", overwrite=False):
     doupdate = True
 
     # if the file already exists, check that it has not been modified
-    if cfgfn.is_file():
+    if cfgfn is not None and path.exists(cfgfn):
         with open(cfgfn, encoding="latin-1") as fd:
             content = fd.read()
 
         doupdate = is_unedited_config_file(content, template_content)
 
     if doupdate or overwrite:
-        cfgfn.parent.mkdir(parents=True, exist_ok=True)
         with open(cfgfn, "w", encoding="latin-1") as fw:
             fw.write(template_content)
         log.info(f"The configuration file has been successfully written to {cfgfn}")

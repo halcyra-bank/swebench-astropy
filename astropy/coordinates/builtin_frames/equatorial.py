@@ -52,7 +52,7 @@ class TETE(BaseRADecFrame):
     An equatorial coordinate or frame using the True Equator and True Equinox (TETE).
 
     Equatorial coordinate frames measure RA with respect to the equinox and declination
-    with respect to the equator. The location of the equinox and equator vary due
+    with with respect to the equator. The location of the equinox and equator vary due
     the gravitational torques on the oblate Earth. This variation is split into precession
     and nutation, although really they are two aspects of a single phenomena. The smooth,
     long term variation is known as precession, whilst smaller, periodic components are
@@ -79,12 +79,8 @@ class TETE(BaseRADecFrame):
     The frame attributes are listed under **Other Parameters**.
     """
 
-    obstime = TimeAttribute(
-        default=DEFAULT_OBSTIME, doc="The reference time (e.g., time of observation)"
-    )
-    location = EarthLocationAttribute(
-        default=EARTH_CENTER, doc="The location on Earth of the observer"
-    )
+    obstime = TimeAttribute(default=DEFAULT_OBSTIME)
+    location = EarthLocationAttribute(default=EARTH_CENTER)
 
 
 # Self transform goes through ICRS and is defined in icrs_cirs_transforms.py
@@ -110,7 +106,7 @@ class TEME(BaseCoordinateFrame):
     default_representation = CartesianRepresentation
     default_differential = CartesianDifferential
 
-    obstime = TimeAttribute(doc="The reference time (e.g., time of observation)")
+    obstime = TimeAttribute()
 
 
 # Transformation functions for getting to/from TEME and ITRS are in

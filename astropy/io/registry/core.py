@@ -2,7 +2,7 @@
 
 import os
 import sys
-from typing import overload
+from collections import OrderedDict
 
 from .base import IORegistryError, _UnifiedIORegistryBase
 
@@ -12,24 +12,14 @@ __all__ = ["UnifiedIORegistry", "UnifiedInputRegistry", "UnifiedOutputRegistry"]
 PATH_TYPES = (str, os.PathLike)  # TODO! include bytes
 
 
-@overload
-def _expand_user_in_arg0[T: str](arg0: os.PathLike[T]) -> T: ...
-@overload
-def _expand_user_in_arg0[T](arg0: T) -> T: ...
-def _expand_user_in_arg0(arg0):
+def _expand_user_in_args(args):
     # Conservatively attempt to apply `os.path.expanduser` to the first
     # argument, which can be either a path or the contents of a table.
-    if isinstance(arg0, os.PathLike):
-        return os.path.abspath(os.path.expanduser(arg0))
-
-    if (
-        isinstance(arg0, PATH_TYPES)
-        and (ex_user := os.path.expanduser(arg0)) != arg0
-        and os.path.exists(os.path.dirname(ex_user))
-    ):
-        return os.path.abspath(ex_user)
-    else:
-        return arg0
+    if len(args) and isinstance(args[0], PATH_TYPES):
+        ex_user = os.path.expanduser(args[0])
+        if ex_user != args[0] and os.path.exists(os.path.dirname(ex_user)):
+            args = (ex_user,) + args[1:]
+    return args
 
 
 # -----------------------------------------------------------------------------
@@ -76,8 +66,8 @@ class UnifiedInputRegistry(_UnifiedIORegistryBase):
 
     def __init__(self):
         super().__init__()  # set _identifiers
-        self._readers = {}
-        self._registries["read"] = {"attr": "_readers", "column": "Read"}
+        self._readers = OrderedDict()
+        self._registries["read"] = dict(attr="_readers", column="Read")
         self._registries_order = ("read", "identify")
 
     # =========================================================================
@@ -160,12 +150,13 @@ class UnifiedInputRegistry(_UnifiedIORegistryBase):
         for reader_format, reader_class in readers:
             if self._is_best_match(data_class, reader_class, readers):
                 return self._readers[(reader_format, reader_class)][0]
-        format_table_str = self._get_format_table_str(data_class, "Read")
-        raise IORegistryError(
-            f"No reader defined for format '{data_format}' and class"
-            f" '{data_class.__name__}'.\n\nThe available formats"
-            f" are:\n\n{format_table_str}"
-        )
+        else:
+            format_table_str = self._get_format_table_str(data_class, "Read")
+            raise IORegistryError(
+                f"No reader defined for format '{data_format}' and class"
+                f" '{data_class.__name__}'.\n\nThe available formats"
+                f" are:\n\n{format_table_str}"
+            )
 
     def read(self, cls, *args, format=None, cache=False, **kwargs):
         """
@@ -190,17 +181,19 @@ class UnifiedInputRegistry(_UnifiedIORegistryBase):
         ctx = None
         try:
             # Expand a tilde-prefixed path if present in args[0]
-            if args:
-                args = (_expand_user_in_arg0(args[0]), *args[1:])
+            args = _expand_user_in_args(args)
 
             if format is None:
                 path = None
                 fileobj = None
 
-                if args:
+                if len(args):
                     if isinstance(args[0], PATH_TYPES) and not os.path.isdir(args[0]):
                         from astropy.utils.data import get_readable_fileobj
 
+                        # path might be a os.PathLike object
+                        if isinstance(args[0], os.PathLike):
+                            args = (os.fspath(args[0]),) + args[1:]
                         path = args[0]
                         try:
                             ctx = get_readable_fileobj(
@@ -221,11 +214,6 @@ class UnifiedInputRegistry(_UnifiedIORegistryBase):
                     "read", cls, path, fileobj, args, kwargs
                 )
 
-                # We need to keep track the original path in case it uses a
-                # relative path to the parquet binary
-                if format == "votable":
-                    kwargs.update({"filename": path})
-
             reader = self.get_reader(format, cls)
             data = reader(*args, **kwargs)
 
@@ -234,7 +222,7 @@ class UnifiedInputRegistry(_UnifiedIORegistryBase):
                 # registered.  This returns the parent class, so try coercing
                 # to desired subclass.
                 try:
-                    data = cls(data, copy=False)
+                    data = cls(data)
                 except Exception:
                     raise TypeError(
                         f"could not convert reader output to {cls.__name__} class."
@@ -257,8 +245,8 @@ class UnifiedOutputRegistry(_UnifiedIORegistryBase):
 
     def __init__(self):
         super().__init__()
-        self._writers = {}
-        self._registries["write"] = {"attr": "_writers", "column": "Write"}
+        self._writers = OrderedDict()
+        self._registries["write"] = dict(attr="_writers", column="Write")
         self._registries_order = ("write", "identify")
 
     # =========================================================================
@@ -341,13 +329,13 @@ class UnifiedOutputRegistry(_UnifiedIORegistryBase):
         for writer_format, writer_class in writers:
             if self._is_best_match(data_class, writer_class, writers):
                 return self._writers[(writer_format, writer_class)][0]
-
-        format_table_str = self._get_format_table_str(data_class, "Write")
-        raise IORegistryError(
-            f"No writer defined for format '{data_format}' and class"
-            f" '{data_class.__name__}'.\n\nThe available formats"
-            f" are:\n\n{format_table_str}"
-        )
+        else:
+            format_table_str = self._get_format_table_str(data_class, "Write")
+            raise IORegistryError(
+                f"No writer defined for format '{data_format}' and class"
+                f" '{data_class.__name__}'.\n\nThe available formats"
+                f" are:\n\n{format_table_str}"
+            )
 
     def write(self, data, *args, format=None, **kwargs):
         """
@@ -371,14 +359,16 @@ class UnifiedOutputRegistry(_UnifiedIORegistryBase):
             .. versionadded:: 4.3
         """
         # Expand a tilde-prefixed path if present in args[0]
-        if args:
-            args = (_expand_user_in_arg0(args[0]), *args[1:])
+        args = _expand_user_in_args(args)
 
         if format is None:
             path = None
             fileobj = None
-            if args:
+            if len(args):
                 if isinstance(args[0], PATH_TYPES):
+                    # path might be a os.PathLike object
+                    if isinstance(args[0], os.PathLike):
+                        args = (os.fspath(args[0]),) + args[1:]
                     path = args[0]
                     fileobj = None
                 elif hasattr(args[0], "read"):

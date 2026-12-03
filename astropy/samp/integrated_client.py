@@ -44,7 +44,7 @@ class SAMPIntegratedClient:
         receive any.
     """
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         name=None,
         description=None,
@@ -429,7 +429,7 @@ class SAMPIntegratedClient:
         >>> from astropy.samp import SAMPIntegratedClient, SAMP_STATUS_ERROR
         >>> cli = SAMPIntegratedClient()
         >>> ...
-        >>> cli.ereply("message_id", SAMP_STATUS_ERROR, result={},
+        >>> cli.ereply("abd", SAMP_STATUS_ERROR, result={},
         ...            error={"samp.errortxt": "Test error message"})
         """
         return self.reply(msg_id, self._format_easy_response(status, result, error))

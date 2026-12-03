@@ -1,3 +1,4 @@
+import os
 from urllib.error import HTTPError
 
 import numpy as np
@@ -19,13 +20,15 @@ from astropy.coordinates.solar_system import (
     get_body,
     get_body_barycentric,
     get_body_barycentric_posvel,
+    get_moon,
     solar_system_ephemeris,
 )
-from astropy.tests.helper import CI, assert_quantity_allclose
+from astropy.tests.helper import assert_quantity_allclose
 from astropy.time import Time
 from astropy.units import allclose as quantity_allclose
 from astropy.utils.compat.optional_deps import HAS_JPLEPHEM, HAS_SKYFIELD
 from astropy.utils.data import download_file, get_pkg_data_filename
+from astropy.utils.exceptions import AstropyDeprecationWarning
 
 if HAS_SKYFIELD:
     from skyfield.api import Loader
@@ -42,7 +45,7 @@ def skyfield_ephemeris(tmp_path_factory):
         planets = load("de421.bsp")
         ts = load.timescale()
     except OSError as e:
-        if CI and "timed out" in str(e):
+        if os.environ.get("CI", False) and "timed out" in str(e):
             pytest.xfail("Timed out in CI")
         else:
             raise
@@ -333,7 +336,7 @@ def test_barycentric_velocity_consistency(body, pos_tol, vel_tol):
 )
 def test_url_or_file_ephemeris(time):
     # URL for ephemeris de432s used for testing:
-    url = "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de432s.bsp"
+    url = "http://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de432s.bsp"
 
     # Pass the ephemeris directly as a URL.
     coord_by_url = get_body("earth", time, ephemeris=url)
@@ -357,12 +360,12 @@ def test_ephemeris_non_existing_url(monkeypatch):
         raise HTTPError(code=404, msg="Not Found", fp=None, hdrs=None, url="")
 
     monkeypatch.setattr("urllib.request.OpenerDirector.open", request_invalid_url)
-    url = "https://www.astropy.org/path/to/nonexisting/file.bsp"
-    with pytest.raises(
-        HTTPError,
-        match=f"^HTTP Error 404: Not Found\nrequested URL: {url}$",
-    ):
-        get_body("earth", time=Time("1960-01-12 00:00"), ephemeris=url)
+    with pytest.raises(HTTPError, match="^HTTP Error 404: Not Found$"):
+        get_body(
+            "earth",
+            time=Time("1960-01-12 00:00"),
+            ephemeris="https://www.astropy.org/path/to/nonexisting/file.bsp",
+        )
 
 
 @pytest.mark.skipif(not HAS_JPLEPHEM, reason="requires jplephem")
@@ -371,10 +374,7 @@ def test_ephemeris_non_existing_url(monkeypatch):
     [
         pytest.param(
             "de001",
-            pytest.raises(
-                HTTPError,
-                match="^HTTP Error 404: Not Found\nrequested URL: https://",
-            ),
+            pytest.raises(HTTPError, match="^HTTP Error 404: Not Found$"),
             marks=pytest.mark.remote_data,
             id="non_existing_JPL_ephemeris_version",
         ),
@@ -398,11 +398,12 @@ def test_ephemeris_wrong_input(ephemeris, expected_error):
         get_body("earth", Time("1960-01-12 00:00"), ephemeris=ephemeris)
 
 
-# jplephem failure to open file emits a ResourceWarning
-@pytest.mark.filterwarnings("ignore", category=ResourceWarning)
 @pytest.mark.skipif(not HAS_JPLEPHEM, reason="requires jplephem")
 def test_ephemeris_local_file_not_ephemeris():
-    with pytest.raises(ValueError, match="^file starts"):
+    # NOTE: This test currently leaves the file open (ResourceWarning).
+    # To fix this issue, an upstream fix is required in jplephem
+    # package.
+    with pytest.warns(ResourceWarning), pytest.raises(ValueError, match="^file starts"):
         get_body("earth", Time("1960-01-12 00:00"), ephemeris=__file__)
 
 
@@ -423,14 +424,10 @@ def test_get_body_accounts_for_location_on_Earth():
     assert_quantity_allclose(difference, 0.13046941 * u.m, atol=1 * u.mm)
 
 
-@pytest.mark.remote_data
-@pytest.mark.skipif(not HAS_JPLEPHEM, reason="requires jplephem")
-def test_regression_15611():
-    """Regression test for #15611"""
-    # type 3 SPICE kernel
-    ephemeris_file = get_pkg_data_filename("coordinates/230965_2004XA192_nima_v6.bsp")
-    # KBO 2004 XA192
-    pair = (10, 20230965)
-    t = Time("2023-11-11T03:59:24")
-    # get_body_barycentric should not raise an error
-    get_body_barycentric([pair], t, ephemeris=ephemeris_file)
+def test_get_moon_deprecation():
+    time_now = Time.now()
+    with pytest.warns(
+        AstropyDeprecationWarning, match=r'Use get_body\("moon"\) instead\.$'
+    ):
+        moon = get_moon(time_now)
+    assert moon == get_body("moon", time_now)

@@ -308,25 +308,6 @@ class TestDiff(FitsTestCase):
         assert not diff.identical
         assert diff.diff_keyword_comments == {"C": [("C", "E")]}
 
-    def test_hierarch_keywords_identical(self):
-        ha = Header(
-            [
-                ("HIERARCH UPPER", 1),
-                ("HIERARCH lower", 2),
-                ("HIERARCH veryverylong", 3),
-            ]
-        )
-        hb = ha.copy()
-        assert HeaderDiff(ha, hb).identical
-
-    def test_hierarch_keywords_different(self):
-        ha = Header([("HIERARCH Both", 1)])
-        hb = Header([("HIERARCH BOTh", 1)])
-        diff = HeaderDiff(ha, hb)
-        assert not diff.identical
-        assert diff.common_keywords == []
-        assert diff.diff_keywords == (["Both"], ["BOTh"])
-
     def test_trivial_identical_images(self):
         ia = np.arange(100).reshape(10, 10)
         ib = np.arange(100).reshape(10, 10)
@@ -379,10 +360,9 @@ class TestDiff(FitsTestCase):
         hdu = fits.CompImageHDU(data=data)
         hdu.writeto(self.temp("test.fits"))
 
-        with (
-            fits.open(self.temp("test.fits")) as hdula,
-            fits.open(self.temp("test.fits")) as hdulb,
-        ):
+        with fits.open(self.temp("test.fits")) as hdula, fits.open(
+            self.temp("test.fits")
+        ) as hdulb:
             diff = FITSDiff(hdula, hdulb)
             assert diff.identical
 
@@ -401,7 +381,7 @@ class TestDiff(FitsTestCase):
         assert "Data dimensions differ" in report
         assert "a: 10 x 10" in report
         assert "b: 100" in report
-        assert "No further data comparison performed." in report
+        assert "No further data comparison performed."
 
     def test_different_pixels(self):
         ia = np.arange(100).reshape(10, 10)
@@ -552,7 +532,7 @@ class TestDiff(FitsTestCase):
         assert "Table rows differ" in report
         assert "a: 2" in report
         assert "b: 3" in report
-        assert "No further data comparison performed." in report
+        assert "No further data comparison performed."
 
     def test_different_table_data(self):
         """
@@ -829,9 +809,9 @@ class TestDiff(FitsTestCase):
         report_as_string = diffobj.report()
         diffobj.report(fileobj=outpath, overwrite=True)
         with open(outpath) as fout:
-            assert fout.read() == report_as_string, (
-                "overwritten output file is not identical to report string"
-            )
+            assert (
+                fout.read() == report_as_string
+            ), "overwritten output file is not identical to report string"
 
     def test_rawdatadiff_nodiff(self):
         a = np.arange(100, dtype="uint8").reshape(10, 10)

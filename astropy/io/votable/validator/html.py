@@ -243,7 +243,7 @@ def write_table(basename, name, results, root="results", chunk_size=500):
             if j < npages - 1:
                 w.element("a", ">>", href=f"{basename}_{j + 1:02d}.html")
 
-    npages = ceil(float(len(results)) / chunk_size)
+    npages = int(ceil(float(len(results)) / chunk_size))
 
     for i, j in enumerate(range(0, max(len(results), 1), chunk_size)):
         subresults = results[j : j + chunk_size]
@@ -270,7 +270,7 @@ def write_table(basename, name, results, root="results", chunk_size=500):
                 write_page_links(i)
 
 
-def add_subset(w, basename, name, subresults, inside=["p"], total=None):  # ruff: ignore[PLR0917]
+def add_subset(w, basename, name, subresults, inside=["p"], total=None):
     with w.tag("tr"):
         subresults = list(subresults)
         if total is None:
@@ -302,7 +302,7 @@ def write_index(subsets, results, root="results"):
                     add_subset(w, *subset, total=len(results))
 
 
-def write_index_table(  # ruff: ignore[PLR0917]
+def write_index_table(
     root, basename, name, subresults, inside=None, total=None, chunk_size=500
 ):
     if total is None:

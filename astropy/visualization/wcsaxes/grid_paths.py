@@ -4,7 +4,7 @@
 import numpy as np
 from matplotlib.lines import Path
 
-from astropy.coordinates import angular_separation
+from astropy.coordinates.angle_utilities import angular_separation
 
 # Tolerance for WCS round-tripping, relative to the scale size
 ROUND_TRIP_RTOL = 1.0
@@ -23,7 +23,7 @@ def get_lon_lat_path(lon_lat, pixel, lon_lat_check):
         The longitude and latitude values along the curve, given as a (n,2)
         array.
     pixel : ndarray
-        The pixel coordinates corresponding to ``lon_lat``.
+        The pixel coordinates corresponding to ``lon_lat``
     lon_lat_check : ndarray
         The world coordinates derived from converting from ``pixel``, which is
         used to ensure round-tripping.
@@ -47,7 +47,7 @@ def get_lon_lat_path(lon_lat, pixel, lon_lat_check):
     with np.errstate(invalid="ignore"):
         sep[sep > np.pi] -= 2.0 * np.pi
 
-        mask = sep > ROUND_TRIP_RTOL * scale_size
+        mask = np.abs(sep > ROUND_TRIP_RTOL * scale_size)
 
     # Mask values with invalid pixel positions
     mask = mask | np.isnan(pixel[:, 0]) | np.isnan(pixel[:, 1])
@@ -81,11 +81,13 @@ def get_lon_lat_path(lon_lat, pixel, lon_lat_check):
     codes[2:][discontinuous] = Path.MOVETO
 
     # The above missed the first step, so check that too
-    if len(step) >= 2 and step[0] > DISCONT_FACTOR * step[1]:
+    if step[0] > DISCONT_FACTOR * step[1]:
         codes[1] = Path.MOVETO
 
     # Create the path
-    return Path(pixel, codes=codes)
+    path = Path(pixel, codes=codes)
+
+    return path
 
 
 def get_gridline_path(world, pixel):
@@ -98,7 +100,7 @@ def get_gridline_path(world, pixel):
         The longitude and latitude values along the curve, given as a (n,2)
         array.
     pixel : ndarray
-        The pixel coordinates corresponding to ``lon_lat``.
+        The pixel coordinates corresponding to ``lon_lat``
     """
     # Mask values with invalid pixel positions
     mask = np.isnan(pixel[:, 0]) | np.isnan(pixel[:, 1])
@@ -117,4 +119,6 @@ def get_gridline_path(world, pixel):
     # or due to discontinuities in the projection.
 
     # Create the path
-    return Path(pixel, codes=codes)
+    path = Path(pixel, codes=codes)
+
+    return path

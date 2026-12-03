@@ -4,17 +4,14 @@ import gzip
 import os
 import signal
 import sys
-import threading
 
 import numpy as np
 import pytest
 from numpy.testing import assert_equal
 
-from astropy.io import fits
 from astropy.io.fits import util
 from astropy.io.fits.util import _rstrip_inplace, ignore_sigint
 from astropy.utils.compat.optional_deps import HAS_PIL
-from astropy.utils.exceptions import AstropyUserWarning
 
 if HAS_PIL:
     from PIL import Image
@@ -25,12 +22,9 @@ from .conftest import FitsTestCase
 class TestUtils(FitsTestCase):
     @pytest.mark.skipif(sys.platform.startswith("win"), reason="Cannot test on Windows")
     def test_ignore_sigint(self):
-        if threading.active_count() > 1:  # Only check when test starts.
-            pytest.skip("Cannot test when multiple threads are active")
-
         @ignore_sigint
-        def runme():
-            with pytest.warns(AstropyUserWarning) as w:
+        def test():
+            with pytest.warns(UserWarning) as w:
                 pid = os.getpid()
                 os.kill(pid, signal.SIGINT)
                 # One more time, for good measure
@@ -40,8 +34,7 @@ class TestUtils(FitsTestCase):
                 str(w[0].message) == "KeyboardInterrupt ignored until test is complete!"
             )
 
-        with pytest.raises(KeyboardInterrupt):
-            runme()
+        pytest.raises(KeyboardInterrupt, test)
 
     def test_realign_dtype(self):
         """
@@ -200,17 +193,3 @@ def test_rstrip_inplace():
     s = np.repeat(" a a ", 1000).reshape((10, 10, 10))[:2, :3, :4]
     _rstrip_inplace(s)
     assert_equal(s, " a a")
-
-
-def test_string_column_with_non_ascii_bytes_stays_bytes_while_ascii_column_decodes():
-    names = np.array([b"\xe9t\xe9", b"ok"], dtype="S6")
-    hdu = fits.BinTableHDU.from_columns(
-        [
-            fits.Column(name="name", format="6A", array=names),
-            fits.Column(name="id", format="4A", array=np.array([b"A1", b"B22"])),
-        ]
-    )
-    assert hdu.data["name"].dtype == np.dtype("S6")
-    assert_equal(hdu.data["name"], names)
-    assert hdu.data["id"].dtype == np.dtype("U4")
-    assert_equal(hdu.data["id"], np.array(["A1", "B22"]))

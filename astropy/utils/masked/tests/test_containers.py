@@ -8,7 +8,7 @@ from astropy import units as u
 from astropy.coordinates import SkyCoord
 from astropy.coordinates import representation as r
 from astropy.time import Time
-from astropy.utils.masked import Masked, get_data_and_mask
+from astropy.utils.masked import Masked
 
 
 class TestRepresentations:
@@ -30,14 +30,6 @@ class TestRepresentations:
         assert_array_equal(self.mc.x, self.mx)
         assert_array_equal(self.mc.y, self.my)
         assert_array_equal(self.mc.z, self.mz)
-
-    def test_get_data_and_mask(self):
-        c, m = get_data_and_mask(self.c)
-        assert m is None
-        assert c is self.c
-        c, m = get_data_and_mask(self.mc)
-        assert_array_equal(m, self.mask)
-        assert not c.masked
 
     def test_norm(self):
         # Need stacking and erfa override.
@@ -82,44 +74,12 @@ class TestSkyCoord:
         assert_array_equal(self.msc.data.lon, self.mra)
         assert_array_equal(self.msc.data.lat, self.mdec)
 
-    def test_get_data_and_mask(self):
-        sc, m = get_data_and_mask(self.sc)
-        assert m is None
-        assert sc is self.sc
-        sc, m = get_data_and_mask(self.msc)
-        assert_array_equal(m, self.mask)
-        assert not sc.masked
-
     def test_transformation(self):
         gcrs = self.sc.gcrs
         mgcrs = self.msc.gcrs
         assert_array_equal(mgcrs.data.lon.mask, self.msc.data.lon.mask)
         assert_array_equal(mgcrs.data.lon.unmasked, gcrs.data.lon)
         assert_array_equal(mgcrs.data.lat.unmasked, gcrs.data.lat)
-
-    @pytest.mark.filterwarnings("ignore:.*ERFA.*distance overridden.*")
-    def test_apply_space_motion(self):
-        # Regression test for gh-13041. It is important that the
-        # distance is missing here, so that a warning is raised.
-        # Before gh-16224, the ERFA warning machinery let to an error.
-        kwargs = dict(
-            ra=[1, 2] * u.deg,
-            dec=[3, 4] * u.deg,
-            pm_ra_cosdec=[5, 6] * u.mas / u.yr,
-            pm_dec=[1, 2] * u.mas / u.yr,
-            obstime=Time(["2000-10-22T12:23:45", "2000-10-22T12:23:45"]),
-        )
-        sc = SkyCoord(**kwargs)
-        mask = np.array([False, True])
-        kwargs["pm_ra_cosdec"] = Masked(kwargs["pm_ra_cosdec"], mask=mask)
-        kwargs["pm_dec"] = Masked(kwargs["pm_dec"], mask=mask)
-        msc = SkyCoord(**kwargs)
-        new_time = Time("2020-10-22T12:23:45")
-        sc2 = sc.apply_space_motion(new_obstime=new_time)
-        msc2 = msc.apply_space_motion(new_obstime=new_time)
-        assert_array_equal(msc2.data.lon.mask, [False, True])
-        assert_array_equal(msc2.data.lon.unmasked, sc2.data.lon)
-        assert_array_equal(msc2.data.lat.unmasked, sc2.data.lat)
 
 
 class TestTime:
@@ -144,14 +104,6 @@ class TestTime:
         assert_array_equal(self.mt.jd2.mask, self.mask)
         assert_array_equal(self.mt.jd1.unmasked, self.t.jd1)
         assert_array_equal(self.mt.jd2.unmasked, self.t.jd2)
-
-    def test_get_data_and_mask(self):
-        t, m = get_data_and_mask(self.t)
-        assert m is None
-        assert t is self.t
-        t, m = get_data_and_mask(self.mt)
-        assert_array_equal(m, self.mask)
-        assert not t.masked
 
     @pytest.mark.parametrize("format_", ["jd", "cxcsec", "jyear"])
     def test_different_formats(self, format_):

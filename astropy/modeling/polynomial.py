@@ -3,12 +3,12 @@
 This module contains models representing polynomials and polynomial series.
 
 """
-
 # pylint: disable=invalid-name
 from math import comb
-from textwrap import indent
 
 import numpy as np
+
+from astropy.utils import check_broadcast, indent
 
 from .core import FittableModel, Model
 from .functional_models import Shift
@@ -16,7 +16,6 @@ from .parameters import Parameter
 from .utils import _validate_domain_window, poly_map_domain
 
 __all__ = [
-    "SIP",
     "Chebyshev1D",
     "Chebyshev2D",
     "Hermite1D",
@@ -24,9 +23,10 @@ __all__ = [
     "InverseSIP",
     "Legendre1D",
     "Legendre2D",
-    "OrthoPolynomialBase",
     "Polynomial1D",
     "Polynomial2D",
+    "SIP",
+    "OrthoPolynomialBase",
     "PolynomialModel",
 ]
 
@@ -148,7 +148,7 @@ class _PolyDomainWindow1D(PolynomialModel):
     This class sets ``domain`` and ``window`` of 1D polynomials.
     """
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         degree,
         domain=None,
@@ -235,7 +235,7 @@ class OrthoPolynomialBase(PolynomialBase):
     n_inputs = 2
     n_outputs = 1
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         x_degree,
         y_degree,
@@ -495,7 +495,7 @@ class Chebyshev1D(_PolyDomainWindow1D):
 
     _separable = True
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         degree,
         domain=None,
@@ -533,7 +533,7 @@ class Chebyshev1D(_PolyDomainWindow1D):
         result : ndarray
             The Vandermonde matrix
         """
-        x = np.array(x, dtype=float, copy=None, ndmin=1)
+        x = np.array(x, dtype=float, copy=False, ndmin=1)
         v = np.empty((self.degree + 1,) + x.shape, dtype=x.dtype)
         v[0] = 1
         if self.degree > 0:
@@ -616,7 +616,7 @@ class Hermite1D(_PolyDomainWindow1D):
 
     _separable = True
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         degree,
         domain=None,
@@ -654,7 +654,7 @@ class Hermite1D(_PolyDomainWindow1D):
         result : ndarray
             The Vandermonde matrix
         """
-        x = np.array(x, dtype=float, copy=None, ndmin=1)
+        x = np.array(x, dtype=float, copy=False, ndmin=1)
         v = np.empty((self.degree + 1,) + x.shape, dtype=x.dtype)
         v[0] = 1
         if self.degree > 0:
@@ -743,7 +743,7 @@ class Hermite2D(OrthoPolynomialBase):
 
     _separable = False
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         x_degree,
         y_degree,
@@ -816,8 +816,8 @@ class Hermite2D(OrthoPolynomialBase):
         if x.shape != y.shape:
             raise ValueError("x and y must have the same shape")
 
-        x = x.ravel()
-        y = y.ravel()
+        x = x.flatten()
+        y = y.flatten()
         x_deriv = self._hermderiv1d(x, self.x_degree + 1).T
         y_deriv = self._hermderiv1d(y, self.y_degree + 1).T
 
@@ -833,7 +833,7 @@ class Hermite2D(OrthoPolynomialBase):
         """
         Derivative of 1D Hermite series.
         """
-        x = np.array(x, dtype=float, copy=None, ndmin=1)
+        x = np.array(x, dtype=float, copy=False, ndmin=1)
         d = np.empty((deg + 1, len(x)), dtype=x.dtype)
         d[0] = x * 0 + 1
         if deg > 0:
@@ -886,7 +886,7 @@ class Legendre1D(_PolyDomainWindow1D):
 
     _separable = True
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         degree,
         domain=None,
@@ -936,7 +936,7 @@ class Legendre1D(_PolyDomainWindow1D):
         result : ndarray
             The Vandermonde matrix
         """
-        x = np.array(x, dtype=float, copy=None, ndmin=1)
+        x = np.array(x, dtype=float, copy=False, ndmin=1)
         v = np.empty((self.degree + 1,) + x.shape, dtype=x.dtype)
         v[0] = 1
         if self.degree > 0:
@@ -997,7 +997,7 @@ class Polynomial1D(_PolyDomainWindow1D):
 
     _separable = True
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         degree,
         domain=None,
@@ -1075,10 +1075,10 @@ class Polynomial1D(_PolyDomainWindow1D):
 
     @property
     def input_units(self):
-        if self.degree == 0 or self.c1.input_unit is None:
+        if self.degree == 0 or self.c1.unit is None:
             return None
         else:
-            return {self.inputs[0]: self.c0.input_unit / self.c1.input_unit}
+            return {self.inputs[0]: self.c0.unit / self.c1.unit}
 
     def _parameter_units_for_data_units(self, inputs_unit, outputs_unit):
         mapping = {}
@@ -1134,7 +1134,7 @@ class Polynomial2D(PolynomialModel):
 
     _separable = False
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         degree,
         x_domain=None,
@@ -1186,7 +1186,7 @@ class Polynomial2D(PolynomialModel):
         # still as expected by the broadcasting rules, even though the x and y
         # inputs are not used in the evaluation
         if self.degree == 0:
-            output_shape = np.broadcast_shapes(np.shape(coeffs[0]), x.shape)
+            output_shape = check_broadcast(np.shape(coeffs[0]), x.shape)
             if output_shape:
                 new_result = np.empty(output_shape)
                 new_result[:] = result
@@ -1237,9 +1237,9 @@ class Polynomial2D(PolynomialModel):
             The Vandermonde matrix
         """
         if x.ndim == 2:
-            x = x.ravel()
+            x = x.flatten()
         if y.ndim == 2:
-            y = y.ravel()
+            y = y.flatten()
         if x.size != y.size:
             raise ValueError("Expected x and y to be of equal size")
 
@@ -1296,13 +1296,11 @@ class Polynomial2D(PolynomialModel):
 
     @property
     def input_units(self):
-        if self.degree == 0 or (
-            self.c1_0.input_unit is None and self.c0_1.input_unit is None
-        ):
+        if self.degree == 0 or (self.c1_0.unit is None and self.c0_1.unit is None):
             return None
         return {
-            self.inputs[0]: self.c0_0.input_unit / self.c1_0.input_unit,
-            self.inputs[1]: self.c0_0.input_unit / self.c0_1.input_unit,
+            self.inputs[0]: self.c0_0.unit / self.c1_0.unit,
+            self.inputs[1]: self.c0_0.unit / self.c0_1.unit,
         }
 
     def _parameter_units_for_data_units(self, inputs_unit, outputs_unit):
@@ -1399,7 +1397,7 @@ class Chebyshev2D(OrthoPolynomialBase):
 
     _separable = False
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         x_degree,
         y_degree,
@@ -1472,8 +1470,8 @@ class Chebyshev2D(OrthoPolynomialBase):
         if x.shape != y.shape:
             raise ValueError("x and y must have the same shape")
 
-        x = x.ravel()
-        y = y.ravel()
+        x = x.flatten()
+        y = y.flatten()
         x_deriv = self._chebderiv1d(x, self.x_degree + 1).T
         y_deriv = self._chebderiv1d(y, self.y_degree + 1).T
 
@@ -1489,7 +1487,7 @@ class Chebyshev2D(OrthoPolynomialBase):
         """
         Derivative of 1D Chebyshev series.
         """
-        x = np.array(x, dtype=float, copy=None, ndmin=1)
+        x = np.array(x, dtype=float, copy=False, ndmin=1)
         d = np.empty((deg + 1, len(x)), dtype=x.dtype)
         d[0] = x * 0 + 1
         if deg > 0:
@@ -1554,7 +1552,7 @@ class Legendre2D(OrthoPolynomialBase):
 
     _separable = False
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         x_degree,
         y_degree,
@@ -1628,8 +1626,8 @@ class Legendre2D(OrthoPolynomialBase):
         """
         if x.shape != y.shape:
             raise ValueError("x and y must have the same shape")
-        x = x.ravel()
-        y = y.ravel()
+        x = x.flatten()
+        y = y.flatten()
         x_deriv = self._legendderiv1d(x, self.x_degree + 1).T
         y_deriv = self._legendderiv1d(y, self.y_degree + 1).T
 
@@ -1643,7 +1641,7 @@ class Legendre2D(OrthoPolynomialBase):
 
     def _legendderiv1d(self, x, deg):
         """Derivative of 1D Legendre polynomial."""
-        x = np.array(x, dtype=float, copy=None, ndmin=1)
+        x = np.array(x, dtype=float, copy=False, ndmin=1)
         d = np.empty((deg + 1,) + x.shape, dtype=x.dtype)
         d[0] = x * 0 + 1
         if deg > 0:
@@ -1666,7 +1664,7 @@ class _SIP1D(PolynomialBase):
 
     _separable = False
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         order,
         coeff_prefix,
@@ -1740,15 +1738,15 @@ class _SIP1D(PolynomialBase):
         mat = np.zeros((self.order + 1, self.order + 1))
         for i in range(2, self.order + 1):
             attr = f"{coeff_prefix}_{i}_{0}"
-            mat[i, 0] = coeffs[self.param_names.index(attr)][0]
+            mat[i, 0] = coeffs[self.param_names.index(attr)]
         for i in range(2, self.order + 1):
             attr = f"{coeff_prefix}_{0}_{i}"
-            mat[0, i] = coeffs[self.param_names.index(attr)][0]
+            mat[0, i] = coeffs[self.param_names.index(attr)]
         for i in range(1, self.order):
             for j in range(1, self.order):
                 if i + j < self.order + 1:
                     attr = f"{coeff_prefix}_{i}_{j}"
-                    mat[i, j] = coeffs[self.param_names.index(attr)][0]
+                    mat[i, j] = coeffs[self.param_names.index(attr)]
         return mat
 
     def _eval_sip(self, x, y, coef):
@@ -1805,7 +1803,7 @@ class SIP(Model):
 
     _separable = False
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         crpix,
         a_order,
@@ -1861,7 +1859,7 @@ class SIP(Model):
     def __str__(self):
         parts = [f"Model: {self.__class__.__name__}"]
         for model in [self.shift_a, self.shift_b, self.sip1d_a, self.sip1d_b]:
-            parts.append(indent(str(model), 4 * " "))
+            parts.append(indent(str(model), width=4))
             parts.append("")
 
         return "\n".join(parts)
@@ -1905,7 +1903,7 @@ class InverseSIP(Model):
 
     _separable = False
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         ap_order,
         bp_order,
@@ -1944,7 +1942,7 @@ class InverseSIP(Model):
     def __str__(self):
         parts = [f"Model: {self.__class__.__name__}"]
         for model in [self.sip1d_ap, self.sip1d_bp]:
-            parts.append(indent(str(model), 4 * " "))
+            parts.append(indent(str(model), width=4))
             parts.append("")
 
         return "\n".join(parts)

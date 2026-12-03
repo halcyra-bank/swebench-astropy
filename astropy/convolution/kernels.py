@@ -8,30 +8,33 @@ from astropy.modeling import models
 from astropy.modeling.core import Fittable1DModel, Fittable2DModel
 
 from .core import Kernel, Kernel1D, Kernel2D
-from .utils import KernelSizeError, has_even_axis
+from .utils import has_even_axis, raise_even_kernel_exception
 
 __all__ = [
-    "AiryDisk2DKernel",
-    "Box1DKernel",
-    "Box2DKernel",
-    "CustomKernel",
     "Gaussian1DKernel",
     "Gaussian2DKernel",
-    "Model1DKernel",
-    "Model2DKernel",
-    "Moffat2DKernel",
-    "RickerWavelet1DKernel",
-    "RickerWavelet2DKernel",
-    "Ring2DKernel",
+    "CustomKernel",
+    "Box1DKernel",
+    "Box2DKernel",
     "Tophat2DKernel",
     "Trapezoid1DKernel",
+    "RickerWavelet1DKernel",
+    "RickerWavelet2DKernel",
+    "AiryDisk2DKernel",
+    "Moffat2DKernel",
+    "Model1DKernel",
+    "Model2DKernel",
     "TrapezoidDisk2DKernel",
+    "Ring2DKernel",
 ]
 
 
 def _round_up_to_odd_integer(value):
     i = math.ceil(value)
-    return i + 1 if i % 2 == 0 else i
+    if i % 2 == 0:
+        return i + 1
+    else:
+        return i
 
 
 class Gaussian1DKernel(Kernel1D):
@@ -186,10 +189,10 @@ class Box1DKernel(Kernel1D):
 
     The generated kernel is normalized so that it integrates to 1.
 
-    By default, the Box kernel uses the ``linear_interp`` discretization mode,
+    By default the Box kernel uses the ``linear_interp`` discretization mode,
     which allows non-shifting, even-sized kernels.  This is achieved by
     weighting the edge pixels with 1/2. E.g a Box kernel with an effective
-    smoothing of 4 pixels would have the following array: [0.5, 1, 1, 1, 0.5].
+    smoothing of 4 pixel would have the following array: [0.5, 1, 1, 1, 0.5].
 
     Parameters
     ----------
@@ -253,7 +256,7 @@ class Box2DKernel(Kernel2D):
 
     The generated kernel is normalized so that it integrates to 1.
 
-    By default, the Box kernel uses the ``linear_interp`` discretization mode,
+    By default the Box kernel uses the ``linear_interp`` discretization mode,
     which allows non-shifting, even-sized kernels.  This is achieved by
     weighting the edge pixels with 1/2.
 
@@ -566,7 +569,7 @@ class RickerWavelet1DKernel(Kernel1D):
     The Ricker wavelet, or inverted Gaussian-Laplace filter, is a
     bandpass filter. It smooths the data and removes slowly varying
     or constant structures (e.g. Background). It is useful for peak or
-    multiscale detection.
+    multi-scale detection.
 
     This kernel is derived from a normalized Gaussian function, by
     computing the second derivative. This results in an amplitude
@@ -640,7 +643,7 @@ class RickerWavelet2DKernel(Kernel2D):
     The Ricker wavelet, or inverted Gaussian-Laplace filter, is a
     bandpass filter. It smooths the data and removes slowly varying
     or constant structures (e.g. Background). It is useful for peak or
-    multiscale detection.
+    multi-scale detection.
 
     This kernel is derived from a normalized Gaussian function, by
     computing the second derivative. This results in an amplitude
@@ -959,7 +962,7 @@ class Model2DKernel(Kernel2D):
         >>> from astropy.convolution.kernels import Model2DKernel
         >>> gauss = Gaussian2D(1, 0, 0, 2, 2)
 
-    And create a custom two-dimensional kernel from it:
+    And create a custom two dimensional kernel from it:
 
         >>> gauss_kernel = Model2DKernel(gauss, x_size=9)
 
@@ -1042,7 +1045,7 @@ class CustomKernel(Kernel):
 
         # Check if array is odd in all axes
         if has_even_axis(self):
-            raise KernelSizeError("Kernel size must be odd in all axes.")
+            raise_even_kernel_exception()
 
         # Check if array is bool
         ones = self._array == 1.0

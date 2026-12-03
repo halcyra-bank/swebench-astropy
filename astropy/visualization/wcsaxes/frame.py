@@ -13,11 +13,11 @@ from matplotlib.patches import PathPatch
 from astropy.utils.exceptions import AstropyDeprecationWarning
 
 __all__ = [
-    "BaseFrame",
-    "EllipticalFrame",
-    "RectangularFrame",
     "RectangularFrame1D",
     "Spine",
+    "BaseFrame",
+    "RectangularFrame",
+    "EllipticalFrame",
 ]
 
 
@@ -31,9 +31,9 @@ class Spine:
     Parameters
     ----------
     parent_axes : `~astropy.visualization.wcsaxes.WCSAxes`
-        The parent axes.
+        The parent axes
     transform : `~matplotlib.transforms.Transform`
-        The transform from data to world.
+        The transform from data to world
     data_func : callable
         If not ``None``, it should be a function that returns the appropriate spine
         data when called with this object as the sole argument.  If ``None``, the
@@ -97,8 +97,10 @@ class Spine:
         self._world = value
         if value is None:
             self._data = None
+            self._pixel = None
         else:
             self._data = self.transform.transform(value)
+            self._pixel = self.parent_axes.transData.transform(self._data)
             self._update_normal()
 
     def _update_normal(self):
@@ -156,16 +158,6 @@ class BaseFrame(OrderedDict, metaclass=abc.ABCMeta):
     """
     Base class for frames, which are collections of
     :class:`~astropy.visualization.wcsaxes.frame.Spine` instances.
-
-    Parameters
-    ----------
-    parent_axes : `~astropy.visualization.wcsaxes.WCSAxes`
-        The axes the frame is attached to.
-    transform : `~matplotlib.transforms.Transform`
-        The transform from data to world coordinates.
-    path : `~matplotlib.path.Path`, optional
-        The path that makes up the frame, in data coordinates. If not
-        given, this is determined from the spine positions.
     """
 
     spine_class = Spine
@@ -281,47 +273,6 @@ class BaseFrame(OrderedDict, metaclass=abc.ABCMeta):
             if spine.data_func:
                 spine.data = spine.data_func(spine)
 
-    def _validate_positions(self, positions):
-        """
-        Given a string with single character positions or an iterable with
-        single or multi-character positions, emit a warning for any
-        unrecognized positions and return a list of valid positions.
-
-        Parameters
-        ----------
-        positions : str or iterable of str
-            The spine positions to validate, or ``'all'``.
-        """
-        if positions == "all":
-            return positions
-
-        valid_positions = []
-        invalid_positions = []
-        for position in positions:
-            if position in self or position == "#":
-                valid_positions.append(position)
-            else:
-                invalid_positions.append(position)
-
-        if invalid_positions:
-            if isinstance(positions, str) and positions in self:
-                hint = (
-                    f"It looks like '{positions}' matches the name of a single "
-                    f"axis. If you are trying to specify a multi-character axis "
-                    f"name, use a list or a tuple, e.g. ('{positions}',)."
-                )
-            else:
-                hint = ""
-
-            warnings.warn(
-                f"Ignoring unrecognized position(s): {invalid_positions}, should "
-                f"be one of {'/'.join(self.keys())}. In future this will "
-                f"raise an error. {hint}",
-                AstropyDeprecationWarning,
-            )
-
-        return valid_positions
-
 
 class RectangularFrame1D(BaseFrame):
     """
@@ -329,7 +280,6 @@ class RectangularFrame1D(BaseFrame):
     """
 
     spine_names = "bt"
-    _spine_auto_position_order = "bt"
     spine_class = SpineXAligned
 
     def update_spines(self):
@@ -381,7 +331,6 @@ class RectangularFrame(BaseFrame):
     """
 
     spine_names = "brtl"
-    _spine_auto_position_order = "bltr"
 
     def update_spines(self):
         xmin, xmax = self.parent_axes.get_xlim()
@@ -401,7 +350,6 @@ class EllipticalFrame(BaseFrame):
     """
 
     spine_names = "chv"
-    _spine_auto_position_order = "chv"
 
     def update_spines(self):
         xmin, xmax = self.parent_axes.get_xlim()
@@ -444,11 +392,6 @@ class EllipticalFrame(BaseFrame):
 
         FIXME: we may want to add a general method to give the user control
         over which spines are drawn.
-
-        Parameters
-        ----------
-        renderer : `~matplotlib.backend_bases.RendererBase`
-            The renderer to draw with.
         """
         axis = "c"
         pixel = self[axis]._get_pixel()

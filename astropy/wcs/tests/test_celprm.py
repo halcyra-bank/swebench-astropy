@@ -10,10 +10,10 @@ _WCS_UNDEFINED = 987654321.0e99
 
 
 def test_celprm_init():
-    # test Celprm_cnew
+    # test PyCelprm_cnew
     assert wcs.WCS().wcs.cel
 
-    # test Celprm_new
+    # test PyCelprm_new
     assert wcs.Celprm()
 
     with pytest.raises(wcs.InvalidPrjParametersError):

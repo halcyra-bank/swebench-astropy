@@ -61,7 +61,6 @@ import warnings
 
 import numpy as np
 
-from astropy.utils.compat.dask import _is_dask_array
 from astropy.utils.exceptions import AstropyUserWarning
 
 from .diff import FITSDiff, HDUDiff
@@ -72,6 +71,7 @@ from .hdu.image import ImageHDU, PrimaryHDU
 from .hdu.table import BinTableHDU
 from .header import Header
 from .util import (
+    _is_dask_array,
     _is_int,
     fileobj_closed,
     fileobj_mode,
@@ -80,19 +80,19 @@ from .util import (
 )
 
 __all__ = [
-    "append",
-    "delval",
-    "getdata",
     "getheader",
+    "getdata",
     "getval",
-    "info",
-    "printdiff",
     "setval",
-    "table_to_hdu",
+    "delval",
+    "writeto",
+    "append",
+    "update",
+    "info",
     "tabledump",
     "tableload",
-    "update",
-    "writeto",
+    "table_to_hdu",
+    "printdiff",
 ]
 
 
@@ -251,9 +251,7 @@ def getdata(filename, *args, header=None, lower=None, upper=None, view=None, **k
         if data.dtype.descr[0][0] == "":
             # this data does not have fields
             return
-
-        for n in data.dtype.names:
-            data.columns.change_name(n, trans(n))
+        data.dtype.names = [trans(n) for n in data.dtype.names]
 
     # allow different views into the underlying ndarray.  Keep the original
     # view just in case there is a problem
@@ -314,7 +312,7 @@ def setval(
     """
     Set a keyword's value from a header in a FITS file.
 
-    If the keyword already exists, its value/comment will be updated.
+    If the keyword already exists, it's value/comment will be updated.
     If it does not exist, a new card will be created and it will be
     placed before or after the specified location.  If no ``before`` or
     ``after`` is specified, it will be appended at the end.
@@ -452,13 +450,6 @@ def writeto(
     checksum : bool, optional
         If `True`, adds both ``DATASUM`` and ``CHECKSUM`` cards to the
         headers of all HDU's written to the file.
-
-    Notes
-    -----
-    gzip, zip, bzip2 and lzma compression algorithms are natively supported.
-    Compression mode is determined from the filename extension
-    ('.gz', '.zip', '.bz2' or '.xz' respectively).  It is also possible to pass
-    a compressed file object, e.g. `gzip.GzipFile`.
     """
     hdu = _makehdu(data, header)
     if hdu.is_image and not isinstance(hdu, PrimaryHDU):
@@ -468,7 +459,7 @@ def writeto(
     )
 
 
-def table_to_hdu(table, character_as_bytes=False, name=None):
+def table_to_hdu(table, character_as_bytes=False):
     """
     Convert an `~astropy.table.Table` object to a FITS
     `~astropy.io.fits.BinTableHDU`.
@@ -481,8 +472,6 @@ def table_to_hdu(table, character_as_bytes=False, name=None):
         Whether to return bytes for string columns when accessed from the HDU.
         By default this is `False` and (unicode) strings are returned, but for
         large tables this may use up a lot of memory.
-    name : str
-        Name to be populated in ``EXTNAME`` keyword.
 
     Returns
     -------
@@ -552,20 +541,16 @@ def table_to_hdu(table, character_as_bytes=False, name=None):
             # Binary FITS tables support TNULL *only* for integer data columns
             # TODO: Determine a schema for handling non-integer masked columns
             # with non-default fill values in FITS (if at all possible).
-            # Be careful that we do not set null for columns that were not masked!
             int_formats = ("B", "I", "J", "K")
-            if (
-                col.format.format in int_formats or col.format.p_format in int_formats
-            ) and hasattr(table[col.name], "mask"):
-                fill_value = tarray[col.name].fill_value
-                col.null = fill_value.astype(int)
+            if not (col.format in int_formats or col.format.p_format in int_formats):
+                continue
+
+            fill_value = tarray[col.name].fill_value
+            col.null = fill_value.astype(int)
     else:
         table_hdu = BinTableHDU.from_columns(
             tarray, header=hdr, character_as_bytes=character_as_bytes
         )
-
-    if name is not None:
-        table_hdu.name = name
 
     # Set units and format display for output HDU
     for col in table_hdu.columns:
@@ -1169,7 +1154,7 @@ def _stat_filename_or_fileobj(filename):
 def _get_file_mode(filename, default="readonly"):
     """
     Allow file object to already be opened in any of the valid modes and
-    leave the file in the same state (opened or closed) as when
+    and leave the file in the same state (opened or closed) as when
     the function was called.
     """
     mode = default
@@ -1180,8 +1165,8 @@ def _get_file_mode(filename, default="readonly"):
         mode = FILE_MODES.get(fmode)
         if mode is None:
             raise OSError(
-                f"File mode of the input file object ({fmode!r}) cannot be used to "
-                "read/write FITS files."
+                "File mode of the input file object ({!r}) cannot be used to "
+                "read/write FITS files.".format(fmode)
             )
 
     return mode, closed

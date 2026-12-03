@@ -1,71 +1,67 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 import datetime
 import fnmatch
-import functools
 import re
 import time
 import warnings
+from collections import OrderedDict, defaultdict
 from decimal import Decimal
 
 import erfa
 import numpy as np
 
 import astropy.units as u
-from astropy.utils.compat.optional_deps import HAS_MATPLOTLIB
 from astropy.utils.decorators import classproperty, lazyproperty
 from astropy.utils.exceptions import AstropyDeprecationWarning, AstropyUserWarning
-from astropy.utils.masked import Masked
 
 from . import _parse_times, conf, utils
 from .utils import day_frac, quantity_day_frac, two_product, two_sum
 
 __all__ = [
-    "TIME_DELTA_FORMATS",
-    "TIME_FORMATS",
     "AstropyDatetimeLeapSecondWarning",
-    "TimeBesselianEpoch",
-    "TimeBesselianEpochString",
-    "TimeCxcSec",
-    "TimeDatetime",
-    "TimeDatetime64",
-    "TimeDecimalYear",
-    "TimeDeltaDatetime",
-    "TimeDeltaFormat",
-    "TimeDeltaJD",
-    "TimeDeltaNumeric",
-    "TimeDeltaQuantityString",
-    "TimeDeltaSec",
-    "TimeEpochDate",
-    "TimeEpochDateString",
-    "TimeFITS",
     "TimeFormat",
-    "TimeFromEpoch",
-    "TimeGPS",
-    "TimeGalexSec",
-    "TimeISO",
-    "TimeISOT",
     "TimeJD",
-    "TimeJulianEpoch",
-    "TimeJulianEpochString",
     "TimeMJD",
-    "TimeNumeric",
-    "TimePlotDate",
-    "TimeString",
-    "TimeUnique",
+    "TimeFromEpoch",
     "TimeUnix",
     "TimeUnixTai",
-    "TimeYMDHMS",
+    "TimeCxcSec",
+    "TimeGPS",
+    "TimeDecimalYear",
+    "TimePlotDate",
+    "TimeUnique",
+    "TimeDatetime",
+    "TimeString",
+    "TimeISO",
+    "TimeISOT",
+    "TimeFITS",
     "TimeYearDayTime",
+    "TimeEpochDate",
+    "TimeBesselianEpoch",
+    "TimeJulianEpoch",
+    "TimeDeltaFormat",
+    "TimeDeltaSec",
+    "TimeDeltaJD",
+    "TimeEpochDateString",
+    "TimeBesselianEpochString",
+    "TimeJulianEpochString",
+    "TIME_FORMATS",
+    "TIME_DELTA_FORMATS",
     "TimezoneInfo",
+    "TimeDeltaDatetime",
+    "TimeDatetime64",
+    "TimeYMDHMS",
+    "TimeNumeric",
+    "TimeDeltaNumeric",
 ]
 
 __doctest_skip__ = ["TimePlotDate"]
 
 # These both get filled in at end after TimeFormat subclasses defined.
-# It is important that these get populated by insertion order.
+# Use an OrderedDict to fix the order in which formats are tried.
 # This ensures, e.g., that 'isot' gets tried before 'fits'.
-TIME_FORMATS = {}
-TIME_DELTA_FORMATS = {}
+TIME_FORMATS = OrderedDict()
+TIME_DELTA_FORMATS = OrderedDict()
 
 # Translations between deprecated FITS timescales defined by
 # Rots et al. 2015, A&A 574:A36, and timescales used here.
@@ -143,18 +139,10 @@ class TimeFormat:
     """
 
     _default_scale = "utc"  # As of astropy 0.4
-    _default_precision = 3
-    _min_precision = 0
-    _max_precision = 9
-
     subfmts = ()
     _registry = TIME_FORMATS
 
-    # Check that numeric inputs are finite (not nan or inf). This is overridden in
-    # subclasses in which nan and inf are valid inputs.
-    _check_finite = True
-
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self, val1, val2, scale, precision, in_subfmt, out_subfmt, from_jd=False
     ):
         self.scale = scale  # validation of scale done later with _check_scale
@@ -190,7 +178,7 @@ class TimeFormat:
         if "subfmts" in cls.__dict__:
             cls.subfmts = _regexify_subfmts(cls.subfmts)
 
-        super().__init_subclass__(**kwargs)
+        return super().__init_subclass__(**kwargs)
 
     @classmethod
     def _get_allowed_subfmt(cls, subfmt):
@@ -246,28 +234,6 @@ class TimeFormat:
         if self._jd1 is not None:
             self._jd1, self._jd2 = _broadcast_writeable(self._jd1, self._jd2)
 
-    def _ensure_masked(self):
-        """Ensure that jd1 and jd2 are `~astropy.utils.masked.Masked` arrays.
-
-        The two share the same (initially all-`False`) mask.  This is a no-op if
-        the values are masked already.
-        """
-        if not isinstance(self.jd2, Masked):
-            self.jd1 = Masked(self.jd1, copy=False)
-            self.jd2 = Masked(self.jd2, mask=self.jd1.mask, copy=False)
-
-    @classmethod
-    @functools.cache
-    def fill_value(cls, subfmt):
-        """
-        Return a value corresponding to J2000 (2000-01-01 12:00:00) in this format.
-
-        This is used as a fill value for masked arrays to ensure that any ERFA
-        operations on the masked array will not fail due to the masked value.
-        """
-        tm = Time(2451545.0, format="jd", scale="utc")
-        return tm.to_value(format=cls.name, subfmt=subfmt)
-
     def __len__(self):
         return len(self.jd1)
 
@@ -281,28 +247,49 @@ class TimeFormat:
     def scale(self, val):
         self._scale = val
 
+    def mask_if_needed(self, value):
+        if self.masked:
+            value = np.ma.array(value, mask=self.mask, copy=False)
+        return value
+
+    @property
+    def mask(self):
+        if "mask" not in self.cache:
+            self.cache["mask"] = np.isnan(self.jd2)
+            if self.cache["mask"].shape:
+                self.cache["mask"].flags.writeable = False
+        return self.cache["mask"]
+
+    @property
+    def masked(self):
+        if "masked" not in self.cache:
+            self.cache["masked"] = bool(np.any(self.mask))
+        return self.cache["masked"]
+
+    @property
+    def jd2_filled(self):
+        return np.nan_to_num(self.jd2) if self.masked else self.jd2
+
     @property
     def precision(self):
         return self._precision
 
     @precision.setter
     def precision(self, val):
-        if val is None:
-            val = self._default_precision
         # Verify precision is 0-9 (inclusive)
-        if not (
-            isinstance(val, int) and self._min_precision <= val <= self._max_precision
-        ):
-            raise ValueError(
-                "precision attribute must be an int between "
-                f"{self._min_precision} and {self._max_precision}"
-            )
+        if not isinstance(val, int) or val < 0 or val > 9:
+            raise ValueError("precision attribute must be an int between 0 and 9")
         self._precision = val
 
-    def _check_finite_vals(self, val1, val2):
-        """A helper function to TimeFormat._check_val_type that's meant to be
-        optionally bypassed in subclasses that have _check_finite=False
+    @lazyproperty
+    def cache(self):
         """
+        Return the cache associated with this instance.
+        """
+        return defaultdict(dict)
+
+    def _check_val_type(self, val1, val2):
+        """Input value validation, typically overridden by derived classes."""
         # val1 cannot contain nan, but val2 can contain nan
         isfinite1 = np.isfinite(val1)
         if val1.size > 1:  # Calling .all() on a scalar is surprisingly slow
@@ -312,8 +299,11 @@ class TimeFormat:
         elif val1.size == 0:
             isfinite1 = False
         ok1 = (
-            val1.dtype.kind == "f" and val1.dtype.itemsize >= 8 and isfinite1
-        ) or val1.size == 0
+            val1.dtype.kind == "f"
+            and val1.dtype.itemsize >= 8
+            and isfinite1
+            or val1.size == 0
+        )
         ok2 = (
             val2 is None
             or (
@@ -327,11 +317,6 @@ class TimeFormat:
             raise TypeError(
                 f"Input values for {self.name} class must be finite doubles"
             )
-
-    def _check_val_type(self, val1, val2):
-        """Input value validation, typically overridden by derived classes."""
-        if self.__class__._check_finite:
-            self._check_finite_vals(val1, val2)
 
         if getattr(val1, "unit", None) is not None:
             # Convert any quantity-likes to days first, attempting to be
@@ -371,7 +356,7 @@ class TimeFormat:
             Remove ndarray subclasses since for jd1/jd2 we want a pure ndarray
             or a Python or numpy scalar.
             """
-            return val.view(np.ndarray) if isinstance(val, np.ndarray) else val
+            return np.asarray(val) if isinstance(val, np.ndarray) else val
 
         return asarray_or_scalar(val1), asarray_or_scalar(val2)
 
@@ -441,7 +426,7 @@ class TimeFormat:
         else:
             value = self.value
 
-        return value
+        return self.mask_if_needed(value)
 
     @property
     def value(self):
@@ -475,52 +460,6 @@ class TimeFormat:
                 )
 
         return subfmts
-
-    @classmethod
-    def _fill_masked_values(cls, val, val2, mask, in_subfmt):
-        """Fill masked values with the fill value for this format.
-
-        This also takes care of broadcasting the outputs to the correct shape.
-
-        Parameters
-        ----------
-        val : ndarray
-            Array of values
-        val2 : ndarray, None
-            Array of second values (or None)
-        mask : ndarray
-            Mask array
-        in_subfmt : str
-            Input subformat
-
-        Returns
-        -------
-        val, val2 : ndarray
-            Arrays with masked values filled with the fill value for this format.
-            These are copies of the originals.
-        """
-        if val2 is None:
-            val, mask = np.broadcast_arrays(val, mask)
-        else:
-            val, val2, mask = np.broadcast_arrays(val, val2, mask)
-            val2 = val2.copy()
-            val2[mask] = np.zeros_like(val2, shape=())
-
-        # Fill value needs to comply with the specified input subformat. Usually this
-        # is "*" for any matching input, but for a custom subformat the fill value
-        # needs to be compatible with the specified subformat.
-        fill_value = cls.fill_value(in_subfmt)
-
-        # For string types ensure that the numpy string length is long enough to
-        # hold the fill value for the specified subformat.
-        if (val_kind := val.dtype.kind) in ("U", "S") and (
-            new_width := len(fill_value)
-        ) > val.dtype.itemsize // (4 if val_kind == "U" else 1):
-            val = val.astype(f"{val_kind}{new_width}")  # Makes copy.
-        else:
-            val = val.copy()
-        val[mask] = fill_value
-        return val, val2
 
 
 class TimeNumeric(TimeFormat):
@@ -558,7 +497,7 @@ class TimeNumeric(TimeFormat):
             val1.dtype if orig_val2_is_none else np.result_type(val1.dtype, val2.dtype)
         )
         subfmts = self._select_subfmts(self.in_subfmt)
-        for _, dtype, convert, _ in subfmts:  # noqa: B007
+        for subfmt, dtype, convert, _ in subfmts:
             if np.issubdtype(val_dtype, dtype):
                 break
         else:
@@ -567,12 +506,12 @@ class TimeNumeric(TimeFormat):
         if convert is not None:
             try:
                 val1, val2 = convert(val1, val2)
-            except Exception as err:
+            except Exception:
                 raise TypeError(
                     f"for {self.name} class, input should be (long) doubles, string, "
                     "or Decimal, and second values are only allowed for "
                     "(long) doubles."
-                ) from err
+                )
 
         return val1, val2
 
@@ -599,7 +538,8 @@ class TimeNumeric(TimeFormat):
             digits = int(np.ceil(np.log10(unit / np.finfo(float).eps)))
             # TODO: allow a way to override the format.
             kwargs["fmt"] = f".{digits}f"
-        return subfmt[3](jd1, jd2, **kwargs)
+        value = subfmt[3](jd1, jd2, **kwargs)
+        return self.mask_if_needed(value)
 
     value = property(to_value)
 
@@ -657,26 +597,14 @@ def _check_val_type_not_quantity(format_name, val1, val2):
 
 class TimeDecimalYear(TimeNumeric):
     """
-    Time as a decimal year, with integer values corresponding to midnight of the first
-    day of each year.
+    Time as a decimal year, with integer values corresponding to midnight
+    of the first day of each year.
 
-    The fractional part represents the exact fraction of the year, considering the
-    precise number of days in the year (365 or 366). The following example shows
-    essentially how the decimal year is computed::
+    For example 2000.5 corresponds to the ISO time '2000-07-02 00:00:00'.
 
-      >>> from astropy.time import Time
-      >>> tm = Time("2024-04-05T12:34:00")
-      >>> tm0 = Time("2024-01-01T00:00:00")
-      >>> tm1 = Time("2025-01-01T00:00:00")
-      >>> print(2024 + (tm.jd - tm0.jd) / (tm1.jd - tm0.jd))  # doctest: +FLOAT_CMP
-      2024.2609934729812
-      >>> print(tm.decimalyear)  # doctest: +FLOAT_CMP
-      2024.2609934729812
-
-    Since for this format the length of the year varies between 365 and 366 days, it is
-    not possible to use Quantity input, in which a year is always 365.25 days.
-
-    This format is convenient for low-precision applications or for plotting data.
+    Since for this format the length of the year varies between 365 and
+    366 days, it is not possible to use Quantity input, in which a year
+    is always 365.25 days.
     """
 
     name = "decimalyear"
@@ -717,8 +645,9 @@ class TimeDecimalYear(TimeNumeric):
 
     def to_value(self, **kwargs):
         scale = self.scale.upper().encode("ascii")
-        # precision=0
-        iy_start, ims, ids, ihmsfs = erfa.d2dtf(scale, 0, self.jd1, self.jd2)
+        iy_start, ims, ids, ihmsfs = erfa.d2dtf(
+            scale, 0, self.jd1, self.jd2_filled  # precision=0
+        )
         imon = np.ones_like(iy_start)
         iday = np.ones_like(iy_start)
         ihr = np.zeros_like(iy_start)
@@ -906,17 +835,17 @@ class TimeUnixTai(TimeUnix):
       >>> from astropy.time import Time
       >>> t = Time('2020-01-01', scale='utc')
       >>> t.unix_tai - t.unix
-      np.float64(37.0)
+      37.0
 
       >>> # Before 1972, the offset between TAI and UTC was not integer
       >>> t = Time('1970-01-01', scale='utc')
       >>> t.unix_tai - t.unix  # doctest: +FLOAT_CMP
-      np.float64(8.000082)
+      8.000082
 
       >>> # Initial offset of 10 seconds in 1972
       >>> t = Time('1972-01-01', scale='utc')
       >>> t.unix_tai - t.unix
-      np.float64(10.0)
+      10.0
     """
 
     name = "unix_tai"
@@ -936,27 +865,6 @@ class TimeCxcSec(TimeFromEpoch):
     epoch_val2 = None
     epoch_scale = "tt"
     epoch_format = "iso"
-
-
-class TimeGalexSec(TimeUnix):
-    """
-    GALEX time: seconds since 1980-01-06 00:00:00 UTC not including leap seconds.
-
-    This is equivalent to the unix time minus 315964800.0, as shown below::
-
-      >>> t = Time("2025-01-01")
-      >>> t.unix - t.galexsec
-      np.float64(315964800.0)
-
-    In GALEX data, due to uncertainty in the spacecraft clock, the absolute time is only accurate to
-    about 1-10 seconds while the relative time within an observation is better than 0.005 s or so,
-    except on days with leap seconds, where relative times can be wrong by up to 1 s.
-    See question 101.2 in https://www.galex.caltech.edu/researcher/faq.html
-    """
-
-    name = "galexsec"
-    epoch_val = "1980-01-06 00:00:00"
-    _default_precision = 0
 
 
 class TimeGPS(TimeFromEpoch):
@@ -984,19 +892,18 @@ class TimeGPS(TimeFromEpoch):
 
 class TimePlotDate(TimeFromEpoch):
     """
-    Input for a `~matplotlib.axes.Axes` object with ax.xaxis.axis_date():
+    Matplotlib `~matplotlib.pyplot.plot_date` input:
     1 + number of days from 0001-01-01 00:00:00 UTC.
 
-    This can be used as follow::
+    This can be used directly in the matplotlib `~matplotlib.pyplot.plot_date`
+    function::
 
       >>> import matplotlib.pyplot as plt
       >>> jyear = np.linspace(2000, 2001, 20)
       >>> t = Time(jyear, format='jyear', scale='utc')
-      >>> fig, ax = plt.subplots()
-      >>> ax.xaxis.axis_date()
-      >>> ax.scatter(t.plot_date, jyear)
-      >>> fig.autofmt_xdate()  # orient date labels at a slant
-      >>> fig.show()
+      >>> plt.plot_date(t.plot_date, jyear)
+      >>> plt.gcf().autofmt_xdate()  # orient date labels at a slant
+      >>> plt.draw()
 
     For example, 730120.0003703703 is midnight on January 1, 2000.
     """
@@ -1013,9 +920,13 @@ class TimePlotDate(TimeFromEpoch):
     @lazyproperty
     def epoch(self):
         """Reference epoch time from which the time interval is measured."""
-        if HAS_MATPLOTLIB:
+        try:
+            # Matplotlib >= 3.3 has a get_epoch() function
             from matplotlib.dates import get_epoch
-
+        except ImportError:
+            # If no get_epoch() then the epoch is '0001-01-01'
+            _epoch = self._epoch
+        else:
             # Get the matplotlib date epoch as an ISOT string in UTC
             epoch_utc = get_epoch()
             from erfa import ErfaWarning
@@ -1025,9 +936,6 @@ class TimePlotDate(TimeFromEpoch):
                 warnings.filterwarnings("ignore", category=ErfaWarning)
                 _epoch = Time(epoch_utc, scale="utc", format="isot")
             _epoch.format = "jd"
-        else:
-            # If matplotlib is not installed then the epoch is '0001-01-01'
-            _epoch = self._epoch
 
         return _epoch
 
@@ -1036,7 +944,7 @@ class TimeStardate(TimeFromEpoch):
     """
     Stardate: date units from 2318-07-05 12:00:00 UTC.
     For example, stardate 41153.7 is 00:52 on April 30, 2363.
-    See https://trekguide.com/Stardates.htm#TNG for calculations and reference points.
+    See http://trekguide.com/Stardates.htm#TNG for calculations and reference points.
     """
 
     name = "stardate"
@@ -1065,14 +973,14 @@ class TimeAstropyTime(TimeUnique):
 
     name = "astropy_time"
 
-    def __new__(  # ruff: ignore[PLR0917]
+    def __new__(
         cls, val1, val2, scale, precision, in_subfmt, out_subfmt, from_jd=False
     ):
         """
         Use __new__ instead of __init__ to output a class instance that
         is the same as the class of the first Time object in the list.
         """
-        val1_0 = val1.item(0)
+        val1_0 = val1.flat[0]
         if not (
             isinstance(val1_0, Time)
             and all(type(val) is type(val1_0) for val in val1.flat)
@@ -1204,12 +1112,6 @@ class TimeDatetime(TimeUnique):
             If ``raise`` (default), raise an exception if the time is within a leap
             second. If ``warn`` then issue a warning. If ``silent`` then silently
             handle the leap second.
-        parent : object, optional
-            Parent `~astropy.time.Time` object associated with this
-            `~astropy.time.TimeFormat` object. Not used by this format.
-        out_subfmt : str or None, optional
-            Output subformat. This format has no subformats, so any value other
-            than `None` raises an exception.
 
         Returns
         -------
@@ -1230,8 +1132,9 @@ class TimeDatetime(TimeUnique):
         # Rather than define a value property directly, we have a function,
         # since we want to be able to pass in timezone information.
         scale = self.scale.upper().encode("ascii")
-        # 6 for microsec
-        iys, ims, ids, ihmsfs = erfa.d2dtf(scale, 6, self.jd1, self.jd2)
+        iys, ims, ids, ihmsfs = erfa.d2dtf(
+            scale, 6, self.jd1, self.jd2_filled  # 6 for microsec
+        )
         ihrs = ihmsfs["h"]
         imins = ihmsfs["m"]
         isecs = ihmsfs["s"]
@@ -1276,7 +1179,7 @@ class TimeDatetime(TimeUnique):
 
             out[...] = dt
 
-        return iterator.operands[-1]
+        return self.mask_if_needed(iterator.operands[-1])
 
     value = property(to_value)
 
@@ -1310,7 +1213,7 @@ class TimeYMDHMS(TimeUnique):
       >>> t.iso
       '2015-02-03 12:13:14.567'
       >>> t.ymdhms.year
-      np.int32(2015)
+      2015
     """
 
     name = "ymdhms"
@@ -1359,7 +1262,9 @@ class TimeYMDHMS(TimeUnique):
             # same shape here.
             names = val1.item().keys()
             values = val1.item().values()
-            val1_as_dict = dict(zip(names, np.broadcast_arrays(*values)))
+            val1_as_dict = {
+                name: value for name, value in zip(names, np.broadcast_arrays(*values))
+            }
 
         else:
             raise ValueError("input must be dict or table-like")
@@ -1407,7 +1312,7 @@ class TimeYMDHMS(TimeUnique):
     @property
     def value(self):
         scale = self.scale.upper().encode("ascii")
-        iys, ims, ids, ihmsfs = erfa.d2dtf(scale, 9, self.jd1, self.jd2)
+        iys, ims, ids, ihmsfs = erfa.d2dtf(scale, 9, self.jd1, self.jd2_filled)
 
         out = np.empty(
             self.jd1.shape,
@@ -1426,7 +1331,9 @@ class TimeYMDHMS(TimeUnique):
         out["hour"] = ihmsfs["h"]
         out["minute"] = ihmsfs["m"]
         out["second"] = ihmsfs["s"] + ihmsfs["f"] * 10 ** (-9)
-        return out.view(np.recarray)
+        out = out.view(np.recarray)
+
+        return self.mask_if_needed(out)
 
 
 class TimezoneInfo(datetime.tzinfo):
@@ -1479,77 +1386,6 @@ class TimezoneInfo(datetime.tzinfo):
 
     def dst(self, dt):
         return self._dst
-
-
-# Cumulative number of days in the year before the first of each month, used to
-# turn a (year, month, day) date into a day-of-year without a Python loop.
-_DAYS_BEFORE_MONTH = np.array([0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334])
-
-# Matches a "{name:spec}" replacement field and an integer format spec such as
-# "d", "02d" or "+06d" within the subformat templates used by TimeString.
-_SUBFMT_FIELD = re.compile(r"\{(\w+):([^}]*)\}")
-_INT_SPEC = re.compile(r"([+\- ]?)(0?)(\d*)d")
-
-
-def _day_of_year(year, month, day):
-    """Day of year for proleptic Gregorian dates given as integer arrays.
-
-    Parameters
-    ----------
-    year : array_like of int
-        Full proleptic Gregorian year (e.g. 2000).
-    month : array_like of int
-        Month number, 1–12.
-    day : array_like of int
-        Day of month, 1–31.
-
-    Returns
-    -------
-    yday : ndarray of int
-        Day of year, 1–366.
-    """
-    leap = ((year % 4 == 0) & (year % 100 != 0)) | (year % 400 == 0)
-    return _DAYS_BEFORE_MONTH[month - 1] + day + ((month > 2) & leap)
-
-
-def _write_decimal(out, values, width, signed):
-    """Write the zero-padded decimal digits of ``values`` into ``out``.
-
-    ``out`` is a view into a code-point buffer with ``width`` columns along its
-    last axis. With ``signed`` the first column holds an explicit ``+``/``-``.
-
-    Writing the digits with plain integer arithmetic is deliberate: it is
-    several times faster than going through NumPy's string casts (e.g.
-    ``values.astype("U")`` or ``.astype("T")``), which format each element via
-    a Python string conversion.  See
-    https://github.com/numpy/numpy/blob/9721c24ba87e6323f29e0b2f4f73aa22574c2aef/numpy/_core/src/multiarray/stringdtype/casts.cpp#L871-L877
-    Please keep this in mind before "simplifying" to one of those.
-
-    Parameters
-    ----------
-    out : ndarray of uint32, shape (..., width)
-        Output buffer slice to write into. Modified in place.
-    values : array_like of int
-        Integer values to format. Must be non-negative when ``signed`` is
-        ``False``; negative values are supported when ``signed`` is ``True``.
-    width : int
-        Number of character columns to write. Must be wide enough to hold the
-        zero-padded digits (and sign column when ``signed`` is ``True``).
-    signed : bool
-        If ``True``, overwrite the first column with ``'+'`` or ``'-'``.
-    """
-    digits = np.asarray(values, dtype=np.int64)
-    if signed:
-        negative = digits < 0
-        digits = np.abs(digits)
-    for i in range(width - 1, -1, -1):
-        # Equivalent to ``digits % 10`` but a bit faster, since the floor
-        # division is reused instead of doing a second (costly) division.
-        by10 = digits // 10
-        out[..., i] = (digits - 10 * by10) + ord("0")
-        digits = by10
-    if signed:
-        out[..., 0] = np.where(negative, ord("-"), ord("+"))
 
 
 class TimeString(TimeUnique):
@@ -1671,7 +1507,8 @@ class TimeString(TimeUnique):
                     continue
 
             return vals
-        raise ValueError(f"Time {timestr} does not match {self.name} format")
+        else:
+            raise ValueError(f"Time {timestr} does not match {self.name} format")
 
     def set_jds(self, val1, val2):
         """Parse the time strings contained in val1 and set jd1, jd2."""
@@ -1727,9 +1564,6 @@ class TimeString(TimeUnique):
         jd1, jd2 = erfa.dtf2d(
             self.scale.upper().encode("ascii"), *iterator.operands[1:]
         )
-        # The iterator above eats the mask...
-        if isinstance(val1, Masked):
-            jd1 = Masked(jd1, mask=val1.mask.copy())
         jd1, jd2 = day_frac(jd1, jd2)
 
         return jd1, jd2
@@ -1770,10 +1604,12 @@ class TimeString(TimeUnique):
     def str_kwargs(self):
         """
         Generator that yields a dict of values corresponding to the
-        calendar date and time for internal JD values in flattened "C" order.
+        calendar date and time for the internal JD values.
         """
         scale = (self.scale.upper().encode("ascii"),)
-        iys, ims, ids, ihmsfs = erfa.d2dtf(scale, self.precision, self.jd1, self.jd2)
+        iys, ims, ids, ihmsfs = erfa.d2dtf(
+            scale, self.precision, self.jd1, self.jd2_filled
+        )
 
         # Get the str_fmt element of the first allowed output subformat
         _, _, str_fmt = self._select_subfmts(self.out_subfmt)[0]
@@ -1786,9 +1622,7 @@ class TimeString(TimeUnique):
         isecs = ihmsfs["s"]
         ifracs = ihmsfs["f"]
         for iy, im, id, ihr, imin, isec, ifracsec in np.nditer(
-            [iys, ims, ids, ihrs, imins, isecs, ifracs],
-            flags=["zerosize_ok"],
-            order="C",
+            [iys, ims, ids, ihrs, imins, isecs, ifracs], flags=["zerosize_ok"]
         ):
             if has_yday:
                 yday = datetime.datetime(iy, im, id).timetuple().tm_yday
@@ -1812,140 +1646,6 @@ class TimeString(TimeUnique):
         """
         return str_fmt.format(**kwargs)
 
-    @staticmethod
-    def _field_width(spec, values):
-        """Fixed character width of an integer format ``spec`` over ``values``.
-
-        Returns ``(width, signed)``, or ``(None, None)`` when the field cannot
-        be built as a fixed-width column (e.g. a bare ``d`` whose values do not
-        all have the same number of digits), signalling that the caller should
-        fall back to formatting element by element.
-
-        Parameters
-        ----------
-        spec : str
-            The format spec portion of a ``{name:spec}`` replacement field,
-            e.g. ``"d"``, ``"02d"``, or ``"+06d"``.
-        values : ndarray of int
-            The integer values that will be formatted under this spec.
-
-        Returns
-        -------
-        width : int or None
-            Fixed character width of the field, or ``None`` if the field
-            cannot be rendered at a uniform width by this function.
-        signed : bool or None
-            ``True`` if the first character is an explicit ``'+'``/``'-'``
-            sign, ``False`` if the field is unsigned, or ``None`` when
-            ``width`` is ``None``.
-        """
-        match = _INT_SPEC.fullmatch(spec)
-        if match is None:
-            return None, None
-        sign, zero, digits = match.group(1, 2, 3)
-        if digits:
-            # We build columns by zero-padding, so a fixed width without the
-            # "0" flag (which pads with spaces) is left to the per-element path.
-            # And "real" formatting widens the field when a value does not fit,
-            # so a value needing more characters than ``width`` would be silently
-            # truncated in our fixed-width column; fall back in that (rare) case
-            # too -- e.g. a year past 9999 in the signed FITS ``{year:+06d}``.
-            width = int(digits)
-            signed = sign == "+"
-            fits = zero
-            if zero and values.size:
-                n_sign = 1 if signed or int(values.min()) < 0 else 0
-                fits = len(str(int(np.abs(values).max()))) + n_sign <= width
-            return (width, signed) if fits else (None, None)
-        # A bare "d" has no field width, so the width follows the values and we
-        # can only pre-size the column if they share a digit count and need no
-        # sign (a forced "+" or a negative value would make the width vary too).
-        if values.size == 0:
-            return 1, False
-        low = int(values.min())
-        lo = len(str(low))
-        hi = len(str(int(values.max())))
-        if sign or low < 0 or lo != hi:
-            return None, None
-        return hi, False
-
-    def _value_fast(self, str_fmt):
-        """Build the output strings for ``str_fmt`` with array operations.
-
-        Returns ``None`` if ``str_fmt`` has a field we cannot lay out at a fixed
-        width, leaving the caller to format the times one element at a time.
-
-        Parameters
-        ----------
-        str_fmt : str
-            Output template string containing ``{name:spec}`` replacement
-            fields, e.g. ``"{year:d}-{mon:02d}-{day:02d}"``.
-
-        Returns
-        -------
-        out : ndarray of str or None
-            Array of formatted time strings with the same shape as
-            ``self.jd1``, or ``None`` if any field in ``str_fmt`` cannot be
-            rendered at a fixed width (signalling the caller to fall back to
-            per-element formatting).
-        """
-        scale = (self.scale.upper().encode("ascii"),)
-        iys, ims, ids, ihmsfs = erfa.d2dtf(scale, self.precision, self.jd1, self.jd2)
-        # A masked Time gives MaskedNDArray components here; the mask is applied
-        # downstream, so we format the underlying integers (matching the
-        # per-element path, which iterates over the same underlying values).
-        fields = {
-            "year": np.asarray(iys),
-            "mon": np.asarray(ims),
-            "day": np.asarray(ids),
-            "hour": np.asarray(ihmsfs["h"]),
-            "min": np.asarray(ihmsfs["m"]),
-            "sec": np.asarray(ihmsfs["s"]),
-            "fracsec": np.asarray(ihmsfs["f"]),
-        }
-        if "{yday:" in str_fmt:
-            fields["yday"] = _day_of_year(fields["year"], fields["mon"], fields["day"])
-
-        # Split the template into literal text and replacement fields, recording
-        # the fixed width of each piece so the whole row fits one buffer.
-        pieces = []
-        width = 0
-        pos = 0
-        for match in _SUBFMT_FIELD.finditer(str_fmt):
-            if match.start() > pos:
-                literal = str_fmt[pos : match.start()]
-                pieces.append((literal, None, None))
-                width += len(literal)
-            name, spec = match.group(1, 2)
-            if name not in fields:
-                return None
-            field_width, signed = self._field_width(spec, fields[name])
-            if field_width is None:
-                return None
-            pieces.append((fields[name], field_width, signed))
-            width += field_width
-            pos = match.end()
-        if pos < len(str_fmt):
-            literal = str_fmt[pos:]
-            pieces.append((literal, None, None))
-            width += len(literal)
-
-        # Write each piece into its slice of a single code-point buffer, then
-        # reinterpret the rows as fixed-width unicode strings.
-        buf = np.empty(fields["year"].shape + (width,), dtype=np.uint32)
-        col = 0
-        for value, field_width, signed in pieces:
-            if field_width is None:  # literal text
-                buf[..., col : col + len(value)] = [ord(char) for char in value]
-                col += len(value)
-            else:
-                _write_decimal(
-                    buf[..., col : col + field_width], value, field_width, signed
-                )
-                col += field_width
-
-        return buf.view(f"U{width}").reshape(self.jd1.shape)
-
     @property
     def value(self):
         # Select the first available subformat based on current
@@ -1953,20 +1653,12 @@ class TimeString(TimeUnique):
         subfmts = self._select_subfmts(self.out_subfmt)
         _, _, str_fmt = subfmts[0]
 
-        # When seconds are present the fractional part is appended here rather
-        # than baked into the template, since its width follows self.precision.
+        # TODO: fix this ugly hack
         if self.precision > 0 and str_fmt.endswith("{sec:02d}"):
             str_fmt += ".{fracsec:0" + str(self.precision) + "d}"
 
-        # Build the strings with array operations where we can. This falls back
-        # to per-element formatting for a custom format_string or any layout
-        # that is not a fixed-width run of integer fields (e.g. years that span
-        # different numbers of digits within one array).
-        if type(self).format_string is TimeString.format_string:
-            out = self._value_fast(str_fmt)
-            if out is not None:
-                return out
-
+        # Try to optimize this later.  Can't pre-allocate because length of
+        # output could change, e.g. year rolls from 999 to 1000.
         outs = []
         for kwargs in self.str_kwargs():
             outs.append(str(self.format_string(str_fmt, **kwargs)))
@@ -2157,8 +1849,7 @@ class TimeDatetime64(TimeISOT):
 
         # Finally apply mask if necessary
         if masked:
-            self.jd1 = Masked(self.jd1, mask=mask)
-            self.jd2 = Masked(self.jd2, mask=mask)
+            self.jd2[mask] = np.nan
 
     @property
     def value(self):
@@ -2306,23 +1997,11 @@ class TimeEpochDate(TimeNumeric):
 
 
 class TimeBesselianEpoch(TimeEpochDate):
-    """Besselian Epoch year as decimal value(s) like 1950.0.
+    """Besselian Epoch year as value(s) like 1950.0.
 
-    For information about this epoch format, see:
-    `<https://en.wikipedia.org/wiki/Epoch_(astronomy)#Besselian_years>`_.
-
-    The astropy Time class uses the ERFA functions ``epb2jd`` and ``epb`` to convert
-    between Besselian epoch years and Julian dates. This is roughly equivalent to the
-    following formula (see the wikipedia page for the reference)::
-
-      B = 1900.0 + (Julian date - 2415020.31352) / 365.242198781
-
-    Since for this format the length of the year varies, input needs to be floating
-    point; it is not possible to use Quantity input, for which a year always equals
-    365.25 days.
-
-    The Besselian epoch year is used for expressing the epoch or equinox in older source
-    catalogs, but it has been largely replaced by the Julian epoch year.
+    Since for this format the length of the year varies, input needs to
+    be floating point; it is not possible to use Quantity input, for
+    which a year always equals 365.25 days.
     """
 
     name = "byear"
@@ -2336,32 +2015,7 @@ class TimeBesselianEpoch(TimeEpochDate):
 
 
 class TimeJulianEpoch(TimeEpochDate):
-    """Julian epoch year as decimal value(s) like 2000.0.
-
-    This format is based the Julian year which is exactly 365.25 days/year and a day is
-    exactly 86400 SI seconds.
-
-    The Julian epoch year is defined so that 2000.0 is 12:00 TT on January 1, 2000.
-    Using astropy this is expressed as::
-
-      >>> from astropy.time import Time
-      >>> import astropy.units as u
-      >>> j2000_epoch = Time("2000-01-01T12:00:00", scale="tt")
-      >>> print(j2000_epoch.jyear)  # doctest: +FLOAT_CMP
-      2000.0
-      >>> print((j2000_epoch + 365.25 * u.day).jyear)  # doctest: +FLOAT_CMP
-      2001.0
-
-    The Julian year is commonly used in astronomy for expressing the epoch of a source
-    catalog or the time of an observation. The Julian epoch year is sometimes written as
-    a string like "J2001.5" with a preceding "J". You can initialize a ``Time`` object with
-    such a string::
-
-      >>> print(Time("J2001.5").jyear)  # doctest: +FLOAT_CMP
-      2001.5
-
-    See also: `<https://en.wikipedia.org/wiki/Julian_year_(astronomy)>`_.
-    """
+    """Julian Epoch year as value(s) like 2000.0."""
 
     name = "jyear"
     unit = erfa.DJY  # 365.25, the Julian year, for conversion to quantities
@@ -2435,10 +2089,6 @@ class TimeDeltaFormat(TimeFormat):
     """Base class for time delta representations."""
 
     _registry = TIME_DELTA_FORMATS
-    _default_precision = 3
-    # Somewhat arbitrary values that are effectively no limit for precision.
-    _min_precision = -99
-    _max_precision = 99
 
     def _check_scale(self, scale):
         """
@@ -2453,8 +2103,6 @@ class TimeDeltaFormat(TimeFormat):
 
 
 class TimeDeltaNumeric(TimeDeltaFormat, TimeNumeric):
-    _check_finite = False
-
     def set_jds(self, val1, val2):
         self._check_scale(self._scale)  # Validate scale.
         self.jd1, self.jd2 = day_frac(val1, val2, divisor=1.0 / self.unit)
@@ -2477,7 +2125,7 @@ class TimeDeltaSec(TimeDeltaNumeric):
     unit = 1.0 / erfa.DAYSEC  # for quantity input
 
 
-class TimeDeltaJD(TimeDeltaNumeric, TimeUnique):
+class TimeDeltaJD(TimeDeltaNumeric):
     """Time delta in Julian days (86400 SI seconds)."""
 
     name = "jd"
@@ -2527,237 +2175,16 @@ class TimeDeltaDatetime(TimeDeltaFormat, TimeUnique):
             jd1_, jd2_ = day_frac(jd1, jd2)
             out[...] = datetime.timedelta(days=jd1_, microseconds=jd2_ * 86400 * 1e6)
 
-        return iterator.operands[-1]
-
-
-class TimeDeltaQuantityString(TimeDeltaFormat, TimeUnique):
-    """Time delta as a string with one or more Quantity components.
-
-    This format provides a human-readable multi-scale string representation of a time
-    delta. It is convenient for applications like a configuration file or a command line
-    option.
-
-    The format is specified as follows:
-
-    - The string is a sequence of one or more components.
-    - Each component is a number followed by an astropy unit of time.
-    - For input, whitespace within the string is allowed but optional.
-    - For output, there is a single space between components.
-    - The allowed components are listed below.
-    - The order (yr, d, hr, min, s) is fixed but individual components are optional.
-
-    The allowed input component units are shown below:
-
-    - "yr": years (365.25 days)
-    - "d": days (24 hours)
-    - "hr": hours (60 minutes)
-    - "min": minutes (60 seconds)
-    - "s": seconds
-
-    .. Note:: These definitions correspond to physical units of time and are NOT
-       calendar date intervals. Thus adding "1yr" to "2000-01-01 00:00:00" will give
-       "2000-12-31 06:00:00" instead of "2001-01-01 00:00:00".
-
-    The ``out_subfmt`` attribute specifies the components to be included in the string
-    output.  The default is ``"multi"`` which represents the time delta as
-    ``"<days>d <hours>hr <minutes>min <seconds>s"``, where only non-zero components are
-    included.
-
-    - "multi": multiple components, e.g. "2d 3hr 15min 5.6s"
-    - "yr": years
-    - "d": days
-    - "hr": hours
-    - "min": minutes
-    - "s": seconds
-
-    Examples
-    --------
-    >>> from astropy.time import Time, TimeDelta
-    >>> import astropy.units as u
-
-    >>> print(TimeDelta("1yr"))
-    365d 6hr
-
-    >>> print(Time("2000-01-01") + TimeDelta("1yr"))
-    2000-12-31 06:00:00.000
-    >>> print(TimeDelta("+3.6d"))
-    3d 14hr 24min
-    >>> print(TimeDelta("-3.6d"))
-    -3d 14hr 24min
-    >>> print(TimeDelta("1yr 3.6d", out_subfmt="d"))
-    368.85d
-
-    >>> td = TimeDelta(40 * u.hr)
-    >>> print(td.to_value(format="quantity_str"))
-    1d 16hr
-    >>> print(td.to_value(format="quantity_str", subfmt="d"))
-    1.667d
-    >>> td.precision = 9
-    >>> print(td.to_value(format="quantity_str", subfmt="d"))
-    1.666666667d
-    """
-
-    name = "quantity_str"
-
-    subfmts = (
-        ("multi", None, None),
-        ("yr", None, None),
-        ("d", None, None),
-        ("hr", None, None),
-        ("min", None, None),
-        ("s", None, None),
-    )
-
-    # Regex to parse "1.02yr 2.2d 3.12hr 4.322min 5.6s" where each element is optional
-    # but the order is fixed. Each element is a float with optional exponent. Each
-    # element is named.
-    re_float = r"(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?"
-    re_ydhms = re.compile(
-        rf"""^ \s*
-        (?P<sign>[-+])? \s*  # Optional sign
-        (?=[^-+\s])  # At least one character which is not a sign or whitespace
-        ((?P<yr>{re_float}) \s* yr \s*)?
-        ((?P<d>{re_float}) \s* d \s*)?
-        ((?P<hr>{re_float}) \s* hr \s*)?
-        ((?P<min>{re_float}) \s* min \s*)?
-        ((?P<s>{re_float}) \s* s)?
-        \s* $
-        """,
-        re.VERBOSE,
-    )
-
-    def _check_val_type(self, val1, val2):
-        if val1.dtype.kind not in ("S", "U") and val1.size:
-            raise TypeError(f"Input values for {self.name} class must be strings")
-        if val2 is not None:
-            raise ValueError(
-                f"{self.name} objects do not accept a val2 but you provided {val2}"
-            )
-        return val1, None
-
-    def parse_string(self, timestr):
-        """Read time from a single string"""
-        components = ("yr", "d", "hr", "min", "s")
-
-        if (match := self.re_ydhms.match(timestr)) is None:
-            raise ValueError(
-                f"Time delta '{timestr}' does not match {self.name} format"
-            )
-
-        tm = match.groupdict()
-        vals = [float(tm[component] or 0.0) for component in components]
-        if tm["sign"] == "-":
-            vals = [-val for val in vals]
-
-        return vals
-
-    def set_jds(self, val1, val2):
-        """Parse the time strings contained in val1 and get jd1, jd2."""
-        # Be liberal in what we accept: convert bytes to ascii.
-        # Here .item() is needed for arrays with entries of unequal length,
-        # to strip trailing 0 bytes.
-        to_string = (
-            str if val1.dtype.kind == "U" else lambda x: str(x.item(), encoding="ascii")
-        )
-        iterator = np.nditer(
-            [val1, None, None, None, None, None],
-            flags=["zerosize_ok"],
-            op_dtypes=[None] + 5 * [np.double],
-        )
-        for val, yr, day, hr, min, sec in iterator:
-            val = to_string(val)
-            (
-                yr[...],
-                day[...],
-                hr[...],
-                min[...],
-                sec[...],
-            ) = self.parse_string(val)
-
-        yrs, days, hrs, mins, secs = iterator.operands[1:]
-
-        jd1 = yrs * 365.25 + days  # Exact in the case that yrs and days are integer
-        jd2 = hrs / 24.0 + mins / 1440.0 + secs / 86400.0  # Inexact
-        self.jd1, self.jd2 = day_frac(jd1, jd2)
-
-    def to_value(self, parent=None, out_subfmt=None):
-        out_subfmt = out_subfmt or self.out_subfmt
-        subfmt = self._get_allowed_subfmt(out_subfmt)
-
-        iterator = np.nditer(
-            [self.jd1, self.jd2, None],
-            flags=["refs_ok", "zerosize_ok"],
-            op_dtypes=[None, None, object],
-        )
-
-        for jd1, jd2, out in iterator:
-            jd = jd1 + jd2
-            if jd < 0:
-                jd1, jd2, jd = -jd1, -jd2, -jd  # Flip all signs
-                sign = "-"
-            else:
-                sign = ""
-
-            if subfmt in ["*", "multi"]:
-                comps = self.get_multi_comps(jd1, jd2)
-
-            else:
-                value = (jd * u.day).to_value(subfmt)
-                value = np.round(value, self.precision)
-                comps = [f"{value}{subfmt}"]
-
-            out[...] = sign + " ".join(comps)
-
-        return iterator.operands[-1]
-
-    def get_multi_comps(self, jd1, jd2):
-        jd, remainder = two_sum(jd1, jd2)
-        days = int(np.floor(jd))
-        jd -= days
-        jd += remainder
-
-        hours = int(np.floor(jd * 24.0))
-        jd -= hours / 24.0
-        mins = int(np.floor(jd * 1440.0))
-        jd -= mins / 1440.0
-        secs = np.round(jd * 86400.0, self.precision)
-
-        comp_vals = [days, hours, mins, secs]
-        if secs >= 60.0:
-            self.fix_comp_vals_overflow(comp_vals)
-
-        comps = [
-            f"{comp_val}{name}"
-            for comp_val, name in zip(comp_vals, ("d", "hr", "min", "s"))
-            if comp_val != 0
-        ]
-        if not comps:
-            comps = ["0.0s"]
-
-        return comps
-
-    @staticmethod
-    def fix_comp_vals_overflow(comp_vals):
-        comp_maxes = (None, 24, 60, 60.0)
-        for ii in [3, 2, 1]:
-            comp_val = comp_vals[ii]
-            comp_max = comp_maxes[ii]
-            if comp_val >= comp_max:
-                comp_vals[ii] -= comp_max
-                comp_vals[ii - 1] += 1
-
-    @property
-    def value(self):
-        return self.to_value()
+        return self.mask_if_needed(iterator.operands[-1])
 
 
 def _validate_jd_for_storage(jd):
     if isinstance(jd, (float, int)):
-        return np.array(jd, dtype=float)
+        return np.array(jd, dtype=np.float_)
     if isinstance(jd, np.generic) and (
-        (jd.dtype.kind == "f" and jd.dtype.itemsize <= 8) or jd.dtype.kind in "iu"
+        jd.dtype.kind == "f" and jd.dtype.itemsize <= 8 or jd.dtype.kind in "iu"
     ):
-        return np.array(jd, dtype=float)
+        return np.array(jd, dtype=np.float_)
     elif isinstance(jd, np.ndarray) and jd.dtype.kind == "f" and jd.dtype.itemsize == 8:
         return jd
     else:

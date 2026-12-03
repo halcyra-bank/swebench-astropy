@@ -40,7 +40,7 @@ class GCRS(BaseRADecFrame):
     """
     A coordinate or frame in the Geocentric Celestial Reference System (GCRS).
 
-    GCRS is distinct from ICRS mainly in that it is relative to the Earth's
+    GCRS is distinct form ICRS mainly in that it is relative to the Earth's
     center-of-mass rather than the solar system Barycenter.  That means this
     frame includes the effects of aberration (unlike ICRS). For more background
     on the GCRS, see the references provided in the
@@ -54,19 +54,9 @@ class GCRS(BaseRADecFrame):
     The frame attributes are listed under **Other Parameters**.
     """
 
-    obstime = TimeAttribute(
-        default=DEFAULT_OBSTIME, doc="The reference time (e.g., time of observation)"
-    )
-    obsgeoloc = CartesianRepresentationAttribute(
-        default=[0, 0, 0],
-        unit=u.m,
-        doc="The observer location relative to Earth center",
-    )
-    obsgeovel = CartesianRepresentationAttribute(
-        default=[0, 0, 0],
-        unit=u.m / u.s,
-        doc="The observer velocity relative to Earth center",
-    )
+    obstime = TimeAttribute(default=DEFAULT_OBSTIME)
+    obsgeoloc = CartesianRepresentationAttribute(default=[0, 0, 0], unit=u.m)
+    obsgeovel = CartesianRepresentationAttribute(default=[0, 0, 0], unit=u.m / u.s)
 
 
 # The "self-transform" is defined in icrs_cirs_transformations.py, because in
@@ -108,17 +98,7 @@ class PrecessedGeocentric(BaseRADecFrame):
     The frame attributes are listed under **Other Parameters**
     """
 
-    equinox = TimeAttribute(default=EQUINOX_J2000, doc="The equinox time")
-    obstime = TimeAttribute(
-        default=DEFAULT_OBSTIME, doc="The reference time (e.g., time of observation)"
-    )
-    obsgeoloc = CartesianRepresentationAttribute(
-        default=[0, 0, 0],
-        unit=u.m,
-        doc="The observer location relative to Earth center",
-    )
-    obsgeovel = CartesianRepresentationAttribute(
-        default=[0, 0, 0],
-        unit=u.m / u.s,
-        doc="The observer velocity relative to Earth center",
-    )
+    equinox = TimeAttribute(default=EQUINOX_J2000)
+    obstime = TimeAttribute(default=DEFAULT_OBSTIME)
+    obsgeoloc = CartesianRepresentationAttribute(default=[0, 0, 0], unit=u.m)
+    obsgeovel = CartesianRepresentationAttribute(default=[0, 0, 0], unit=u.m / u.s)

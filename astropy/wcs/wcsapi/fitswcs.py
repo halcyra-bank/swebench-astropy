@@ -7,23 +7,22 @@ import warnings
 
 import numpy as np
 
-import astropy.constants
 from astropy import units as u
+from astropy.constants import c
 from astropy.coordinates import ICRS, Galactic, SpectralCoord
 from astropy.coordinates.spectral_coordinate import (
     attach_zero_velocities,
     update_differentials_to_match,
 )
-from astropy.units import allclose as quantity_allclose
-from astropy.utils.exceptions import AstropyDeprecationWarning, AstropyUserWarning
+from astropy.utils.exceptions import AstropyUserWarning
 
 from .high_level_api import HighLevelWCSMixin
 from .low_level_api import BaseLowLevelWCS
 from .wrappers import SlicedLowLevelWCS
 
-__all__ = ["FITSWCSAPIMixin", "SlicedFITSWCS", "custom_ctype_to_ucd_mapping"]
+__all__ = ["custom_ctype_to_ucd_mapping", "SlicedFITSWCS", "FITSWCSAPIMixin"]
 
-C_SI = astropy.constants.c.si.value
+C_SI = c.si.value
 
 VELOCITY_FRAMES = {
     "GEOCENT": "gcrs",
@@ -99,7 +98,7 @@ VELOCITY_FRAMES["CMBDIPOL"] = Galactic(
     l=263.85 * u.deg,
     b=48.25 * u.deg,
     distance=0 * u.km,
-    radial_velocity=-(3.346e-3 / 2.725 * astropy.constants.c).to(u.km / u.s),
+    radial_velocity=-(3.346e-3 / 2.725 * c).to(u.km / u.s),
 )
 
 
@@ -133,7 +132,7 @@ CTYPE_TO_UCD1 = {
     "VRAD": "spect.dopplerVeloc.radio",  # Radio velocity
     "VOPT": "spect.dopplerVeloc.opt",  # Optical velocity
     "ZOPT": "src.redshift",  # Redshift
-    "AWAV": "em.wl;obs.atmos",  # Air wavelength
+    "AWAV": "em.wl",  # Air wavelength
     "VELO": "spect.dopplerVeloc",  # Apparent radial velocity
     "BETA": "custom:spect.doplerVeloc.beta",  # Beta factor (v/c)
     "STOKES": "phys.polarization.stokes",  # STOKES parameters
@@ -154,7 +153,7 @@ CTYPE_TO_UCD1 = {
     "LOCAL": "time",
     # Distance coordinates
     "DIST": "pos.distance",
-    "DSUN": "custom:pos.distance.sunToObserver",
+    "DSUN": "custom:pos.distance.sunToObserver"
     # UT() and TT() are handled separately in world_axis_physical_types
 }
 
@@ -171,7 +170,7 @@ class custom_ctype_to_ucd_mapping:
     Parameters
     ----------
     mapping : dict
-        A dictionary mapping a CTYPE value to a UCD1+ value.
+        A dictionary mapping a CTYPE value to a UCD1+ value
 
     Examples
     --------
@@ -200,10 +199,6 @@ class custom_ctype_to_ucd_mapping:
 
     def __exit__(self, type, value, tb):
         CTYPE_TO_UCD1_CUSTOM.remove(self.mapping)
-
-
-def _nan_to_none(value):
-    return None if np.isnan(value) else value
 
 
 class SlicedFITSWCS(SlicedLowLevelWCS, HighLevelWCSMixin):
@@ -240,7 +235,7 @@ class FITSWCSAPIMixin(BaseLowLevelWCS, HighLevelWCSMixin):
 
     @property
     def pixel_shape(self):
-        if all(i == 0 for i in self._naxis):
+        if self._naxis == [0, 0]:
             return None
         else:
             return tuple(self._naxis)
@@ -248,7 +243,7 @@ class FITSWCSAPIMixin(BaseLowLevelWCS, HighLevelWCSMixin):
     @pixel_shape.setter
     def pixel_shape(self, value):
         if value is None:
-            self._naxis = self.naxis * [0]
+            self._naxis = [0, 0]
         else:
             if len(value) != self.naxis:
                 raise ValueError(
@@ -288,7 +283,7 @@ class FITSWCSAPIMixin(BaseLowLevelWCS, HighLevelWCSMixin):
                         types.append(custom_mapping[ctype_name])
                         break
                 else:
-                    types.append(CTYPE_TO_UCD1.get(ctype_name.upper()))
+                    types.append(CTYPE_TO_UCD1.get(ctype_name.upper(), None))
         return types
 
     @property
@@ -337,27 +332,7 @@ class FITSWCSAPIMixin(BaseLowLevelWCS, HighLevelWCSMixin):
 
         return matrix
 
-    def _out_of_bounds_to_nan(self, pixel_arrays):
-        if self.pixel_bounds is not None:
-            pixel_arrays = list(pixel_arrays)
-            for idim in range(self.pixel_n_dim):
-                if self.pixel_bounds[idim] is None:
-                    continue
-                out_of_bounds = (pixel_arrays[idim] < self.pixel_bounds[idim][0]) | (
-                    pixel_arrays[idim] > self.pixel_bounds[idim][1]
-                )
-                if np.any(out_of_bounds):
-                    pix = pixel_arrays[idim]
-                    if np.isscalar(pix):
-                        pix = np.nan
-                    else:
-                        pix = pix.astype(float, copy=True)
-                        pix[out_of_bounds] = np.nan
-                    pixel_arrays[idim] = pix
-        return pixel_arrays
-
     def pixel_to_world_values(self, *pixel_arrays):
-        pixel_arrays = self._out_of_bounds_to_nan(pixel_arrays)
         world = self.all_pix2world(*pixel_arrays, 0)
         return world[0] if self.world_n_dim == 1 else tuple(world)
 
@@ -374,8 +349,6 @@ class FITSWCSAPIMixin(BaseLowLevelWCS, HighLevelWCSMixin):
             pixel = self._array_converter(
                 lambda *args: e.best_solution, "input", *world_arrays, 0
             )
-
-        pixel = self._out_of_bounds_to_nan(pixel)
 
         return pixel[0] if self.pixel_n_dim == 1 else tuple(pixel)
 
@@ -401,32 +374,28 @@ class FITSWCSAPIMixin(BaseLowLevelWCS, HighLevelWCSMixin):
         # it. We start off by defining a hash based on the attributes of the
         # WCS that matter here (we can't just use the WCS object as a hash since
         # it is mutable)
-        # NaN values must be normalized since NaN != NaN would otherwise
-        # defeat the cache comparison below.
         wcs_hash = (
             self.naxis,
             list(self.wcs.ctype),
             list(self.wcs.cunit),
             self.wcs.radesys,
             self.wcs.specsys,
-            _nan_to_none(self.wcs.equinox),
+            self.wcs.equinox,
             self.wcs.dateobs,
             self.wcs.lng,
             self.wcs.lat,
-            _nan_to_none(self.wcs.mjdobs),
-            _nan_to_none(self.wcs.mjdavg),
-            tuple(_nan_to_none(x) for x in self.wcs.obsgeo),
         )
 
         # If the cache is present, we need to check that the 'hash' matches.
-        if (cache := getattr(self, "_components_and_classes_cache", None)) is not None:
+        if getattr(self, "_components_and_classes_cache", None) is not None:
+            cache = self._components_and_classes_cache
             if cache[0] == wcs_hash:
                 return cache[1]
             else:
                 self._components_and_classes_cache = None
 
         # Avoid circular imports by importing here
-        from astropy.coordinates import EarthLocation, SkyCoord, StokesCoord
+        from astropy.coordinates import EarthLocation, SkyCoord
         from astropy.time import Time, TimeDelta
         from astropy.time.formats import FITS_DEPRECATED_SCALES
         from astropy.wcs.utils import wcs_to_celestial_frame
@@ -447,25 +416,12 @@ class FITSWCSAPIMixin(BaseLowLevelWCS, HighLevelWCSMixin):
             else:
                 kwargs = {}
                 kwargs["frame"] = celestial_frame
-                # Very occasionally (i.e. with TAB) wcs does not convert the units
-                lon_unit = u.Unit(self.wcs.cunit[self.wcs.lng])
-                lat_unit = u.Unit(self.wcs.cunit[self.wcs.lat])
-                kwargs["unit"] = (
-                    lon_unit,
-                    lat_unit,
-                )
+                kwargs["unit"] = u.deg
 
                 classes["celestial"] = (SkyCoord, (), kwargs)
-                components[self.wcs.lng] = (
-                    "celestial",
-                    0,
-                    lambda c: c.spherical.lon.to_value(lon_unit),
-                )
-                components[self.wcs.lat] = (
-                    "celestial",
-                    1,
-                    lambda c: c.spherical.lat.to_value(lat_unit),
-                )
+
+                components[self.wcs.lng] = ("celestial", 0, "spherical.lon.degree")
+                components[self.wcs.lat] = ("celestial", 1, "spherical.lat.degree")
 
         # Next, we check for spectral components
 
@@ -485,19 +441,11 @@ class FITSWCSAPIMixin(BaseLowLevelWCS, HighLevelWCSMixin):
 
             if np.isnan(self.wcs.obsgeo[0]):
                 observer = None
-            elif np.isnan(self.wcs.mjdobs) and np.isnan(self.wcs.mjdavg):
-                warnings.warn(
-                    "OBSGEO is set but no observation time (MJD-OBS/DATE-OBS or "
-                    "MJD-AVG/DATE-AVG) is available, so the observer will "
-                    "not be set on SpectralCoord",
-                    AstropyUserWarning,
-                )
-                observer = None
             else:
                 earth_location = EarthLocation(*self.wcs.obsgeo[:3], unit=u.m)
 
                 # Get the time scale from TIMESYS or fall back to 'utc'
-                tscale = self.wcs.timesys.lower() or "utc"
+                tscale = self.wcs.timesys or "utc"
 
                 if np.isnan(self.wcs.mjdavg):
                     obstime = Time(
@@ -528,13 +476,6 @@ class FITSWCSAPIMixin(BaseLowLevelWCS, HighLevelWCSMixin):
                         )
                 elif self.wcs.specsys == "TOPOCENT":
                     observer = attach_zero_velocities(observer_location)
-                elif self.wcs.specsys == "":
-                    warnings.warn(
-                        "OBSGEO is set but SPECSYS is not set, so the observer will "
-                        "not be set on SpectralCoord",
-                        AstropyUserWarning,
-                    )
-                    observer = None
                 else:
                     raise NotImplementedError(
                         f"SPECSYS={self.wcs.specsys} not yet supported"
@@ -596,31 +537,6 @@ class FITSWCSAPIMixin(BaseLowLevelWCS, HighLevelWCSMixin):
             # of SpectralCoord - this is because we want to also be able to
             # accept plain quantities.
 
-            def apply_velocity_frame_change(spectralcoord):
-                if observer is None and spectralcoord.observer is None:
-                    # When both observers are missing we silently skip the frame
-                    # change since this is a common case and not worth warning
-                    # about.
-                    return spectralcoord
-
-                if observer is None:
-                    msg = "No observer defined on WCS"
-                elif spectralcoord.observer is None:
-                    msg = "No observer defined on SpectralCoord"
-                elif spectralcoord.target is None:
-                    msg = "No target defined on SpectralCoord"
-                else:
-                    return spectralcoord.with_observer_stationary_relative_to(observer)
-
-                warnings.warn(
-                    f"{msg}, SpectralCoord "
-                    "will be converted without any velocity "
-                    "frame change",
-                    AstropyUserWarning,
-                )
-
-                return spectralcoord
-
             if ctype == "ZOPT":
 
                 def spectralcoord_from_redshift(redshift):
@@ -636,11 +552,32 @@ class FITSWCSAPIMixin(BaseLowLevelWCS, HighLevelWCSMixin):
                 def redshift_from_spectralcoord(spectralcoord):
                     # TODO: check target is consistent between WCS and SpectralCoord,
                     # if they are not the transformation doesn't make conceptual sense.
-                    return (
-                        apply_velocity_frame_change(spectralcoord).to_value(u.m)
-                        / self.wcs.restwav
-                        - 1.0
-                    )
+                    if (
+                        observer is None
+                        or spectralcoord.observer is None
+                        or spectralcoord.target is None
+                    ):
+                        if observer is None:
+                            msg = "No observer defined on WCS"
+                        elif spectralcoord.observer is None:
+                            msg = "No observer defined on SpectralCoord"
+                        else:
+                            msg = "No target defined on SpectralCoord"
+                        warnings.warn(
+                            f"{msg}, SpectralCoord "
+                            "will be converted without any velocity "
+                            "frame change",
+                            AstropyUserWarning,
+                        )
+                        return spectralcoord.to_value(u.m) / self.wcs.restwav - 1.0
+                    else:
+                        return (
+                            spectralcoord.with_observer_stationary_relative_to(
+                                observer
+                            ).to_value(u.m)
+                            / self.wcs.restwav
+                            - 1.0
+                        )
 
                 classes["spectral"] = (u.Quantity, (), {}, spectralcoord_from_redshift)
                 components[self.wcs.spec] = ("spectral", 0, redshift_from_spectralcoord)
@@ -663,12 +600,31 @@ class FITSWCSAPIMixin(BaseLowLevelWCS, HighLevelWCSMixin):
                     # TODO: check target is consistent between WCS and SpectralCoord,
                     # if they are not the transformation doesn't make conceptual sense.
                     doppler_equiv = u.doppler_relativistic(self.wcs.restwav * u.m)
-                    return (
-                        apply_velocity_frame_change(spectralcoord).to_value(
-                            u.m / u.s, doppler_equiv
+                    if (
+                        observer is None
+                        or spectralcoord.observer is None
+                        or spectralcoord.target is None
+                    ):
+                        if observer is None:
+                            msg = "No observer defined on WCS"
+                        elif spectralcoord.observer is None:
+                            msg = "No observer defined on SpectralCoord"
+                        else:
+                            msg = "No target defined on SpectralCoord"
+                        warnings.warn(
+                            f"{msg}, SpectralCoord "
+                            "will be converted without any velocity "
+                            "frame change",
+                            AstropyUserWarning,
                         )
-                        / C_SI
-                    )
+                        return spectralcoord.to_value(u.m / u.s, doppler_equiv) / C_SI
+                    else:
+                        return (
+                            spectralcoord.with_observer_stationary_relative_to(
+                                observer
+                            ).to_value(u.m / u.s, doppler_equiv)
+                            / C_SI
+                        )
 
                 classes["spectral"] = (u.Quantity, (), {}, spectralcoord_from_beta)
                 components[self.wcs.spec] = ("spectral", 0, beta_from_spectralcoord)
@@ -676,46 +632,16 @@ class FITSWCSAPIMixin(BaseLowLevelWCS, HighLevelWCSMixin):
             else:
                 kwargs["unit"] = self.wcs.cunit[ispec]
 
-                # Make sure that if restfrq is defined and restwav is not or
-                # vice-versa, we define the other one. Typically if e.g.
-                # RESTFRQ is defined in the original FITS header, wcs.restwav
-                # is 0.
-
-                if ctype in ("VELO", "VRAD", "VOPT"):
-                    restfrq = self.wcs.restfrq
-                    restwav = self.wcs.restwav
-
-                    if restfrq > 0 or restwav > 0:
-                        if restwav == 0:
-                            restfrq = u.Quantity(restfrq, u.Hz)
-                            restwav = restfrq.to(u.m, u.spectral())
-                        elif restfrq == 0:
-                            restwav = u.Quantity(restwav, u.m)
-                            restfrq = restwav.to(u.Hz, u.spectral())
-                        else:
-                            restfrq = u.Quantity(restfrq, u.Hz)
-                            restwav = u.Quantity(restwav, u.m)
-                            restfrq_derived = restwav.to(u.Hz, u.spectral())
-                            if not quantity_allclose(
-                                restfrq, restfrq_derived, rtol=1e-4
-                            ):
-                                used = "restwav" if ctype == "VOPT" else "restfrq"
-                                warnings.warn(
-                                    f"restfrq={restfrq} and restwav={restwav}={restfrq_derived} "
-                                    f"are not consistent to rtol=1e-4, choosing {used}. In future, "
-                                    f"this will raise an exception.",
-                                    AstropyDeprecationWarning,
-                                )
-
-                        if ctype == "VELO":
-                            kwargs["doppler_convention"] = "relativistic"
-                            kwargs["doppler_rest"] = restfrq
-                        elif ctype == "VRAD":
-                            kwargs["doppler_convention"] = "radio"
-                            kwargs["doppler_rest"] = restfrq
-                        elif ctype == "VOPT":
-                            kwargs["doppler_convention"] = "optical"
-                            kwargs["doppler_rest"] = restwav
+                if self.wcs.restfrq > 0:
+                    if ctype == "VELO":
+                        kwargs["doppler_convention"] = "relativistic"
+                        kwargs["doppler_rest"] = self.wcs.restfrq * u.Hz
+                    elif ctype == "VRAD":
+                        kwargs["doppler_convention"] = "radio"
+                        kwargs["doppler_rest"] = self.wcs.restfrq * u.Hz
+                    elif ctype == "VOPT":
+                        kwargs["doppler_convention"] = "optical"
+                        kwargs["doppler_rest"] = self.wcs.restwav * u.m
 
                 def spectralcoord_from_value(value):
                     if isinstance(value, SpectralCoord):
@@ -727,7 +653,28 @@ class FITSWCSAPIMixin(BaseLowLevelWCS, HighLevelWCSMixin):
                 def value_from_spectralcoord(spectralcoord):
                     # TODO: check target is consistent between WCS and SpectralCoord,
                     # if they are not the transformation doesn't make conceptual sense.
-                    return apply_velocity_frame_change(spectralcoord).to_value(**kwargs)
+                    if (
+                        observer is None
+                        or spectralcoord.observer is None
+                        or spectralcoord.target is None
+                    ):
+                        if observer is None:
+                            msg = "No observer defined on WCS"
+                        elif spectralcoord.observer is None:
+                            msg = "No observer defined on SpectralCoord"
+                        else:
+                            msg = "No target defined on SpectralCoord"
+                        warnings.warn(
+                            f"{msg}, SpectralCoord "
+                            "will be converted without any velocity "
+                            "frame change",
+                            AstropyUserWarning,
+                        )
+                        return spectralcoord.to_value(**kwargs)
+                    else:
+                        return spectralcoord.with_observer_stationary_relative_to(
+                            observer
+                        ).to_value(**kwargs)
 
                 classes["spectral"] = (u.Quantity, (), {}, spectralcoord_from_value)
                 components[self.wcs.spec] = ("spectral", 0, value_from_spectralcoord)
@@ -748,8 +695,8 @@ class FITSWCSAPIMixin(BaseLowLevelWCS, HighLevelWCSMixin):
                     # Initialize delta
                     reference_time_delta = None
 
-                    # Extract time scale, and remove any algorithm code
-                    scale = self.wcs.ctype[i].split("-")[0].lower()
+                    # Extract time scale
+                    scale = self.wcs.ctype[i].lower()
 
                     if scale == "time":
                         if self.wcs.timesys:
@@ -827,13 +774,6 @@ class FITSWCSAPIMixin(BaseLowLevelWCS, HighLevelWCSMixin):
 
                     classes[name] = (Time, (), {}, time_from_reference_and_offset)
                     components[i] = (name, 0, offset_from_time_and_reference)
-
-        if "phys.polarization.stokes" in self.world_axis_physical_types:
-            for i in range(self.naxis):
-                if self.world_axis_physical_types[i] == "phys.polarization.stokes":
-                    name = "stokes"
-                    classes[name] = (StokesCoord, (), {})
-                    components[i] = (name, 0, "value")
 
         # Fallback: for any remaining components that haven't been identified, just
         # return Quantity as the class to use

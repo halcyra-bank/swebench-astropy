@@ -6,10 +6,6 @@
 SAMP (Simple Application Messaging Protocol) (`astropy.samp`)
 *************************************************************
 
-.. warning::
-    ``astropy.samp`` was deprecated in version 8.0 and will be removed in a future version;
-    please use ``pyvo.samp`` instead. See more docs at: https://pyvo.readthedocs.io/en/stable/samp/index.html
-
 `astropy.samp` is a Python implementation of the SAMP messaging system.
 
 Simple Application Messaging Protocol (SAMP) is an inter-process communication
@@ -17,8 +13,8 @@ system that allows different client programs, usually running on the same
 computer, to communicate with each other by exchanging short messages that may
 reference external data files. The protocol has been developed within the
 International Virtual Observatory Alliance (IVOA) and is understood by many
-desktop astronomy tools, including |TOPCAT|, `SAO DS9 <http://ds9.si.edu/>`_,
-and `Aladin <https://aladin.unistra.fr>`_.
+desktop astronomy tools, including `TOPCAT`_, `SAO DS9 <http://ds9.si.edu/>`_,
+and `Aladin <http://aladin.u-strasbg.fr>`_.
 
 So by using the classes in `astropy.samp`, Python code can interact with
 other running desktop clients, for instance displaying a named FITS file in DS9,
@@ -42,7 +38,7 @@ The following classes are available in `astropy.samp`:
 * |SAMPHubServer|, which is used to instantiate a hub server that clients can
   then connect to.
 * |SAMPHubProxy|, which is used to connect to an existing hub (including hubs
-  started from other applications such as |TOPCAT|).
+  started from other applications such as `TOPCAT`_).
 * |SAMPClient|, which is used to create a SAMP client.
 * |SAMPIntegratedClient|, which is the same as |SAMPClient| except that it has
   a self-contained |SAMPHubProxy| to provide a simpler user interface.
@@ -74,10 +70,7 @@ Using `astropy.samp`
 Reference/API
 =============
 
-.. toctree::
-   :maxdepth: 2
-
-   ref_api
+.. automodapi:: astropy.samp
 
 Acknowledgments
 ===============

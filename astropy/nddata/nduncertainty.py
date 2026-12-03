@@ -11,13 +11,13 @@ from astropy import log
 from astropy.units import Quantity, Unit, UnitConversionError
 
 __all__ = [
-    "IncompatibleUncertaintiesException",
-    "InverseVariance",
     "MissingDataAssociationException",
+    "IncompatibleUncertaintiesException",
     "NDUncertainty",
     "StdDevUncertainty",
     "UnknownUncertainty",
     "VarianceUncertainty",
+    "InverseVariance",
 ]
 
 # mapping from collapsing operations to the complementary methods used for `to_variance`
@@ -143,7 +143,11 @@ class NDUncertainty(metaclass=ABCMeta):
         else:
             self._unit = Unit(unit)
 
-        self.array = deepcopy(array) if copy else array
+        if copy:
+            array = deepcopy(array)
+            unit = deepcopy(unit)
+
+        self.array = array
         self.parent_nddata = None  # no associated NDData - until it is set!
 
     @property
@@ -171,7 +175,7 @@ class NDUncertainty(metaclass=ABCMeta):
     @array.setter
     def array(self, value):
         if isinstance(value, (list, np.ndarray)):
-            value = np.asarray(value)
+            value = np.array(value, subok=False, copy=False)
         self._array = value
 
     @property
@@ -195,8 +199,9 @@ class NDUncertainty(metaclass=ABCMeta):
                     self._data_unit_to_uncertainty_unit(parent_unit).to(value)
                 except UnitConversionError:
                     raise UnitConversionError(
-                        f"Unit {value} is incompatible with unit {parent_unit} of "
-                        "parent nddata"
+                        "Unit {} is incompatible with unit {} of parent nddata".format(
+                            value, parent_unit
+                        )
                     )
 
             self._unit = Unit(value)
@@ -279,9 +284,9 @@ class NDUncertainty(metaclass=ABCMeta):
                     unit_from_data.to(self.unit)
                 except UnitConversionError:
                     raise UnitConversionError(
-                        f"Unit {self.unit} of uncertainty "
-                        f"incompatible with unit {parent_unit} of "
-                        "data"
+                        "Unit {} of uncertainty "
+                        "incompatible with unit {} of "
+                        "data".format(self.unit, parent_unit)
                     )
 
     @abstractmethod
@@ -300,7 +305,7 @@ class NDUncertainty(metaclass=ABCMeta):
         except AttributeError:
             # In case it wasn't possible to use array2string
             body = str(self.array)
-        return f"{prefix}{body})"
+        return "".join([prefix, body, ")"])
 
     def __getstate__(self):
         # Because of the weak reference the class wouldn't be picklable.
@@ -376,8 +381,9 @@ class NDUncertainty(metaclass=ABCMeta):
         if not self.supports_correlated:
             if isinstance(correlation, np.ndarray) or correlation != 0:
                 raise ValueError(
-                    f"{type(self).__name__} does not support uncertainty propagation"
+                    "{} does not support uncertainty propagation"
                     " with correlation."
+                    "".format(self.__class__.__name__)
                 )
 
         if other_nddata is not None:
@@ -402,7 +408,7 @@ class NDUncertainty(metaclass=ABCMeta):
             # assume this is a collapsing operation:
             result = self._propagate_collapse(operation, axis)
 
-        return self.__class__(array=result, copy=False)
+        return self.__class__(result, copy=False)
 
     def _convert_uncertainty(self, other_uncert):
         """Checks if the uncertainties are compatible for propagation.
@@ -556,6 +562,10 @@ class _VariancePropagationMixin:
         numpy_op : function
             Numpy operation like `np.sum` or `np.max` to use in the collapse
 
+        subtract : bool, optional
+            If ``True``, propagate for subtraction, otherwise propagate for
+            addition.
+
         axis : tuple, optional
             Axis on which to compute collapsing operations.
         """
@@ -649,7 +659,7 @@ class _VariancePropagationMixin:
             preserve_axes,
         )
 
-    def _propagate_add_sub(  # ruff: ignore[PLR0917]
+    def _propagate_add_sub(
         self,
         other_uncert,
         result_data,
@@ -742,7 +752,7 @@ class _VariancePropagationMixin:
 
         return from_variance(result)
 
-    def _propagate_multiply_divide(  # ruff: ignore[PLR0917]
+    def _propagate_multiply_divide(
         self,
         other_uncert,
         result_data,

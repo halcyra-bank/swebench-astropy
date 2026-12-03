@@ -1,6 +1,5 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 """Tests for physical functions."""
-
 # pylint: disable=no-member, invalid-name
 import numpy as np
 import pytest
@@ -22,7 +21,6 @@ __doctest_skip__ = ["*"]
 
 
 fitters = [LevMarLSQFitter, TRFLSQFitter, LMLSQFitter, DogBoxLSQFitter]
-fitters_bounds = [LevMarLSQFitter, TRFLSQFitter, DogBoxLSQFitter]
 
 
 # BlackBody tests
@@ -80,7 +78,7 @@ def test_blackbody_return_units():
 
 
 @pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
-@pytest.mark.parametrize("fitter", fitters_bounds)
+@pytest.mark.parametrize("fitter", fitters)
 def test_blackbody_fit(fitter):
     fitter = fitter()
 
@@ -88,10 +86,7 @@ def test_blackbody_fit(fitter):
         rtol = 0.54
         atol = 1e-15
     else:
-        # The Jacobian is estimated by finite differences and the fit
-        # stops in a shallow valley, so the result is only reproducible
-        # to a few parts in 1e5.
-        rtol = 1e-4
+        rtol = 1e-7
         atol = 0
 
     b = BlackBody(3000 * u.K, scale=5e-17 * u.Jy / u.sr)
@@ -99,11 +94,10 @@ def test_blackbody_fit(fitter):
     wav = np.array([0.5, 5, 10]) * u.micron
     fnu = np.array([1, 10, 5]) * u.Jy / u.sr
 
-    with np.errstate(divide="ignore", over="ignore"):
-        b_fit = fitter(b, wav, fnu, maxiter=1000)
+    b_fit = fitter(b, wav, fnu, maxiter=1000)
 
-    assert_quantity_allclose(b_fit.temperature, 2840.6827973254926 * u.K, rtol=rtol)
-    assert_quantity_allclose(b_fit.scale, 5.80398240748459e-17, rtol=rtol, atol=atol)
+    assert_quantity_allclose(b_fit.temperature, 2840.7438355865065 * u.K, rtol=rtol)
+    assert_quantity_allclose(b_fit.scale, 5.803783292762381e-17, atol=atol)
 
 
 def test_blackbody_overflow():
@@ -145,12 +139,9 @@ def test_blackbody_exceptions_and_warnings():
     bb = BlackBody(5000 * u.K)
 
     # Zero wavelength given for conversion to Hz
-    with (
-        pytest.warns(AstropyUserWarning, match="invalid") as w,
-        np.errstate(divide="ignore", invalid="ignore"),
-    ):
+    with pytest.warns(AstropyUserWarning, match="invalid") as w:
         bb(0 * u.AA)
-    assert len(w) == 1
+    assert len(w) == 3  # 2 of these are RuntimeWarning from zero divide
 
     # Negative wavelength given for conversion to Hz
     with pytest.warns(AstropyUserWarning, match="invalid") as w:
@@ -496,7 +487,7 @@ def test_NFW_evaluate(mass):
 
 
 @pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
-@pytest.mark.parametrize("fitter", fitters_bounds)
+@pytest.mark.parametrize("fitter", fitters)
 def test_NFW_fit(fitter):
     """Test linear fitting of NFW model."""
     fitter = fitter()

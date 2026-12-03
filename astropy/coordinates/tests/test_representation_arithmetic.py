@@ -10,31 +10,26 @@ from astropy.coordinates import (
     CartesianDifferential,
     CartesianRepresentation,
     CylindricalDifferential,
-    CylindricalPhysicalDifferential,
     CylindricalRepresentation,
     Latitude,
     Longitude,
     PhysicsSphericalDifferential,
-    PhysicsSphericalPhysicalDifferential,
     PhysicsSphericalRepresentation,
     RadialDifferential,
     RadialRepresentation,
     SphericalCosLatDifferential,
     SphericalDifferential,
-    SphericalPhysicalDifferential,
     SphericalRepresentation,
     UnitSphericalCosLatDifferential,
     UnitSphericalDifferential,
     UnitSphericalRepresentation,
-    angular_separation,
 )
-from astropy.coordinates.matrix_utilities import rotation_matrix
+from astropy.coordinates.angle_utilities import angular_separation
 from astropy.coordinates.representation import DIFFERENTIAL_CLASSES
 from astropy.tests.helper import assert_quantity_allclose, quantity_allclose
 
 
 def assert_representation_allclose(actual, desired, rtol=1.0e-7, atol=None, **kwargs):
-    __tracebackhide__ = True
     actual_xyz = actual.to_cartesian().get_xyz(xyz_axis=-1)
     desired_xyz = desired.to_cartesian().get_xyz(xyz_axis=-1)
     actual_xyz, desired_xyz = np.broadcast_arrays(actual_xyz, desired_xyz, subok=True)
@@ -180,7 +175,7 @@ class TestArithmetic:
         with pytest.raises(TypeError):
             in_rep * in_rep
         with pytest.raises(TypeError):
-            {} * in_rep
+            dict() * in_rep
 
     def test_mul_div_unit_spherical(self):
         s1 = self.unit_spherical * self.distance
@@ -403,7 +398,9 @@ class TestArithmetic:
         in_rep = self.cartesian.represent_as(representation)
         r_cross_r = in_rep.cross(in_rep)
         assert isinstance(r_cross_r, representation)
-        assert_quantity_allclose(r_cross_r.norm(), 0.0 * u.kpc**2, atol=1.0 * u.mpc**2)
+        assert_quantity_allclose(
+            r_cross_r.norm(), 0.0 * u.kpc**2, atol=1.0 * u.mpc**2
+        )
         r_cross_r_rev = in_rep.cross(in_rep[::-1])
         sep = angular_separation(self.lon, self.lat, self.lon[::-1], self.lat[::-1])
         expected = self.distance * self.distance[::-1] * np.sin(sep)
@@ -634,11 +631,11 @@ class TestSphericalDifferential:
         self._setup(omit_coslat)
         if omit_coslat:
             assert self.SD_cls is SphericalCosLatDifferential
-            assert self.SD_cls.name == "sphericalcoslat"
+            assert self.SD_cls.get_name() == "sphericalcoslat"
         else:
             assert self.SD_cls is SphericalDifferential
-            assert self.SD_cls.name == "spherical"
-        assert self.SD_cls.name in DIFFERENTIAL_CLASSES
+            assert self.SD_cls.get_name() == "spherical"
+        assert self.SD_cls.get_name() in DIFFERENTIAL_CLASSES
 
     def test_simple_differentials(self, omit_coslat):
         self._setup(omit_coslat)
@@ -806,11 +803,11 @@ class TestUnitSphericalDifferential:
         self._setup(omit_coslat)
         if omit_coslat:
             assert self.USD_cls is UnitSphericalCosLatDifferential
-            assert self.USD_cls.name == "unitsphericalcoslat"
+            assert self.USD_cls.get_name() == "unitsphericalcoslat"
         else:
             assert self.USD_cls is UnitSphericalDifferential
-            assert self.USD_cls.name == "unitspherical"
-        assert self.USD_cls.name in DIFFERENTIAL_CLASSES
+            assert self.USD_cls.get_name() == "unitspherical"
+        assert self.USD_cls.get_name() in DIFFERENTIAL_CLASSES
 
     def test_simple_differentials(self, omit_coslat):
         self._setup(omit_coslat)
@@ -925,8 +922,8 @@ class TestRadialDifferential:
         self.sf = s.scale_factors()
 
     def test_name(self):
-        assert RadialDifferential.name == "radial"
-        assert RadialDifferential.name in DIFFERENTIAL_CLASSES
+        assert RadialDifferential.get_name() == "radial"
+        assert RadialDifferential.get_name() in DIFFERENTIAL_CLASSES
 
     def test_simple_differentials(self):
         r, s, e, sf = self.r, self.s, self.e, self.sf
@@ -969,8 +966,8 @@ class TestPhysicsSphericalDifferential:
         self.sf = s.scale_factors()
 
     def test_name(self):
-        assert PhysicsSphericalDifferential.name == "physicsspherical"
-        assert PhysicsSphericalDifferential.name in DIFFERENTIAL_CLASSES
+        assert PhysicsSphericalDifferential.get_name() == "physicsspherical"
+        assert PhysicsSphericalDifferential.get_name() in DIFFERENTIAL_CLASSES
 
     def test_simple_differentials(self):
         s, e, sf = self.s, self.e, self.sf
@@ -1028,8 +1025,8 @@ class TestCylindricalDifferential:
         self.sf = s.scale_factors()
 
     def test_name(self):
-        assert CylindricalDifferential.name == "cylindrical"
-        assert CylindricalDifferential.name in DIFFERENTIAL_CLASSES
+        assert CylindricalDifferential.get_name() == "cylindrical"
+        assert CylindricalDifferential.get_name() in DIFFERENTIAL_CLASSES
 
     def test_simple_differentials(self):
         s, e, sf = self.s, self.e, self.sf
@@ -1081,8 +1078,8 @@ class TestCartesianDifferential:
         self.sf = s.scale_factors()
 
     def test_name(self):
-        assert CartesianDifferential.name == "cartesian"
-        assert CartesianDifferential.name in DIFFERENTIAL_CLASSES
+        assert CartesianDifferential.get_name() == "cartesian"
+        assert CartesianDifferential.get_name() in DIFFERENTIAL_CLASSES
 
     def test_simple_differentials(self):
         s, e, sf = self.s, self.e, self.sf
@@ -1119,132 +1116,6 @@ class TestCartesianDifferential:
             CartesianDifferential(1.0 * u.kpc / u.s, 2.0 * u.kpc, 3.0 * u.kpc)
         with pytest.raises(ValueError):
             CartesianDifferential(1.0 * u.kpc, 2.0 * u.kpc, 3.0 * u.kpc, xyz_axis=1)
-
-
-PHYSICAL_DIFFERENTIAL_CASES = [
-    (
-        SphericalRepresentation(
-            lon=[0.0, 6.0, 21.0] * u.hourangle,
-            lat=[0.0, -30.0, 85.0] * u.deg,
-            distance=[1, 2, 3] * u.kpc,
-        ),
-        SphericalDifferential,
-        SphericalPhysicalDifferential,
-    ),
-    (
-        PhysicsSphericalRepresentation(
-            phi=[0.0, 90.0, 315.0] * u.deg,
-            theta=[90.0, 120.0, 5.0] * u.deg,
-            r=[1, 2, 3] * u.kpc,
-        ),
-        PhysicsSphericalDifferential,
-        PhysicsSphericalPhysicalDifferential,
-    ),
-    (
-        CylindricalRepresentation(
-            rho=[1, 2, 3] * u.kpc, phi=[0.0, 90.0, 315.0] * u.deg, z=[3, 2, 1] * u.kpc
-        ),
-        CylindricalDifferential,
-        CylindricalPhysicalDifferential,
-    ),
-]
-
-
-@pytest.mark.parametrize(
-    "base, ang_cls, phys_cls",
-    PHYSICAL_DIFFERENTIAL_CASES,
-    ids=lambda x: getattr(x, "__name__", None),
-)
-class TestPhysicalDifferential:
-    def setup_method(self):
-        self.vel = CartesianDifferential(
-            [10.0, -200.0, 35.0], [220.0, 5.0, -80.0], [-3.0, 40.0, 150.0], u.km / u.s
-        )
-
-    def test_name(self, base, ang_cls, phys_cls):
-        assert DIFFERENTIAL_CLASSES[phys_cls.name] is phys_cls
-        assert phys_cls in base._compatible_differentials
-
-    def test_components_are_scaled_angular_rates(self, base, ang_cls, phys_cls):
-        phys = self.vel.represent_as(phys_cls, base)
-        ang = self.vel.represent_as(ang_cls, base)
-        sf = base.scale_factors()
-        for c, phys_c, ang_c in zip(base.components, phys.components, ang.components):
-            assert_quantity_allclose(
-                getattr(phys, phys_c),
-                (getattr(ang, ang_c) * sf[c]).to(u.km / u.s, u.dimensionless_angles()),
-            )
-        # Round-trip back to Cartesian and between differential classes.
-        assert_quantity_allclose(phys.to_cartesian(base).xyz, self.vel.d_xyz)
-        assert_differential_allclose(phys.represent_as(ang_cls, base), ang)
-        assert_differential_allclose(ang.represent_as(phys_cls, base), phys)
-
-    def test_norm(self, base, ang_cls, phys_cls):
-        phys = self.vel.represent_as(phys_cls, base)
-        assert_quantity_allclose(phys.norm(base), self.vel.norm())
-        assert_quantity_allclose(
-            phys.norm(base),
-            np.sqrt(sum(getattr(phys, c) ** 2 for c in phys.components)),
-        )
-
-    def test_attach_to_base(self, base, ang_cls, phys_cls):
-        phys = self.vel.represent_as(phys_cls, base)
-        assert phys._get_deriv_key(base) == "s"
-        rep = base.with_differentials(phys)
-        assert rep.differentials["s"] is phys
-        cart = rep.represent_as(CartesianRepresentation, CartesianDifferential)
-        assert_quantity_allclose(cart.differentials["s"].d_xyz, self.vel.d_xyz)
-
-    def test_transform(self, base, ang_cls, phys_cls):
-        matrix = rotation_matrix(30 * u.deg, "z") @ rotation_matrix(40 * u.deg, "x")
-        phys = self.vel.represent_as(phys_cls, base)
-        new_base = base.transform(matrix)
-        new = phys.transform(matrix, base, new_base)
-        assert isinstance(new, phys_cls)
-        assert_quantity_allclose(new.norm(new_base), phys.norm(base))
-        assert_quantity_allclose(
-            new.to_cartesian(new_base).xyz, self.vel.transform(matrix).d_xyz
-        )
-
-    @pytest.mark.parametrize(
-        "op, factor",
-        [
-            (lambda x: x * 2.0, 2.0),
-            (lambda x: x * -2.0, -2.0),
-            (lambda x: x / -4.0, -0.25),
-            (operator.neg, -1.0),
-        ],
-    )
-    def test_scale_with_base(self, base, ang_cls, phys_cls, op, factor):
-        phys = self.vel.represent_as(phys_cls, base)
-        rep = op(base.with_differentials(phys))
-        # The position should be the same, canonical one as without
-        # differentials, i.e., with non-negative distance for factor < 0.
-        expected_base = op(base)
-        for c in base.components:
-            assert_quantity_allclose(getattr(rep, c), getattr(expected_base, c))
-        expected = self.vel * factor
-        assert isinstance(rep.differentials["s"], phys_cls)
-        assert_quantity_allclose(
-            rep.differentials["s"].to_cartesian(rep).xyz,
-            expected.d_xyz,
-            atol=1e-10 * u.km / u.s,
-        )
-
-    def test_init_errors(self, base, ang_cls, phys_cls):
-        with pytest.raises(u.UnitsError, match="should have equivalent units"):
-            phys_cls(1 * u.km / u.s, 1 * u.deg / u.s, 1 * u.km / u.s)
-
-
-def test_cylindrical_physical_circular_orbit():
-    phi = np.linspace(0, 360, 7) * u.deg
-    base = CylindricalRepresentation(8 * u.kpc, phi, 0.5 * u.kpc)
-    v = 220 * u.km / u.s
-    vel = CartesianDifferential(-v * np.sin(phi), v * np.cos(phi), 0 * v)
-    phys = vel.represent_as(CylindricalPhysicalDifferential, base)
-    assert_quantity_allclose(phys.d_rho, 0 * u.km / u.s, atol=1e-10 * u.km / u.s)
-    assert_quantity_allclose(phys.d_phi_phys, 220 * u.km / u.s)
-    assert_quantity_allclose(phys.d_z, 0 * u.km / u.s, atol=1e-10 * u.km / u.s)
 
 
 class TestDifferentialConversion:
@@ -1536,7 +1407,7 @@ class TestArithmeticWithDifferentials:
         # and division there will be sign flips in the spherical distance.
         expected_c = op(
             rep.represent_as(CartesianRepresentation, {"s": CartesianDifferential}),
-            *args,
+            *args
         )
         result_c = result.represent_as(
             CartesianRepresentation, {"s": CartesianDifferential}
@@ -1562,7 +1433,7 @@ class TestArithmeticWithDifferentials:
 
         expected_c = op(
             rep.represent_as(CartesianRepresentation, {"s": CartesianDifferential}),
-            *args,
+            *args
         )
         result_c = result.represent_as(
             CartesianRepresentation, {"s": CartesianDifferential}

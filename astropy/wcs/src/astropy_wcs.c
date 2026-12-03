@@ -23,17 +23,18 @@
 #include <time.h>
 
 #include <tab.h>
-#include <wcserr.h>
 #include <wtbarr.h>
 
 /***************************************************************************
  * Wcs type
  ***************************************************************************/
 
+static PyTypeObject WcsType;
+
 static int _setup_wcs_type(PyObject* m);
 
 
-PyObject* Wcsprm_set_wtbarr_fitsio_callback(PyObject *dummy, PyObject *args) {
+PyObject* PyWcsprm_set_wtbarr_fitsio_callback(PyObject *dummy, PyObject *args) {
     PyObject *callback;
 
     if (PyArg_ParseTuple(args, "O:set_wtbarr_fitsio_callback", &callback)) {
@@ -65,7 +66,6 @@ Wcs_traverse(
   Py_VISIT(self->py_distortion_lookup[0]);
   Py_VISIT(self->py_distortion_lookup[1]);
   Py_VISIT(self->py_wcsprm);
-  Py_VISIT((PyObject*)Py_TYPE((PyObject*)self));
 
   return 0;
 }
@@ -91,10 +91,7 @@ Wcs_dealloc(
   PyObject_GC_UnTrack(self);
   Wcs_clear(self);
   pipeline_free(&self->x);
-  PyTypeObject *tp = Py_TYPE((PyObject*)self);
-  freefunc free_func = PyType_GetSlot(tp, Py_tp_free);
-  free_func((PyObject*)self);
-  Py_DECREF(tp);
+  Py_TYPE(self)->tp_free((PyObject*)self);
 }
 
 /*@null@*/ static PyObject *
@@ -104,17 +101,9 @@ Wcs_new(
     /*@unused@*/ PyObject* kwds) {
 
   Wcs* self;
-  allocfunc alloc_func = PyType_GetSlot(type, Py_tp_alloc);
-  self = (Wcs*)alloc_func(type, 0);
+  self = (Wcs*)type->tp_alloc(type, 0);
   if (self != NULL) {
     pipeline_clear(&self->x);
-    /* Wcs_init fills the pipeline without calling pipeline_init, so
-     * the eager wcserr allocation has to happen here. */
-    self->x.err = calloc(1, sizeof(struct wcserr));
-    if (self->x.err == NULL) {
-      Py_DECREF(self);
-      return PyErr_NoMemory();
-    }
     self->py_det2im[0]            = NULL;
     self->py_det2im[1]            = NULL;
     self->py_sip                  = NULL;
@@ -151,7 +140,7 @@ Wcs_init(
   /* Check and set Distortion lookup tables */
   for (i = 0; i < 2; ++i) {
     if (py_det2im[i] != NULL && py_det2im[i] != Py_None) {
-      if (!PyObject_TypeCheck(py_det2im[i], (PyTypeObject*)DistLookupType)) {
+      if (!PyObject_TypeCheck(py_det2im[i], &PyDistLookupType)) {
         PyErr_SetString(PyExc_TypeError,
                         "Arg 4 must be a pair of DistortionLookupTable or None objects");
         return -1;
@@ -160,13 +149,13 @@ Wcs_init(
       Py_CLEAR(self->py_det2im[i]);
       self->py_det2im[i] = py_det2im[i];
       Py_INCREF(py_det2im[i]);
-      self->x.det2im[i] = &(((DistLookup*)py_det2im[i])->x);
+      self->x.det2im[i] = &(((PyDistLookup*)py_det2im[i])->x);
     }
   }
 
   /* Check and set SIP */
   if (py_sip != NULL && py_sip != Py_None) {
-    if (!PyObject_TypeCheck(py_sip, (PyTypeObject*)SipType)) {
+    if (!PyObject_TypeCheck(py_sip, &PySipType)) {
       PyErr_SetString(PyExc_TypeError,
                       "Arg 1 must be Sip object");
       return -1;
@@ -175,13 +164,13 @@ Wcs_init(
     Py_CLEAR(self->py_sip);
     self->py_sip = py_sip;
     Py_INCREF(py_sip);
-    self->x.sip = &(((Sip*)py_sip)->x);
+    self->x.sip = &(((PySip*)py_sip)->x);
   }
 
   /* Check and set Distortion lookup tables */
   for (i = 0; i < 2; ++i) {
     if (py_distortion_lookup[i] != NULL && py_distortion_lookup[i] != Py_None) {
-      if (!PyObject_TypeCheck(py_distortion_lookup[i], (PyTypeObject*)DistLookupType)) {
+      if (!PyObject_TypeCheck(py_distortion_lookup[i], &PyDistLookupType)) {
         PyErr_SetString(PyExc_TypeError,
                         "Arg 2 must be a pair of DistortionLookupTable or None objects");
         return -1;
@@ -190,13 +179,13 @@ Wcs_init(
       Py_CLEAR(self->py_distortion_lookup[i]);
       self->py_distortion_lookup[i] = py_distortion_lookup[i];
       Py_INCREF(py_distortion_lookup[i]);
-      self->x.cpdis[i] = &(((DistLookup*)py_distortion_lookup[i])->x);
+      self->x.cpdis[i] = &(((PyDistLookup*)py_distortion_lookup[i])->x);
     }
   }
 
   /* Set and lookup Wcsprm object */
   if (py_wcsprm != NULL && py_wcsprm != Py_None) {
-    if (!PyObject_TypeCheck(py_wcsprm, (PyTypeObject*)WcsprmType)) {
+    if (!PyObject_TypeCheck(py_wcsprm, &PyWcsprmType)) {
       PyErr_SetString(PyExc_TypeError,
                       "Arg 3 must be Wcsprm object");
       return -1;
@@ -205,7 +194,7 @@ Wcs_init(
     Py_CLEAR(self->py_wcsprm);
     self->py_wcsprm = py_wcsprm;
     Py_INCREF(py_wcsprm);
-    self->x.wcs = &(((Wcsprm*)py_wcsprm)->x);
+    self->x.wcs = &(((PyWcsprm*)py_wcsprm)->x);
   }
 
   return 0;
@@ -218,8 +207,6 @@ Wcs_all_pix2world(
     PyObject* kwds) {
 
   int            naxis      = 2;
-  npy_intp       ncoord;
-  npy_intp       nelem;
   PyObject*      pixcrd_obj = NULL;
   int            origin     = 1;
   PyArrayObject* pixcrd     = NULL;
@@ -241,10 +228,7 @@ Wcs_all_pix2world(
     return NULL;
   }
 
-  ncoord = PyArray_DIM(pixcrd, 0);
-  nelem = PyArray_DIM(pixcrd, 1);
-
-  if (nelem < naxis) {
+  if (PyArray_DIM(pixcrd, 1) < naxis) {
     PyErr_Format(
       PyExc_RuntimeError,
       "Input array must be 2-dimensional, where the second dimension >= %d",
@@ -257,60 +241,27 @@ Wcs_all_pix2world(
     goto exit;
   }
 
-  // Force a call to wcsset via Wcsprm_cset before entering the parallel
-  // region.  This serves two purposes: (1) preserve_units unit-change
-  // detection (the original reason), and (2) ensuring wcs->flag == WCSSET
-  // so the wcsp2s call below will not invoke wcsset itself.  wcsset is the
-  // only writer wcsp2s would otherwise trigger, and by running it eagerly
-  // under the GIL here (short-circuited by wcsenq on subsequent calls) we
-  // can safely drop the wcsprm_python2c / wcsprm_c2python round-trip from
-  // around pipeline_all_pixel2world.
-  if (Wcsprm_cset(((Wcsprm*)(self->py_wcsprm)))) {
-    return NULL;
-  }
-
-  /* Make the call.
-   *
-   * The pipeline (det2im / SIP / distortion / wcsp2s stages) is read-only
-   * on the wcsprm struct -- after wcsset has run (now hoisted into
-   * Wcsprm_cset above), the transform routines consume the precomputed
-   * sub-structs wcs->lin / wcs->cel / wcs->spc plus wcs->crval[i], and
-   * never re-read the raw arrays (cd, cdelt, crpix, crota, obsgeo,
-   * mjdobs, ...) that the wcsprm_python2c / wcsprm_c2python pair was
-   * rewriting NaN <-> UNDEFINED in place.  The round-trip can therefore
-   * be dropped here without changing the transform's output, and
-   * concurrent threads no longer race on those raw arrays
-   *.
-   */
+  /* Make the call */
   Py_BEGIN_ALLOW_THREADS
   preoffset_array(pixcrd, origin);
+  wcsprm_python2c(self->x.wcs);
   status = pipeline_all_pixel2world(&self->x,
-                                    (unsigned int)ncoord,
-                                    (unsigned int)nelem,
+                                    (unsigned int)PyArray_DIM(pixcrd, 0),
+                                    (unsigned int)PyArray_DIM(pixcrd, 1),
                                     (double*)PyArray_DATA(pixcrd),
                                     (double*)PyArray_DATA(world));
+  wcsprm_c2python(self->x.wcs);
   unoffset_array(pixcrd, origin);
   Py_END_ALLOW_THREADS
   /* unoffset_array(world, origin); */
 
  exit:
-  Py_XDECREF((PyObject*)pixcrd);
+  Py_XDECREF(pixcrd);
 
   if (status == 0 || status == 8) {
-    // Since the conversion succeeded, if user has requested to preserve units,
-    // we convert the world coordinates to the original units
-    if (((Wcsprm*)(self->py_wcsprm))->unit_scaling != NULL) {
-      double *world_data = (double *)PyArray_DATA(world);
-      double *unit_scaling = ((Wcsprm*)(self->py_wcsprm))->unit_scaling;
-      for (npy_intp i = 0; i < nelem; ++i) {
-        for (npy_intp j = 0; j < ncoord; ++j) {
-            world_data[j * nelem + i] /= unit_scaling[i];
-        }
-      }
-    }
     return (PyObject*)world;
   } else {
-    Py_XDECREF((PyObject*)world);
+    Py_XDECREF(world);
     if (status == -1) {
       PyErr_SetString(
         PyExc_ValueError,
@@ -380,12 +331,12 @@ Wcs_p4_pix2foc(
 
  exit:
 
-  Py_XDECREF((PyObject*)pixcrd);
+  Py_XDECREF(pixcrd);
 
   if (status == 0) {
     return (PyObject*)foccrd;
   } else {
-    Py_XDECREF((PyObject*)foccrd);
+    Py_XDECREF(foccrd);
     if (status == -1) {
       /* Exception already set */
       return NULL;
@@ -448,12 +399,12 @@ Wcs_det2im(
 
  exit:
 
-  Py_XDECREF((PyObject*)detcrd);
+  Py_XDECREF(detcrd);
 
   if (status == 0) {
     return (PyObject*)imcrd;
   } else {
-    Py_XDECREF((PyObject*)imcrd);
+    Py_XDECREF(imcrd);
     if (status == -1) {
       /* Exception already set */
       return NULL;
@@ -511,12 +462,12 @@ Wcs_pix2foc(
 
  _exit:
 
-  Py_XDECREF((PyObject*)pixcrd);
+  Py_XDECREF(pixcrd);
 
   if (status == 0) {
     return (PyObject*)foccrd;
   } else {
-    Py_XDECREF((PyObject*)foccrd);
+    Py_XDECREF(foccrd);
     if (status == -1) {
       /* Exception already set */
       return NULL;
@@ -537,7 +488,8 @@ Wcs_get_wcs(
     return self->py_wcsprm;
   }
 
-  Py_RETURN_NONE;
+  Py_INCREF(Py_None);
+  return Py_None;
 }
 
 static int
@@ -550,7 +502,7 @@ Wcs_set_wcs(
   self->x.wcs = NULL;
 
   if (value != NULL && value != Py_None) {
-    if (!PyObject_TypeCheck(value, (PyTypeObject*)WcsprmType)) {
+    if (!PyObject_TypeCheck(value, &PyWcsprmType)) {
       PyErr_SetString(PyExc_TypeError,
                       "wcs must be Wcsprm object");
       return -1;
@@ -558,7 +510,7 @@ Wcs_set_wcs(
 
     Py_INCREF(value);
     self->py_wcsprm = value;
-    self->x.wcs = &(((Wcsprm*)value)->x);
+    self->x.wcs = &(((PyWcsprm*)value)->x);
   }
 
   return 0;
@@ -574,7 +526,8 @@ Wcs_get_cpdis1(
     return self->py_distortion_lookup[0];
   }
 
-  Py_RETURN_NONE;
+  Py_INCREF(Py_None);
+  return Py_None;
 }
 
 static int
@@ -587,7 +540,7 @@ Wcs_set_cpdis1(
   self->x.cpdis[0] = NULL;
 
   if (value != NULL && value != Py_None) {
-    if (!PyObject_TypeCheck(value, (PyTypeObject*)DistLookupType)) {
+    if (!PyObject_TypeCheck(value, &PyDistLookupType)) {
       PyErr_SetString(PyExc_TypeError,
                       "cpdis1 must be DistortionLookupTable object");
       return -1;
@@ -595,7 +548,7 @@ Wcs_set_cpdis1(
 
     Py_INCREF(value);
     self->py_distortion_lookup[0] = value;
-    self->x.cpdis[0] = &(((DistLookup*)value)->x);
+    self->x.cpdis[0] = &(((PyDistLookup*)value)->x);
   }
 
   return 0;
@@ -611,7 +564,8 @@ Wcs_get_cpdis2(
     return self->py_distortion_lookup[1];
   }
 
-  Py_RETURN_NONE;
+  Py_INCREF(Py_None);
+  return Py_None;
 }
 
 static int
@@ -624,7 +578,7 @@ Wcs_set_cpdis2(
   self->x.cpdis[1] = NULL;
 
   if (value != NULL && value != Py_None) {
-    if (!PyObject_TypeCheck(value, (PyTypeObject*)DistLookupType)) {
+    if (!PyObject_TypeCheck(value, &PyDistLookupType)) {
       PyErr_SetString(PyExc_TypeError,
                       "cpdis2 must be DistortionLookupTable object");
       return -1;
@@ -632,7 +586,7 @@ Wcs_set_cpdis2(
 
     Py_INCREF(value);
     self->py_distortion_lookup[1] = value;
-    self->x.cpdis[1] = &(((DistLookup*)value)->x);
+    self->x.cpdis[1] = &(((PyDistLookup*)value)->x);
   }
 
   return 0;
@@ -648,7 +602,8 @@ Wcs_get_det2im1(
     return self->py_det2im[0];
   }
 
-  Py_RETURN_NONE;
+  Py_INCREF(Py_None);
+  return Py_None;
 }
 
 static int
@@ -661,7 +616,7 @@ Wcs_set_det2im1(
   self->x.det2im[0] = NULL;
 
   if (value != NULL && value != Py_None) {
-    if (!PyObject_TypeCheck(value, (PyTypeObject*)DistLookupType)) {
+    if (!PyObject_TypeCheck(value, &PyDistLookupType)) {
       PyErr_SetString(PyExc_TypeError,
                       "det2im1 must be DistortionLookupTable object");
       return -1;
@@ -669,7 +624,7 @@ Wcs_set_det2im1(
 
     Py_INCREF(value);
     self->py_det2im[0] = value;
-    self->x.det2im[0] = &(((DistLookup*)value)->x);
+    self->x.det2im[0] = &(((PyDistLookup*)value)->x);
   }
 
   return 0;
@@ -685,7 +640,8 @@ Wcs_get_det2im2(
     return self->py_det2im[1];
   }
 
-  Py_RETURN_NONE;
+  Py_INCREF(Py_None);
+  return Py_None;
 }
 
 static int
@@ -698,7 +654,7 @@ Wcs_set_det2im2(
   self->x.det2im[1] = NULL;
 
   if (value != NULL && value != Py_None) {
-    if (!PyObject_TypeCheck(value, (PyTypeObject*)DistLookupType)) {
+    if (!PyObject_TypeCheck(value, &PyDistLookupType)) {
       PyErr_SetString(PyExc_TypeError,
                       "det2im2 must be DistortionLookupTable object");
       return -1;
@@ -706,7 +662,7 @@ Wcs_set_det2im2(
 
     Py_INCREF(value);
     self->py_det2im[1] = value;
-    self->x.det2im[1] = &(((DistLookup*)value)->x);
+    self->x.det2im[1] = &(((PyDistLookup*)value)->x);
   }
 
   return 0;
@@ -722,7 +678,8 @@ Wcs_get_sip(
     return self->py_sip;
   }
 
-  Py_RETURN_NONE;
+  Py_INCREF(Py_None);
+  return Py_None;
 }
 
 static int
@@ -735,7 +692,7 @@ Wcs_set_sip(
   self->x.sip = NULL;
 
   if (value != NULL && value != Py_None) {
-    if (!PyObject_TypeCheck(value, (PyTypeObject*)SipType)) {
+    if (!PyObject_TypeCheck(value, &PySipType)) {
       PyErr_SetString(PyExc_TypeError,
                       "sip must be Sip object");
       return -1;
@@ -743,7 +700,7 @@ Wcs_set_sip(
 
     Py_INCREF(value);
     self->py_sip = value;
-    self->x.sip = &(((Sip*)value)->x);
+    self->x.sip = &(((PySip*)value)->x);
   }
 
   return 0;
@@ -788,30 +745,52 @@ static PyMethodDef Wcs_methods[] = {
 
 static PyMethodDef module_methods[] = {
   {"_sanity_check", (PyCFunction)_sanity_check, METH_NOARGS, ""},
-  {"find_all_wcs", (PyCFunction)Wcsprm_find_all_wcs, METH_VARARGS|METH_KEYWORDS, doc_find_all_wcs},
-  {"set_wtbarr_fitsio_callback", (PyCFunction)Wcsprm_set_wtbarr_fitsio_callback, METH_VARARGS, NULL},
+  {"find_all_wcs", (PyCFunction)PyWcsprm_find_all_wcs, METH_VARARGS|METH_KEYWORDS, doc_find_all_wcs},
+  {"set_wtbarr_fitsio_callback", (PyCFunction)PyWcsprm_set_wtbarr_fitsio_callback, METH_VARARGS, NULL},
   {NULL}  /* Sentinel */
 };
 
-static PyType_Spec WcsType_spec = {
-  .name = "astropy.wcs.WCSBase",
-  .basicsize = sizeof(Wcs),
-  .itemsize = 0,
-  .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_IMMUTABLETYPE,
-  .slots = (PyType_Slot[]){
-    {Py_tp_dealloc, (destructor)Wcs_dealloc},
-    {Py_tp_doc, doc_Wcs},
-    {Py_tp_traverse, (traverseproc)Wcs_traverse},
-    {Py_tp_clear, (inquiry)Wcs_clear},
-    {Py_tp_methods, Wcs_methods},
-    {Py_tp_getset, Wcs_getset},
-    {Py_tp_init, (initproc)Wcs_init},
-    {Py_tp_new, Wcs_new},
-    {0, NULL},
-  },
+static PyTypeObject WcsType = {
+  PyVarObject_HEAD_INIT(NULL, 0)
+  "astropy.wcs.WCSBase",                 /*tp_name*/
+  sizeof(Wcs),                /*tp_basicsize*/
+  0,                            /*tp_itemsize*/
+  (destructor)Wcs_dealloc,    /*tp_dealloc*/
+  0,                            /*tp_print*/
+  0,                            /*tp_getattr*/
+  0,                            /*tp_setattr*/
+  0,                            /*tp_compare*/
+  0,                            /*tp_repr*/
+  0,                            /*tp_as_number*/
+  0,                            /*tp_as_sequence*/
+  0,                            /*tp_as_mapping*/
+  0,                            /*tp_hash */
+  0,                            /*tp_call*/
+  0,                            /*tp_str*/
+  0,                            /*tp_getattro*/
+  0,                            /*tp_setattro*/
+  0,                            /*tp_as_buffer*/
+  Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC, /*tp_flags*/
+  doc_Wcs,                      /* tp_doc */
+  (traverseproc)Wcs_traverse, /* tp_traverse */
+  (inquiry)Wcs_clear,         /* tp_clear */
+  0,                            /* tp_richcompare */
+  0,                            /* tp_weaklistoffset */
+  0,                            /* tp_iter */
+  0,                            /* tp_iternext */
+  Wcs_methods,                /* tp_methods */
+  0,                            /* tp_members */
+  Wcs_getset,                 /* tp_getset */
+  0,                            /* tp_base */
+  0,                            /* tp_dict */
+  0,                            /* tp_descr_get */
+  0,                            /* tp_descr_set */
+  0,                            /* tp_dictoffset */
+  (initproc)Wcs_init,         /* tp_init */
+  0,                            /* tp_alloc */
+  Wcs_new,                    /* tp_new */
 };
 
-static PyObject* WcsType = NULL;
 
 /***************************************************************************
  * Module-level
@@ -820,11 +799,11 @@ static PyObject* WcsType = NULL;
 int _setup_wcs_type(
     PyObject* m) {
 
-  WcsType = PyType_FromSpec(&WcsType_spec);
-  if (WcsType == NULL)
+  if (PyType_Ready(&WcsType) < 0)
     return -1;
 
-  return PyModule_AddObject(m, "_Wcs", WcsType);
+  Py_INCREF(&WcsType);
+  return PyModule_AddObject(m, "_Wcs", (PyObject *)&WcsType);
 }
 
 struct module_state {
@@ -879,7 +858,6 @@ PyInit__wcs(void)
   if (_setup_api(m)                 ||
       _setup_str_list_proxy_type(m) ||
       _setup_unit_list_proxy_type(m)||
-      _setup_wcsparameter_array_type(m) ||
       _setup_wcsprm_type(m)         ||
       _setup_auxprm_type(m)         ||
       _setup_prjprm_type(m)         ||
@@ -895,11 +873,11 @@ PyInit__wcs(void)
   }
 
 #ifdef HAVE_WCSLIB_VERSION
-  if (PyModule_AddStringConstant(m, "WCSLIB_VERSION", wcslib_version(NULL))) {
+  if (PyModule_AddStringConstant(m, "__version__", wcslib_version(NULL))) {
     return NULL;
   }
 #else
-  if (PyModule_AddStringConstant(m, "WCSLIB_VERSION", "4.x")) {
+  if (PyModule_AddStringConstant(m, "__version__", "4.x")) {
     return NULL;
   }
 #endif

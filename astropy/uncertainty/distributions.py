@@ -3,7 +3,6 @@
 """
 Built-in distribution-creation functions.
 """
-
 from warnings import warn
 
 import numpy as np
@@ -24,7 +23,7 @@ def normal(
     Parameters
     ----------
     center : `~astropy.units.Quantity`
-        The center of this distribution.
+        The center of this distribution
     std : `~astropy.units.Quantity` or None
         The standard deviation/σ of this distribution. Shape must match and unit
         must be compatible with ``center``, or be `None` (if ``var`` or ``ivar``
@@ -37,18 +36,19 @@ def normal(
         must be compatible with ``center``, or be `None` (if ``std`` or ``var``
         are set).
     n_samples : int
-        The number of Monte Carlo samples to use with this distribution.
+        The number of Monte Carlo samples to use with this distribution
     cls : class
         The class to use to create this distribution.  Typically a
         `Distribution` subclass.
-    **kwargs
-        Remaining keywords are passed into the constructor of the ``cls``.
+
+    Remaining keywords are passed into the constructor of the ``cls``
 
     Returns
     -------
     distr : `~astropy.uncertainty.Distribution` or object
         The sampled Gaussian distribution.
         The type will be the same as the parameter ``cls``.
+
     """
     center = np.asanyarray(center)
     if var is not None:
@@ -60,7 +60,7 @@ def normal(
         if std is None:
             std = np.asanyarray(ivar) ** -0.5
         else:
-            raise ValueError("normal cannot take both ivar and std or var")
+            raise ValueError("normal cannot take both ivar and and std or var")
     if std is None:
         raise ValueError("normal requires one of std, var, or ivar")
     else:
@@ -94,12 +94,12 @@ def poisson(center, n_samples, cls=Distribution, **kwargs):
     center : `~astropy.units.Quantity`
         The center value of this distribution (i.e., λ).
     n_samples : int
-        The number of Monte Carlo samples to use with this distribution.
+        The number of Monte Carlo samples to use with this distribution
     cls : class
         The class to use to create this distribution.  Typically a
         `Distribution` subclass.
-    **kwargs
-        Remaining keywords are passed into the constructor of the ``cls``.
+
+    Remaining keywords are passed into the constructor of the ``cls``
 
     Returns
     -------
@@ -148,7 +148,7 @@ def uniform(
     **kwargs,
 ):
     """
-    Create a Uniform distribution from the lower and upper bounds.
+    Create a Uniform distriution from the lower and upper bounds.
 
     Note that this function requires keywords to be explicit, and requires
     either ``lower``/``upper`` or ``center``/``width``.
@@ -168,12 +168,12 @@ def uniform(
         The width of the distribution.  Must have the same shape and compatible
         units with ``center`` (if any).
     n_samples : int
-        The number of Monte Carlo samples to use with this distribution.
+        The number of Monte Carlo samples to use with this distribution
     cls : class
         The class to use to create this distribution.  Typically a
         `Distribution` subclass.
-    **kwargs
-        Remaining keywords are passed into the constructor of the ``cls``.
+
+    Remaining keywords are passed into the constructor of the ``cls``
 
     Returns
     -------
@@ -198,8 +198,11 @@ def uniform(
         )
 
     newshape = lower.shape + (n_samples,)
-    width = (upper - lower)[..., np.newaxis]
-    lower = lower[..., np.newaxis]
+    if lower.shape == tuple() and upper.shape == tuple():
+        width = upper - lower  # scalar
+    else:
+        width = (upper - lower)[:, np.newaxis]
+        lower = lower[:, np.newaxis]
     samples = lower + width * np.random.uniform(size=newshape)
 
     return cls(samples, **kwargs)

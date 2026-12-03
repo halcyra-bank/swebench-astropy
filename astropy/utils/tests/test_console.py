@@ -22,6 +22,7 @@ class FakeTTY(io.StringIO):
         if encoding is None:
             return super().__new__(cls)
 
+        encoding = encoding
         cls = type(encoding.title() + cls.__name__, (cls,), {"encoding": encoding})
 
         return cls.__new__(cls)
@@ -55,8 +56,7 @@ def test_fake_tty():
     f2 = FakeTTY("ascii")
     assert f2.isatty()
     assert f2.__class__.__name__ == "AsciiFakeTTY"
-    with pytest.raises(UnicodeEncodeError):
-        f2.write("☃")
+    assert pytest.raises(UnicodeEncodeError, f2.write, "☃")
     assert f2.getvalue() == ""
 
 
@@ -123,12 +123,12 @@ def test_spinner_non_unicode_console():
 def test_progress_bar():
     # This stuff is hard to test, at least smoke test it
     with console.ProgressBar(50) as bar:
-        for _ in range(50):
+        for i in range(50):
             bar.update()
 
 
 def test_progress_bar2():
-    for _ in console.ProgressBar(range(50)):
+    for x in console.ProgressBar(range(50)):
         pass
 
 
@@ -156,9 +156,6 @@ def test_progress_bar_as_generator():
     assert sum == 1225
 
 
-@pytest.mark.skipif(
-    sys.platform == "emscripten", reason="multiprocessing not supported on emscripten"
-)
 def test_progress_bar_map():
     items = list(range(100))
     result = console.ProgressBar.map(
@@ -207,5 +204,4 @@ def test_human_file_size(size, string):
 
 @pytest.mark.parametrize("size", (50 * u.km, 100 * u.g))
 def test_bad_human_file_size(size):
-    with pytest.raises(u.UnitConversionError):
-        console.human_file_size(size)
+    assert pytest.raises(u.UnitConversionError, console.human_file_size, size)

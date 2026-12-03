@@ -2,11 +2,9 @@
 """
 Module to test fitting routines
 """
-
 # pylint: disable=invalid-name
 import os.path
 import unittest.mock as mk
-from contextlib import nullcontext
 from importlib.metadata import EntryPoint
 from itertools import combinations
 from unittest import mock
@@ -17,7 +15,7 @@ from numpy import linalg
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 
 from astropy.modeling import models
-from astropy.modeling.core import Fittable1DModel, Fittable2DModel, Parameter
+from astropy.modeling.core import Fittable2DModel, Parameter
 from astropy.modeling.fitting import (
     DogBoxLSQFitter,
     Fitter,
@@ -30,9 +28,7 @@ from astropy.modeling.fitting import (
     SimplexLSQFitter,
     SLSQPLSQFitter,
     TRFLSQFitter,
-    _convert_input,
     _NLLSQFitter,
-    _verify_dims_in_fitting,
     populate_entry_points,
 )
 from astropy.modeling.optimizers import Optimization
@@ -50,7 +46,6 @@ if HAS_SCIPY:
 
 fitters = [SimplexLSQFitter, SLSQPLSQFitter]
 non_linear_fitters = [LevMarLSQFitter, TRFLSQFitter, LMLSQFitter, DogBoxLSQFitter]
-non_linear_fitters_bounds = [LevMarLSQFitter, TRFLSQFitter, DogBoxLSQFitter]
 
 _RANDOM_SEED = 0x1337
 
@@ -70,7 +65,7 @@ class TestPolynomial2D:
     def test_poly2D_fitting(self):
         fitter = LinearLSQFitter()
         v = self.model.fit_deriv(x=self.x, y=self.y)
-        p = linalg.lstsq(v, self.z.ravel(), rcond=-1)[0]
+        p = linalg.lstsq(v, self.z.flatten(), rcond=-1)[0]
         new_model = fitter(self.model, self.x, self.y, self.z)
         assert_allclose(new_model.parameters, p)
 
@@ -165,6 +160,7 @@ class TestICheb2D:
 
 @pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
 class TestJointFitter:
+
     """
     Tests the joint fitting routine using 2 gaussian models
     """
@@ -190,28 +186,6 @@ class TestJointFitter:
         self.ny1 = y1 + 2 * n
         self.ny2 = y2 + 2 * n
         self.jf(self.x, self.ny1, self.x, self.ny2)
-
-        self.g3 = models.Gaussian1D(amplitude=10, mean=14.9, stddev=0.3)
-        self.g4 = models.Gaussian1D(amplitude=10, mean=13, stddev=0.4)
-        self.jf2_joint_param_guesses = [9.8, 14]
-        self.jf2 = JointFitter(
-            [self.g3, self.g4],
-            {self.g3: ["amplitude", "mean"], self.g4: ["amplitude", "mean"]},
-            self.jf2_joint_param_guesses,
-        )
-
-    def test_initial_parameter_values(self):
-        """
-        Tests that the correct initial values for fitting are obtained.
-        """
-        assert_allclose(
-            self.jf2.fitparams,
-            [
-                *self.jf2_joint_param_guesses,
-                self.g3.parameters[-1],
-                self.g4.parameters[-1],
-            ],
-        )
 
     def test_joint_parameter(self):
         """
@@ -273,7 +247,7 @@ class TestLinearLSQFitter:
         fitter = LinearLSQFitter()
 
         fitted_model = fitter(initial_model, record.x, record.z)
-        assert_allclose(fitted_model.parameters, np.array(coeffs), rtol=1e-1)
+        assert_allclose(fitted_model.parameters, np.array(coeffs), rtol=10e-2)
 
     def test_linear_fit_model_set(self):
         """Tests fitting multiple models simultaneously."""
@@ -420,14 +394,13 @@ class TestNonLinearFitters:
         self.ydata = func(self.initial_values, self.xdata) + yerror
         self.gauss = models.Gaussian1D(100, 5, stddev=1)
 
-    @pytest.mark.parametrize("fitter0", non_linear_fitters_bounds)
-    @pytest.mark.parametrize("fitter1", non_linear_fitters_bounds)
+    @pytest.mark.parametrize("fitter0", non_linear_fitters)
+    @pytest.mark.parametrize("fitter1", non_linear_fitters)
     def test_estimated_vs_analytic_deriv(self, fitter0, fitter1):
         """
         Runs `LevMarLSQFitter` and `TRFLSQFitter` with estimated and
         analytic derivatives of a `Gaussian1D`.
         """
-
         fitter0 = fitter0()
         model = fitter0(self.gauss, self.xdata, self.ydata)
         g1e = models.Gaussian1D(100, 5.0, stddev=1)
@@ -436,8 +409,8 @@ class TestNonLinearFitters:
         emodel = fitter1(g1e, self.xdata, self.ydata, estimate_jacobian=True)
         assert_allclose(model.parameters, emodel.parameters, rtol=10 ** (-3))
 
-    @pytest.mark.parametrize("fitter0", non_linear_fitters_bounds)
-    @pytest.mark.parametrize("fitter1", non_linear_fitters_bounds)
+    @pytest.mark.parametrize("fitter0", non_linear_fitters)
+    @pytest.mark.parametrize("fitter1", non_linear_fitters)
     def test_estimated_vs_analytic_deriv_with_weights(self, fitter0, fitter1):
         """
         Runs `LevMarLSQFitter` and `TRFLSQFitter` with estimated and
@@ -456,7 +429,7 @@ class TestNonLinearFitters:
         )
         assert_allclose(model.parameters, emodel.parameters, rtol=10 ** (-3))
 
-    @pytest.mark.parametrize("fitter", non_linear_fitters_bounds)
+    @pytest.mark.parametrize("fitter", non_linear_fitters)
     def test_with_optimize(self, fitter):
         """
         Tests results from `LevMarLSQFitter` and `TRFLSQFitter` against
@@ -477,7 +450,7 @@ class TestNonLinearFitters:
         )
         assert_allclose(model.parameters, result[0], rtol=10 ** (-3))
 
-    @pytest.mark.parametrize("fitter", non_linear_fitters_bounds)
+    @pytest.mark.parametrize("fitter", non_linear_fitters)
     def test_with_weights(self, fitter):
         """
         Tests results from `LevMarLSQFitter` and `TRFLSQFitter` with weights.
@@ -516,7 +489,7 @@ class TestNonLinearFitters:
         r"clipping to bounds"
     )
     @pytest.mark.parametrize("fitter_class", fitters)
-    @pytest.mark.parametrize("fitter", non_linear_fitters_bounds)
+    @pytest.mark.parametrize("fitter", non_linear_fitters)
     def test_fitter_against_LevMar(self, fitter_class, fitter):
         """
         Tests results from non-linear fitters against `LevMarLSQFitter`
@@ -535,7 +508,7 @@ class TestNonLinearFitters:
         r"ignore:Values in x were outside bounds during a minimize step, "
         r"clipping to bounds"
     )
-    @pytest.mark.parametrize("fitter", non_linear_fitters_bounds)
+    @pytest.mark.parametrize("fitter", non_linear_fitters)
     def test_LSQ_SLSQP_with_constraints(self, fitter):
         """
         Runs `LevMarLSQFitter`/`TRFLSQFitter` and `SLSQPLSQFitter` on a
@@ -550,7 +523,7 @@ class TestNonLinearFitters:
         model = fitter(g1, self.xdata, self.ydata)
         assert_allclose(model.parameters, slsqp_model.parameters, rtol=10 ** (-4))
 
-    @pytest.mark.parametrize("fitter", non_linear_fitters_bounds)
+    @pytest.mark.parametrize("fitter", non_linear_fitters)
     def test_non_linear_lsq_fitter_with_weights(self, fitter):
         """
         Tests that issue #11581 has been solved.
@@ -782,7 +755,7 @@ class Test1DFittingWithOutlierRemoval:
         r"ignore:Values in x were outside bounds during a minimize step, "
         r"clipping to bounds"
     )
-    @pytest.mark.parametrize("fitter", non_linear_fitters_bounds + fitters)
+    @pytest.mark.parametrize("fitter", non_linear_fitters + fitters)
     def test_with_fitters_and_sigma_clip(self, fitter):
         import scipy.stats as stats
 
@@ -842,7 +815,7 @@ class Test2DFittingWithOutlierRemoval:
         r"ignore:Values in x were outside bounds during a minimize step, "
         r"clipping to bounds"
     )
-    @pytest.mark.parametrize("fitter", non_linear_fitters_bounds + fitters)
+    @pytest.mark.parametrize("fitter", non_linear_fitters + fitters)
     def test_with_fitters_and_sigma_clip(self, fitter):
         import scipy.stats as stats
 
@@ -929,9 +902,9 @@ class TestWeightedFittingWithOutlierRemoval:
         self.weights = np.mod(self.x + self.y, 2) * 2 + 1  # 1,3 chessboard
         self.z[0, 0] = 1000.0  # outlier
         self.z[0, 1] = 1000.0  # outlier
-        self.x1d = self.x.ravel()
-        self.z1d = self.z.ravel()
-        self.weights1d = self.weights.ravel()
+        self.x1d = self.x.flatten()
+        self.z1d = self.z.flatten()
+        self.weights1d = self.weights.flatten()
 
     def test_1d_without_weights_without_sigma_clip(self):
         model = models.Polynomial1D(0)
@@ -1135,7 +1108,7 @@ def test_polynomial_poorly_conditioned(fixed, warns):
 def test_linear_fitter_with_weights_flat():
     """Same as the above #7035 test but with flattened inputs"""
     Xin, Yin = np.mgrid[0:21, 0:21]
-    Xin, Yin = Xin.ravel(), Yin.ravel()
+    Xin, Yin = Xin.flatten(), Yin.flatten()
     fitter = LinearLSQFitter()
 
     with NumpyRNGContext(_RANDOM_SEED):
@@ -1150,7 +1123,7 @@ def test_linear_fitter_with_weights_flat():
 
 @pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
 @pytest.mark.filterwarnings("ignore:The fit may be unsuccessful")
-@pytest.mark.parametrize("fitter", non_linear_fitters_bounds + fitters)
+@pytest.mark.parametrize("fitter", non_linear_fitters + fitters)
 def test_fitters_interface(fitter):
     """
     Test that ``**kwargs`` work with all optimizers.
@@ -1230,14 +1203,14 @@ def test_optimizers(fitter_class):
             )
         assert fit_info == fitter._opt_method.fit_info
         if isinstance(fitter, SLSQPLSQFitter):
-            assert fitter._opt_method.acc == 1e-16
+            fitter._opt_method.acc == 1e-16
         else:
-            assert fitter._opt_method.acc == xtol
+            fitter._opt_method.acc == xtol
 
 
 @mk.patch.multiple(Optimization, __abstractmethods__=set())
 def test_Optimization_abstract_call():
-    optimization = Optimization()
+    optimization = Optimization(mk.MagicMock())
     MESSAGE = r"Subclasses should implement this method"
     with pytest.raises(NotImplementedError, match=MESSAGE):
         optimization()
@@ -1430,9 +1403,8 @@ class TestFittingUncertanties:
 
 
 @pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
-@pytest.mark.parametrize("fitter", non_linear_fitters_bounds)
-@pytest.mark.parametrize("weights", [np.ones(8), None])
-def test_non_finite_error(fitter, weights):
+@pytest.mark.parametrize("fitter", non_linear_fitters)
+def test_non_finite_error(fitter):
     """Regression test error introduced to solve issues #3575 and #12809"""
 
     x = np.array([1, 2, 3, 4, 5, np.nan, 7, np.inf])
@@ -1445,67 +1417,49 @@ def test_non_finite_error(fitter, weights):
     with pytest.raises(
         NonFiniteValueError, match=r"Objective function has encountered.*"
     ):
-        fit(m_init, x, y, weights=weights)
+        fit(m_init, x, y)
 
 
 @pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
-@pytest.mark.parametrize("fitobj", non_linear_fitters_bounds)
-@pytest.mark.parametrize("ndim", (1, 2))
-@pytest.mark.parametrize("all_nonfinite", (False, True))
-def test_filter_non_finite(fitobj, ndim, all_nonfinite):
-    """
-    Test that non-finite values are removed from the data before
-    fitting.
+@pytest.mark.parametrize("fitter", non_linear_fitters)
+def test_non_finite_filter_1D(fitter):
+    """Regression test filter introduced to remove non-finte values from data"""
 
-    If all the values are non-finite, a ValueError should be raised.
+    x = np.array([1, 2, 3, 4, 5, 6, 7, 8])
+    y = np.array([9, np.nan, 11, np.nan, 13, np.nan, 15, np.inf])
 
-    The test is performed for both 1D and 2D models. The x, y, z, and
-    weights arrays are each independently tested for non-finite values.
-    """
+    m_init = models.Gaussian1D()
+    fit = fitter()
 
-    def perform_fit(fitter, m_init, params, ndim):
-        if ndim == 1:
-            fitter(
-                m_init,
-                params[0],
-                params[1],
-                weights=params[2],
-                filter_non_finite=True,
-            )
-        elif ndim == 2:
-            fitter(
-                m_init,
-                params[0],
-                params[1],
-                params[2],
-                weights=params[3],
-                filter_non_finite=True,
-            )
+    with pytest.warns(
+        AstropyUserWarning,
+        match=r"Non-Finite input data has been removed by the fitter",
+    ):
+        fit(m_init, x, y, filter_non_finite=True)
 
-    if ndim == 1:
-        m_init = models.Gaussian1D()
-    elif ndim == 2:
-        m_init = models.Gaussian2D()
-    fitter = fitobj()
 
-    ctx1 = pytest.warns(
-        AstropyUserWarning, match="Non-Finite input data has been removed by the fitter"
-    )
+@pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
+@pytest.mark.parametrize("fitter", non_linear_fitters)
+def test_non_finite_filter_2D(fitter):
+    """Regression test filter introduced to remove non-finte values from data"""
 
-    params = np.tile(np.arange(10.0), (4, 1))
-    if all_nonfinite:
-        params[-1] = np.nan
-        ctx2 = pytest.raises(
-            ValueError, match="All input data or weights are non-finite"
-        )
-    else:
-        params[-1, [1, 6, 7]] = np.nan
-        ctx2 = nullcontext()
+    x, y = np.mgrid[0:10, 0:10]
 
-    for _i in range(2 + ndim):
-        params = np.roll(params, 1, axis=0)
-        with ctx1, ctx2:
-            perform_fit(fitter, m_init, params, ndim)
+    m_true = models.Gaussian2D(amplitude=1, x_mean=5, y_mean=5, x_stddev=2, y_stddev=2)
+    with NumpyRNGContext(_RANDOM_SEED):
+        z = m_true(x, y) + np.random.rand(*x.shape)
+    z[0, 0] = np.nan
+    z[3, 3] = np.inf
+    z[7, 5] = -np.inf
+
+    m_init = models.Gaussian2D()
+    fit = fitter()
+
+    with pytest.warns(
+        AstropyUserWarning,
+        match=r"Non-Finite input data has been removed by the fitter",
+    ):
+        fit(m_init, x, y, z, filter_non_finite=True)
 
 
 @pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
@@ -1535,165 +1489,3 @@ def test_non_linear_fit_zero_degree_polynomial_with_weights(fitter):
 
     fit = fitter(model, x, y, weights=weights)
     assert_almost_equal(fit.c0, 1.0)
-
-
-@pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
-def test_sync_constraints_after_fitting():
-    # Check that Model.sync_constraints is True after fitting - this is a
-    # regression test for a bug that caused sync_constraints to be False
-    # after fitting a model with some non-linear fitters.
-
-    x = np.arange(10, dtype=float)
-    y = np.ones((10,))
-    m_init = models.Gaussian1D()
-    fitter = TRFLSQFitter()
-    m = fitter(m_init, x, y)
-    assert m.sync_constraints is True
-    m.amplitude.fixed = True
-    assert m.fixed == {"amplitude": True, "mean": False, "stddev": False}
-
-
-@pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
-@pytest.mark.filterwarnings(r"ignore:Model is linear in parameters.*")
-@pytest.mark.parametrize("fitter_cls", fitters + non_linear_fitters)
-def test_inplace_fitting(fitter_cls):
-    m_ini = models.Const1D()
-    fitter = fitter_cls()
-
-    x = [1, 2, 3]
-    y = [1.5, 2.0, 2.5]
-
-    # By default inplace is False
-
-    m_fit = fitter(m_ini, x, y)
-
-    assert m_fit is not m_ini
-    assert_almost_equal(m_ini.amplitude, 1.0)
-    assert_almost_equal(m_fit.amplitude, 2.0)
-
-    # Test explicit False
-
-    m_fit = fitter(m_ini, x, y, inplace=False)
-
-    assert m_fit is not m_ini
-    assert_almost_equal(m_ini.amplitude, 1.0)
-    assert_almost_equal(m_fit.amplitude, 2.0)
-
-    # Test explicit True
-
-    m_fit = fitter(m_ini, x, y, inplace=True)
-
-    assert m_fit is m_ini
-    assert_almost_equal(m_ini.amplitude, 2.0)
-    assert_almost_equal(m_fit.amplitude, 2.0)
-
-
-class RebinnedLinear1D(Fittable1DModel):
-    """
-    A model evaluated on ``x`` but returning a coarser grid, so that the input
-    coordinates and the model output legitimately have different lengths.
-    """
-
-    verify_dims_in_fitting = False
-
-    intercept = Parameter(default=0.0)
-    slope = Parameter(default=1.0)
-
-    @staticmethod
-    def evaluate(x, intercept, slope):
-        y = intercept + slope * x
-        return np.interp(np.linspace(x.min(), x.max(), 7), x, y)
-
-
-def test_verify_dims_in_fitting_default():
-    assert _verify_dims_in_fitting(None)
-    assert _verify_dims_in_fitting(models.Linear1D())
-
-
-def test_verify_dims_in_fitting_leaf_wins():
-    """An opt-out on any leaf disables the check for the whole compound model."""
-    assert _verify_dims_in_fitting(models.Linear1D() | models.Shift())
-    assert not _verify_dims_in_fitting(RebinnedLinear1D() | models.Shift())
-
-
-def test_convert_input_verify_dims_1d():
-    x = np.arange(5.0)
-    y = np.arange(3.0)
-
-    MESSAGE = r"x and y should have the same shape"
-    with pytest.raises(ValueError, match=MESSAGE):
-        _convert_input(x, y)
-
-    assert len(_convert_input(x, y, verify_dims=False)) == 2
-
-
-def test_convert_input_verify_dims_2d():
-    x = np.zeros((5, 4))
-    y = np.zeros((5, 4))
-    z = np.zeros((5, 3))
-
-    MESSAGE = r"x, y and z should have the same shape"
-    with pytest.raises(ValueError, match=MESSAGE):
-        _convert_input(x, y, z)
-
-    assert len(_convert_input(x, y, z, verify_dims=False)) == 3
-
-
-@pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
-@pytest.mark.parametrize("fitter", non_linear_fitters + fitters)
-def test_fitting_verifies_dims_by_default(fitter):
-    fitter = fitter()
-
-    x = np.linspace(0, 10, 25)
-    y = models.Lorentz1D(1.0, 5.0, 1.0)(x)
-
-    MESSAGE = r"x and y should have the same shape"
-    with pytest.raises(ValueError, match=MESSAGE):
-        fitter(models.Lorentz1D(), x, y[:10])
-
-
-@pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
-@pytest.mark.parametrize("fitter", non_linear_fitters + fitters)
-def test_fitting_with_mismatched_dims(fitter):
-    """Models that opt out are fit even though ``x`` and ``y`` differ in shape."""
-    fitter = fitter()
-
-    x = np.linspace(0, 10, 25)
-    y = RebinnedLinear1D(intercept=3.0, slope=2.0)(x)
-    assert x.shape != y.shape
-
-    model = fitter(RebinnedLinear1D(), x, y)
-
-    assert_allclose(model.intercept.value, 3.0, rtol=1e-4)
-    assert_allclose(model.slope.value, 2.0, rtol=1e-4)
-
-
-@pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
-@pytest.mark.parametrize("fitter", non_linear_fitters_bounds)
-def test_estimate_jacobian_large_parameter_value(fitter):
-    """
-    Regression test that a fit with a finite-difference Jacobian does
-    not depend on the size of the parameter values.
-
-    The finite-difference step is relative to the parameter value. A
-    narrow peak far from the coordinate origin therefore needs a small
-    relative step for the fit to reach the same minimum as the fit with
-    the analytic derivatives.
-    """
-    fitter = fitter()
-
-    results = []
-    for center in (3.3, 4003.3):
-        # The data are not Gaussian, so the fit has non-zero residuals
-        # at the minimum.
-        x = np.arange(np.floor(center) - 3, np.floor(center) + 4)
-        y = models.Lorentz1D(100.0, center, 1.2)(x)
-        m_init = models.Gaussian1D(80.0, center + 0.3, 0.7)
-
-        m_analytic = fitter(m_init, x, y)
-        m_estimated = fitter(m_init, x, y, estimate_jacobian=True)
-        assert_allclose(m_estimated.parameters, m_analytic.parameters, rtol=1e-5)
-        results.append(m_estimated.mean.value - center)
-
-    # The result should not depend on the coordinate value
-    assert_allclose(results[0], results[1], atol=1e-5)

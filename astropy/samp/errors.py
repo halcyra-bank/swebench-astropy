@@ -3,11 +3,12 @@
 Defines custom errors and exceptions used in `astropy.samp`.
 """
 
+
 import xmlrpc.client as xmlrpc
 
 from astropy.utils.exceptions import AstropyUserWarning
 
-__all__ = ["SAMPClientError", "SAMPHubError", "SAMPProxyError", "SAMPWarning"]
+__all__ = ["SAMPWarning", "SAMPHubError", "SAMPClientError", "SAMPProxyError"]
 
 
 class SAMPWarning(AstropyUserWarning):
@@ -31,10 +32,4 @@ class SAMPClientError(Exception):
 class SAMPProxyError(xmlrpc.Fault):
     """
     SAMP Proxy Hub exception.
-    """
-
-
-class SAMPProxyTimeoutError(SAMPProxyError):
-    """
-    SAMP Proxy Hub timeout exception.
     """

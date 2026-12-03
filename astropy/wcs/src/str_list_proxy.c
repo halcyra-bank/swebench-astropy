@@ -6,46 +6,39 @@
 #define NO_IMPORT_ARRAY
 
 #include "astropy_wcs/pyutil.h"
-#include <stdlib.h> // malloc, free
 
 /***************************************************************************
  * List-of-strings proxy object
  ***************************************************************************/
 
-static PyObject* StrListProxyType;
+static PyTypeObject PyStrListProxyType;
 
 typedef struct {
-#ifndef _Py_OPAQUE_PYOBJECT
   PyObject_HEAD
-#endif
   /*@null@*/ /*@shared@*/ PyObject* pyobject;
   Py_ssize_t size;
   Py_ssize_t maxsize;
   char (*array)[72];
-} StrListProxy;
+} PyStrListProxy;
 
 static void
-StrListProxy_dealloc(
-    StrListProxy* self) {
+PyStrListProxy_dealloc(
+    PyStrListProxy* self) {
 
   PyObject_GC_UnTrack(self);
   Py_XDECREF(self->pyobject);
-  PyTypeObject *tp = Py_TYPE((PyObject*)self);
-  freefunc free_func = PyType_GetSlot(tp, Py_tp_free);
-  free_func((PyObject*)self);
-  Py_DECREF(tp);
+  Py_TYPE(self)->tp_free((PyObject*)self);
 }
 
 /*@null@*/ static PyObject *
-StrListProxy_new(
+PyStrListProxy_new(
     PyTypeObject* type,
     /*@unused@*/ PyObject* args,
     /*@unused@*/ PyObject* kwds) {
 
-  StrListProxy* self = NULL;
+  PyStrListProxy* self = NULL;
 
-  allocfunc alloc_func = PyType_GetSlot(type, Py_tp_alloc);
-  self = (StrListProxy*)alloc_func(type, 0);
+  self = (PyStrListProxy*)type->tp_alloc(type, 0);
   if (self != NULL) {
     self->pyobject = NULL;
   }
@@ -53,19 +46,18 @@ StrListProxy_new(
 }
 
 static int
-StrListProxy_traverse(
-    StrListProxy* self,
+PyStrListProxy_traverse(
+    PyStrListProxy* self,
     visitproc visit,
     void *arg) {
 
   Py_VISIT(self->pyobject);
-  Py_VISIT((PyObject*)Py_TYPE((PyObject*)self));
   return 0;
 }
 
 static int
-StrListProxy_clear(
-    StrListProxy *self) {
+PyStrListProxy_clear(
+    PyStrListProxy *self) {
 
   Py_CLEAR(self->pyobject);
 
@@ -73,21 +65,19 @@ StrListProxy_clear(
 }
 
 /*@null@*/ PyObject *
-StrListProxy_New(
+PyStrListProxy_New(
     /*@shared@*/ PyObject* owner,
     Py_ssize_t size,
     Py_ssize_t maxsize,
     char (*array)[72]) {
 
-  StrListProxy* self = NULL;
+  PyStrListProxy* self = NULL;
 
   if (maxsize == 0) {
     maxsize = 68;
   }
 
-  PyTypeObject* tp = (PyTypeObject*)StrListProxyType;
-  allocfunc alloc_func = PyType_GetSlot(tp, Py_tp_alloc);
-  self = (StrListProxy*)alloc_func(tp, 0);
+  self = (PyStrListProxy*)PyStrListProxyType.tp_alloc(&PyStrListProxyType, 0);
   if (self == NULL) {
     return NULL;
   }
@@ -101,15 +91,15 @@ StrListProxy_New(
 }
 
 static Py_ssize_t
-StrListProxy_len(
-    StrListProxy* self) {
+PyStrListProxy_len(
+    PyStrListProxy* self) {
 
   return self->size;
 }
 
 /*@null@*/ static PyObject*
-StrListProxy_getitem(
-    StrListProxy* self,
+PyStrListProxy_getitem(
+    PyStrListProxy* self,
     Py_ssize_t index) {
 
   if (index >= self->size || index < 0) {
@@ -121,8 +111,8 @@ StrListProxy_getitem(
 }
 
 static int
-StrListProxy_setitem(
-    StrListProxy* self,
+PyStrListProxy_setitem(
+    PyStrListProxy* self,
     Py_ssize_t index,
     PyObject* arg) {
 
@@ -201,39 +191,71 @@ str_list_proxy_repr(
 }
 
 /*@null@*/ static PyObject*
-StrListProxy_repr(
-    StrListProxy* self) {
+PyStrListProxy_repr(
+    PyStrListProxy* self) {
 
   return str_list_proxy_repr(self->array, self->size, self->maxsize);
 }
 
-static PyType_Spec StrListProxyType_spec = {
-  .name = "astropy.wcs.StrListProxy",
-  .basicsize = sizeof(StrListProxy),
-  .itemsize = 0,
-  .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,
-  .slots = (PyType_Slot[]){
-    {Py_tp_dealloc, (destructor)StrListProxy_dealloc},
-    {Py_tp_repr, (reprfunc)StrListProxy_repr},
-    {Py_sq_length, (lenfunc)StrListProxy_len},
-    {Py_sq_item, (ssizeargfunc)StrListProxy_getitem},
-    {Py_sq_ass_item, (ssizeobjargproc)StrListProxy_setitem},
-    {Py_tp_str, (reprfunc)StrListProxy_repr},
-    {Py_tp_traverse, (traverseproc)StrListProxy_traverse},
-    {Py_tp_clear, (inquiry)StrListProxy_clear},
-    {Py_tp_new, (newfunc)StrListProxy_new},
-    {0, NULL},
-  },
+static PySequenceMethods PyStrListProxy_sequence_methods = {
+  (lenfunc)PyStrListProxy_len,
+  NULL,
+  NULL,
+  (ssizeargfunc)PyStrListProxy_getitem,
+  NULL,
+  (ssizeobjargproc)PyStrListProxy_setitem,
+  NULL,
+  NULL,
+  NULL,
+  NULL
 };
 
-static PyObject* StrListProxyType = NULL;
+static PyTypeObject PyStrListProxyType = {
+  PyVarObject_HEAD_INIT(NULL, 0)
+  "astropy.wcs.StrListProxy", /*tp_name*/
+  sizeof(PyStrListProxy),  /*tp_basicsize*/
+  0,                          /*tp_itemsize*/
+  (destructor)PyStrListProxy_dealloc, /*tp_dealloc*/
+  0,                          /*tp_print*/
+  0,                          /*tp_getattr*/
+  0,                          /*tp_setattr*/
+  0,                          /*tp_compare*/
+  (reprfunc)PyStrListProxy_repr, /*tp_repr*/
+  0,                          /*tp_as_number*/
+  &PyStrListProxy_sequence_methods, /*tp_as_sequence*/
+  0,                          /*tp_as_mapping*/
+  0,                          /*tp_hash */
+  0,                          /*tp_call*/
+  (reprfunc)PyStrListProxy_repr, /*tp_str*/
+  0,                          /*tp_getattro*/
+  0,                          /*tp_setattro*/
+  0,                          /*tp_as_buffer*/
+  Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC, /*tp_flags*/
+  0,                          /* tp_doc */
+  (traverseproc)PyStrListProxy_traverse, /* tp_traverse */
+  (inquiry)PyStrListProxy_clear, /* tp_clear */
+  0,                          /* tp_richcompare */
+  0,                          /* tp_weaklistoffset */
+  0,                          /* tp_iter */
+  0,                          /* tp_iternext */
+  0,                          /* tp_methods */
+  0,                          /* tp_members */
+  0,                          /* tp_getset */
+  0,                          /* tp_base */
+  0,                          /* tp_dict */
+  0,                          /* tp_descr_get */
+  0,                          /* tp_descr_set */
+  0,                          /* tp_dictoffset */
+  0,                          /* tp_init */
+  0,                          /* tp_alloc */
+  PyStrListProxy_new,      /* tp_new */
+};
 
 int
 _setup_str_list_proxy_type(
     /*@unused@*/ PyObject* m) {
 
-  StrListProxyType = PyType_FromSpec(&StrListProxyType_spec);
-  if (StrListProxyType == NULL) {
+  if (PyType_Ready(&PyStrListProxyType) < 0) {
     return 1;
   }
 

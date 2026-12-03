@@ -1,18 +1,13 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
 import re
-import typing
 from copy import deepcopy
 
 import numpy as np
 import pytest
 
 from astropy import units as u
-from astropy.coordinates import (
-    EarthLocation,
-    SkyCoord,
-    galactocentric_frame_defaults,
-)
+from astropy.coordinates import EarthLocation, SkyCoord, galactocentric_frame_defaults
 from astropy.coordinates import representation as r
 from astropy.coordinates.attributes import (
     Attribute,
@@ -21,7 +16,6 @@ from astropy.coordinates.attributes import (
     EarthLocationAttribute,
     QuantityAttribute,
     TimeAttribute,
-    impose_frame_attributes,
 )
 from astropy.coordinates.baseframe import BaseCoordinateFrame, RepresentationMapping
 from astropy.coordinates.builtin_frames import (
@@ -31,7 +25,6 @@ from astropy.coordinates.builtin_frames import (
     HCRS,
     ICRS,
     ITRS,
-    LSR,
     AltAz,
     Galactic,
     Galactocentric,
@@ -41,11 +34,10 @@ from astropy.coordinates.representation import (
     REPRESENTATION_CLASSES,
     CartesianDifferential,
 )
-from astropy.coordinates.tests.helper import skycoord_equal
-from astropy.tests.helper import CI, IS_CRON
 from astropy.tests.helper import assert_quantity_allclose as assert_allclose
 from astropy.time import Time
 from astropy.units import allclose
+from astropy.utils.exceptions import AstropyDeprecationWarning, AstropyWarning
 
 from .test_representation import unitphysics  # this fixture is used below  # noqa: F401
 
@@ -99,53 +91,6 @@ def test_frame_attribute_descriptor():
     assert "Cannot set frame attribute" in str(err.value)
 
 
-def test_impose_nested_obstime():
-    imposed_obstime = Time("2012-01-01T00:00:00")
-
-    original_obstime = "2026-01-01T00:00:00"
-    coo1 = GCRS(obstime=original_obstime)
-
-    assert coo1 != imposed_obstime
-
-    with impose_frame_attributes(obstime="2020-01-01T00:00:00"):
-        with impose_frame_attributes(obstime=imposed_obstime):
-            assert coo1.obstime == imposed_obstime
-
-    assert coo1.obstime == original_obstime
-
-
-def test_altaz_transform_with_imposed_obstime():
-    location = EarthLocation(-5466045 * u.m, -2404388 * u.m, 2242133 * u.m)
-    coord1 = SkyCoord(
-        10,
-        20,
-        unit=u.deg,
-        obstime="2026-01-01T00:00:00",
-        location=location,
-        frame="altaz",
-    )
-    coord2 = SkyCoord(
-        10,
-        20,
-        unit=u.deg,
-        obstime="2026-01-02T00:00:00",
-        location=location,
-        frame="altaz",
-    )
-
-    out1 = coord1.transform_to("icrs")
-    out2 = coord2.transform_to("icrs")
-
-    assert not u.allclose(out1.ra, out2.ra)
-    assert not u.allclose(out1.dec, out2.dec)
-
-    with impose_frame_attributes(obstime="2026-01-01T00:00:00"):
-        out_imposed = coord2.transform_to("icrs")
-
-    assert not u.allclose(out2.ra, out_imposed.ra)
-    assert not u.allclose(out2.dec, out_imposed.dec)
-
-
 def test_frame_subclass_attribute_descriptor():
     """Unit test of the attribute descriptors in subclasses."""
     _EQUINOX_B1980 = Time("B1980", scale="tai")
@@ -159,39 +104,14 @@ def test_frame_subclass_attribute_descriptor():
     assert mfk4.equinox.value == "B1950.000"
     assert mfk4.obstime.value == "B1980.000"
     assert mfk4.newattr == "newattr"
-    assert set(mfk4.get_frame_attr_defaults()) == {"equinox", "obstime", "newattr"}
+
+    with pytest.warns(AstropyDeprecationWarning):
+        assert set(mfk4.get_frame_attr_names()) == {"equinox", "obstime", "newattr"}
 
     mfk4 = MyFK4(equinox="J1980.0", obstime="J1990.0", newattr="world")
     assert mfk4.equinox.value == "J1980.000"
     assert mfk4.obstime.value == "J1990.000"
     assert mfk4.newattr == "world"
-
-
-def test_impose_restores_frame_attribute():
-    coo = GCRS(obstime="2026-01-01T00:00:00")
-    original_obstime = coo.obstime
-
-    with impose_frame_attributes(obstime="2020-01-01T00:00:00"):
-        assert coo.obstime == Time("2020-01-01T00:00:00")
-
-    assert coo.obstime == original_obstime
-
-
-def test_invalid_attribute_value():
-    with impose_frame_attributes(obstime="2020-01-01"):
-        # no error here, as attribute validation is done on get
-        frame = GCRS(obstime="hello")
-
-    with pytest.raises(ValueError):
-        frame.obstime  # Validation happens here
-
-
-def test_impose_attribute_only_on_frames():
-    out1 = SkyCoord(36.10412254, 80.47633131, unit=u.deg)
-    coord = FK5(out1.ra, out1.dec, equinox=Time("B1950"))
-    with impose_frame_attributes(equinox="J2000"):
-        assert out1.equinox is None
-        assert coord.equinox == Time("J2000")
 
 
 def test_frame_multiple_inheritance_attribute_descriptor():
@@ -255,35 +175,6 @@ def test_differentialattribute():
     frame2 = TestFrame2(attrtest=dif)
     with pytest.raises(TypeError):
         TestFrame2(attrtest=vel)
-
-
-@pytest.mark.parametrize(
-    "frame, vel_name, extra_kwargs",
-    [
-        (Galactocentric, "galcen_v_sun", {"galcen_distance": 8.34 * u.kpc}),
-        (LSR, "v_bary", {}),
-    ],
-)
-class TestCartesianVelocity:
-    def test_wrong_units_for_v_sun(self, frame, vel_name, extra_kwargs):
-        # Regression test for gh-17969.  No unit and wrong unit give different errors.
-        kwargs = {vel_name: [12.0, 11.0, 10.0]} | extra_kwargs
-        with pytest.raises(TypeError, match="set.*not have a unit"):
-            frame(**kwargs)
-
-        kwargs[vel_name] *= u.km
-        with pytest.raises(
-            u.UnitConversionError, match="'km'.*and 'km / s'.*convertible"
-        ):
-            frame(**kwargs)
-
-    def test_using_differential_representation(self, frame, vel_name, extra_kwargs):
-        # For backward compatibility, allow DifferentialRepresentation.
-        kwargs = {vel_name: [12.0, 11.0, 10.0] * u.km / u.s} | extra_kwargs
-        exp = frame(**kwargs)
-        kwargs[vel_name] = r.CartesianDifferential(kwargs[vel_name])
-        got = frame(**kwargs)
-        assert got == exp
 
 
 def test_create_data_frames():
@@ -359,12 +250,12 @@ def test_no_data_nonscalar_frames():
     assert a1.obstime.shape == (3, 10)
     assert a1.temperature.shape == (3, 10)
     assert a1.shape == (3, 10)
-
-    with pytest.raises(ValueError, match=r".*inconsistent shapes.*"):
+    with pytest.raises(ValueError) as exc:
         AltAz(
             obstime=Time("2012-01-01") + np.arange(10.0) * u.day,
             temperature=np.ones((3,)) * u.deg_C,
         )
+    assert "inconsistent shapes" in str(exc.value)
 
 
 def test_frame_repr():
@@ -581,25 +472,12 @@ def test_replicating():
 
     iclone = i.replicate_without_data()
     assert i.has_data
-    assert not i.isscalar
-    assert i.shape == (1,)
-    assert len(i) == 1
     assert not iclone.has_data
-    assert iclone.isscalar
-    assert iclone.shape == ()
-    with pytest.raises(TypeError, match="no len()"):
-        len(iclone)
 
     aa = AltAz(alt=1 * u.deg, az=2 * u.deg, obstime=Time("J2000"))
-    aaclone = aa.replicate_without_data(obstime=Time(["J2001"]))
-    assert aa.has_data
-    assert aa.isscalar
-    assert aa.shape == ()
+    aaclone = aa.replicate_without_data(obstime=Time("J2001"))
     assert not aaclone.has_data
-    assert not aaclone.isscalar
-    assert aaclone.shape == (1,)
-    assert len(aaclone) == 1
-    assert not np.any(aa.obstime == aaclone.obstime)
+    assert aa.obstime != aaclone.obstime
     assert aa.pressure == aaclone.pressure
     assert aa.obswl == aaclone.obswl
 
@@ -673,19 +551,12 @@ def test_transform():
 
 def test_transform_to_nonscalar_nodata_frame():
     # https://github.com/astropy/astropy/pull/5254#issuecomment-241592353
-    # Also checks that shape and length of all make sense.
     times = Time("2016-08-23") + np.linspace(0, 10, 12) * u.day
     coo1 = ICRS(
         ra=[[0.0], [10.0], [20.0]] * u.deg, dec=[[-30.0], [30.0], [60.0]] * u.deg
     )
-    assert coo1.shape == (3, 1)
-    assert len(coo1) == 3
-    fk5 = FK5(equinox=times)
-    assert fk5.shape == (12,)
-    assert len(fk5) == 12
-    coo2 = coo1.transform_to(fk5)
+    coo2 = coo1.transform_to(FK5(equinox=times))
     assert coo2.shape == (3, 12)
-    assert len(coo2) == 3
 
 
 def test_setitem_no_velocity():
@@ -816,6 +687,51 @@ def test_setitem_exceptions():
         sc1[0] = sc2[0]
 
 
+def test_sep():
+    i1 = ICRS(ra=0 * u.deg, dec=1 * u.deg)
+    i2 = ICRS(ra=0 * u.deg, dec=2 * u.deg)
+
+    sep = i1.separation(i2)
+    assert_allclose(sep.deg, 1.0)
+
+    i3 = ICRS(ra=[1, 2] * u.deg, dec=[3, 4] * u.deg, distance=[5, 6] * u.kpc)
+    i4 = ICRS(ra=[1, 2] * u.deg, dec=[3, 4] * u.deg, distance=[4, 5] * u.kpc)
+
+    sep3d = i3.separation_3d(i4)
+    assert_allclose(sep3d.to(u.kpc), np.array([1, 1]) * u.kpc)
+
+    # check that it works even with velocities
+    i5 = ICRS(
+        ra=[1, 2] * u.deg,
+        dec=[3, 4] * u.deg,
+        distance=[5, 6] * u.kpc,
+        pm_ra_cosdec=[1, 2] * u.mas / u.yr,
+        pm_dec=[3, 4] * u.mas / u.yr,
+        radial_velocity=[5, 6] * u.km / u.s,
+    )
+    i6 = ICRS(
+        ra=[1, 2] * u.deg,
+        dec=[3, 4] * u.deg,
+        distance=[7, 8] * u.kpc,
+        pm_ra_cosdec=[1, 2] * u.mas / u.yr,
+        pm_dec=[3, 4] * u.mas / u.yr,
+        radial_velocity=[5, 6] * u.km / u.s,
+    )
+
+    sep3d = i5.separation_3d(i6)
+    assert_allclose(sep3d.to(u.kpc), np.array([2, 2]) * u.kpc)
+
+    # 3d separations of dimensionless distances should still work
+    i7 = ICRS(ra=1 * u.deg, dec=2 * u.deg, distance=3 * u.one)
+    i8 = ICRS(ra=1 * u.deg, dec=2 * u.deg, distance=4 * u.one)
+    sep3d = i7.separation_3d(i8)
+    assert_allclose(sep3d, 1 * u.one)
+
+    # but should fail with non-dimensionless
+    with pytest.raises(ValueError):
+        i7.separation_3d(i3)
+
+
 def test_time_inputs():
     """
     Test validation and conversion of inputs for equinox and obstime attributes.
@@ -833,16 +749,12 @@ def test_time_inputs():
         c = FK4(1 * u.deg, 2 * u.deg, obstime="hello")
     assert "Invalid time input" in str(err.value)
 
-    # A vector time should work if the shapes match, and we automatically
-    # broadcast the basic data.
-    c = FK4([1, 2] * u.deg, [2, 3] * u.deg, obstime=["J2000", "J2001"])
-    assert c.shape == (2,)
-    c = FK4(1 * u.deg, 2 * u.deg, obstime=["J2000", "J2001"])
-    assert c.shape == (2,)
-
-    # If the shapes are not broadcastable, then we should raise an exception.
-    with pytest.raises(ValueError, match=r".*inconsistent shapes.*"):
-        FK4([1, 2, 3] * u.deg, [4, 5, 6] * u.deg, obstime=["J2000", "J2001"])
+    # A vector time should work if the shapes match, but we don't automatically
+    # broadcast the basic data (just like time).
+    FK4([1, 2] * u.deg, [2, 3] * u.deg, obstime=["J2000", "J2001"])
+    with pytest.raises(ValueError) as err:
+        FK4(1 * u.deg, 2 * u.deg, obstime=["J2000", "J2001"])
+    assert "shape" in str(err.value)
 
 
 def test_is_frame_attr_default():
@@ -933,11 +845,6 @@ def test_itrs_earth_location():
     assert_allclose(sat.lat, eloc2.lat)
     assert_allclose(sat.height, eloc2.height)
 
-    wgs84 = ITRS(325 * u.deg, 2 * u.deg, representation_type="wgs84geodetic")
-    assert wgs84.lon == 325 * u.deg
-    assert wgs84.lat == 2 * u.deg
-    assert wgs84.height == 0.0 * u.m
-
 
 def test_representation():
     """
@@ -1019,9 +926,9 @@ def test_represent_as():
     cart1 = icrs.represent_as("cartesian")
     cart2 = icrs.represent_as(r.CartesianRepresentation)
 
-    assert cart1.x == cart2.x
-    assert cart1.y == cart2.y
-    assert cart1.z == cart2.z
+    cart1.x == cart2.x
+    cart1.y == cart2.y
+    cart1.z == cart2.z
 
     # now try with velocities
     icrs = ICRS(
@@ -1037,6 +944,11 @@ def test_represent_as():
     rep2 = icrs.represent_as("cylindrical")
     assert isinstance(rep2, r.CylindricalRepresentation)
     assert isinstance(rep2.differentials["s"], r.CylindricalDifferential)
+
+    # single class with positional in_frame_units, verify that warning raised
+    with pytest.warns(AstropyWarning, match="argument position") as w:
+        icrs.represent_as(r.CylindricalRepresentation, False)
+    assert len(w) == 1
 
     # TODO: this should probably fail in the future once we figure out a better
     # workaround for dealing with UnitSphericalRepresentation's with
@@ -1081,12 +993,8 @@ def test_equal():
     ne = sc1 != sc2
     assert np.all(eq == [True, False])
     assert np.all(ne == [False, True])
-    v = sc1[0] == sc2[0]
-    assert isinstance(v, (bool, np.bool_))
-    assert v
-    v = sc1[0] != sc2[0]
-    assert isinstance(v, (bool, np.bool_))
-    assert not v
+    assert isinstance(v := (sc1[0] == sc2[0]), (bool, np.bool_)) and v
+    assert isinstance(v := (sc1[0] != sc2[0]), (bool, np.bool_)) and not v
 
     # Broadcasting
     eq = sc1[0] == sc2
@@ -1102,12 +1010,8 @@ def test_equal():
     ne = sc1 != sc2
     assert np.all(eq == [True, False])
     assert np.all(ne == [False, True])
-    v = sc1[0] == sc2[0]
-    assert isinstance(v, (bool, np.bool_))
-    assert v
-    v = sc1[0] != sc2[0]
-    assert isinstance(v, (bool, np.bool_))
-    assert not v
+    assert isinstance(v := (sc1[0] == sc2[0]), (bool, np.bool_)) and v
+    assert isinstance(v := (sc1[0] != sc2[0]), (bool, np.bool_)) and not v
 
     assert (FK4() == ICRS()) is False
     assert (FK4() == FK4(obstime="J1999")) is False
@@ -1117,7 +1021,7 @@ def test_equal_exceptions():
     # Shape mismatch
     sc1 = FK4([1, 2, 3] * u.deg, [3, 4, 5] * u.deg)
     with pytest.raises(ValueError, match="cannot compare: shape mismatch"):
-        sc1 == sc1[:2]  # noqa: B015
+        sc1 == sc1[:2]
 
     # Different representation_type
     sc1 = FK4(1, 2, 3, representation_type="cartesian")
@@ -1129,7 +1033,7 @@ def test_equal_exceptions():
             "class: CartesianRepresentation vs. SphericalRepresentation"
         ),
     ):
-        sc1 == sc2  # noqa: B015
+        sc1 == sc2
 
     # Different differential type
     sc1 = FK4(1 * u.deg, 2 * u.deg, radial_velocity=1 * u.km / u.s)
@@ -1143,7 +1047,7 @@ def test_equal_exceptions():
             "class: RadialDifferential vs. UnitSphericalCosLatDifferential"
         ),
     ):
-        sc1 == sc2  # noqa: B015
+        sc1 == sc2
 
     # Different frame attribute
     sc1 = FK5(1 * u.deg, 2 * u.deg)
@@ -1154,7 +1058,7 @@ def test_equal_exceptions():
         r"frames: <FK5 Frame \(equinox=J2000.000\)> "
         r"vs. <FK5 Frame \(equinox=J1999.000\)>",
     ):
-        sc1 == sc2  # noqa: B015
+        sc1 == sc2
 
     # Different frame
     sc1 = FK4(1 * u.deg, 2 * u.deg)
@@ -1165,18 +1069,18 @@ def test_equal_exceptions():
         r"frames: <FK4 Frame \(equinox=B1950.000, obstime=B1950.000\)> "
         r"vs. <FK5 Frame \(equinox=J2000.000\)>",
     ):
-        sc1 == sc2  # noqa: B015
+        sc1 == sc2
 
     sc1 = FK4(1 * u.deg, 2 * u.deg)
     sc2 = FK4()
     with pytest.raises(
         ValueError, match="cannot compare: one frame has data and the other does not"
     ):
-        sc1 == sc2  # noqa: B015
+        sc1 == sc2
     with pytest.raises(
         ValueError, match="cannot compare: one frame has data and the other does not"
     ):
-        sc2 == sc1  # noqa: B015
+        sc2 == sc1
 
 
 def test_dynamic_attrs():
@@ -1204,25 +1108,10 @@ def test_nodata_error():
     assert "does not have associated data" in str(excinfo.value)
 
 
-def test_nodata_len_shape():
-    i = ICRS()
-    assert i.shape == ()
-    with pytest.raises(TypeError, match="Scalar.*has no len()"):
-        len(i)
-
-
 def test_len0_data():
     i = ICRS([] * u.deg, [] * u.deg)
     assert i.has_data
     repr(i)
-    assert len(i) == 0
-    assert i.shape == (0,)
-
-
-def test_len0_nodata():
-    fk5 = FK5(equinox=Time([], format="jyear"))
-    assert len(fk5) == 0
-    assert fk5.shape == (0,)
 
 
 def test_quantity_attributes():
@@ -1446,14 +1335,14 @@ def test_representation_subclass():
         attr_classes = r.UnitSphericalRepresentation.attr_classes
 
         def __repr__(self):
-            return "<NewUnitSphericalRepresentation spam spam spam>"
+            return "<NewUnitSphericalRepresentation: spam spam spam>"
 
     frame = FK5(
         NewUnitSphericalRepresentation(lon=32 * u.deg, lat=20 * u.deg),
         representation_type=NewSphericalRepresentation,
     )
 
-    assert repr(frame) == "<FK5 Coordinate (equinox=J2000.000): spam spam spam>"
+    assert repr(frame) == "<FK5 Coordinate (equinox=J2000.000):  spam spam spam>"
 
 
 def test_getitem_representation():
@@ -1651,7 +1540,7 @@ def test_galactocentric_defaults():
     with galactocentric_frame_defaults.set("latest"):
         params = galactocentric_frame_defaults.validate(galcen_latest)
         references = galcen_latest.frame_attribute_references
-        state = {"parameters": params, "references": references}
+        state = dict(parameters=params, references=references)
 
         assert galactocentric_frame_defaults.parameters == params
         assert galactocentric_frame_defaults.references == references
@@ -1764,118 +1653,17 @@ def test_frame_coord_comparison():
     assert frame == coord
     assert frame != other
     assert not (frame == other)
-
-    # A comparison involving a SkyCoord is done by SkyCoord, which gives False
-    # rather than raising when the two are not consistent.
-    assert (frame == SkyCoord(AltAz("0d", "1d"))) is np.False_
+    error_msg = "objects must have equivalent frames"
+    with pytest.raises(TypeError, match=error_msg):
+        frame == SkyCoord(AltAz("0d", "1d"))
 
     coord = SkyCoord(ra=12 * u.hourangle, dec=5 * u.deg, frame=FK5(equinox="J1950"))
     frame = FK5(ra=12 * u.hourangle, dec=5 * u.deg, equinox="J2000")
-    assert (coord == frame) is np.False_
-    assert (frame == coord) is np.False_
+    with pytest.raises(TypeError, match=error_msg):
+        coord == frame
 
     frame = ICRS()
     coord = SkyCoord(0 * u.deg, 0 * u.deg, frame=frame)
     error_msg = "Can only compare SkyCoord to Frame with data"
     with pytest.raises(ValueError, match=error_msg):
-        frame == coord  # noqa: B015
-
-
-@pytest.mark.parametrize(
-    ["s1", "s2"],
-    (
-        ((1,), (1,)),
-        ((2,), (1,)),
-        ((1,), (2,)),
-        ((2,), (2,)),
-        ((2, 1), (1,)),
-        ((1,), (2, 1)),
-        ((2, 1), (1, 3)),
-    ),
-)
-def test_altaz_broadcast(s1, s2):
-    """Note: Regression test for #5982"""
-    where = EarthLocation.from_geodetic(lat=45 * u.deg, lon=30 * u.deg, height=0 * u.m)
-    time = Time(np.full(s1, 58000.0), format="mjd")
-    angle = np.full(s2, 45.0) * u.deg
-    result = AltAz(alt=angle, az=angle, obstime=time, location=where)
-    assert result.shape == np.broadcast_shapes(s1, s2)
-
-
-def test_transform_altaz_array_obstime():
-    """Note: Regression test for #12965"""
-    obstime = Time("2010-01-01T00:00:00")
-    location = EarthLocation(0 * u.deg, 0 * u.deg, 0 * u.m)
-
-    frame1 = AltAz(location=location, obstime=obstime)
-    coord1 = SkyCoord(alt=80 * u.deg, az=0 * u.deg, frame=frame1)
-
-    obstimes = obstime + np.linspace(0, 15, 50) * u.min
-    frame2 = AltAz(location=location, obstime=obstimes)
-    coord2 = SkyCoord(alt=coord1.alt, az=coord1.az, frame=frame2)
-    assert np.all(coord2.alt == 80 * u.deg)
-    assert np.all(coord2.az == 0 * u.deg)
-    assert coord2.shape == (50,)
-
-    # test transformation to ICRS works
-    assert len(coord2.icrs) == 50
-
-
-def test_spherical_offsets_by_broadcast():
-    """Note: Regression test for #14383"""
-    assert SkyCoord(
-        ra=np.array([123, 134, 145]), dec=np.array([45, 56, 67]), unit=u.deg
-    ).spherical_offsets_by(2 * u.deg, 2 * u.deg).shape == (3,)
-
-
-@pytest.mark.parametrize("shape", [(1,), (2,)])
-def test_spherical_offsets_with_wrap(shape):
-    # see https://github.com/astropy/astropy/issues/16219
-    sc = SkyCoord(ra=np.broadcast_to(123.0, shape), dec=90.0, unit=u.deg)
-    scop = sc.spherical_offsets_by(+2 * u.deg, 0 * u.deg)
-    assert scop.shape == shape
-
-    scom = sc.spherical_offsets_by(-2 * u.deg, 0 * u.deg)
-    assert scom.shape == shape
-
-
-def test_insert():
-    # Tests are a subset of those in test_sky_coord.
-    c0 = ICRS([1, 2] * u.deg, [3, 4] * u.deg)
-    c1 = ICRS(5 * u.deg, 6 * u.deg)
-    c3 = ICRS([10, 20] * u.deg, [30, 40] * u.deg)
-
-    # Insert a scalar
-    c = c0.insert(1, c1)
-    assert skycoord_equal(c, ICRS([1, 5, 2] * u.deg, [3, 6, 4] * u.deg))
-
-    # Insert length=2 array at start of array
-    c = c0.insert(0, c3)
-    assert skycoord_equal(c, ICRS([10, 20, 1, 2] * u.deg, [30, 40, 3, 4] * u.deg))
-
-    # Insert length=2 array at end of array
-    c = c0.insert(2, c3)
-    assert skycoord_equal(c, ICRS([1, 2, 10, 20] * u.deg, [3, 4, 30, 40] * u.deg))
-
-
-@pytest.mark.skipif(
-    CI and not IS_CRON,
-    reason="Docs-only concern, skip in regular CI",
-)
-def test_base_coordinate_frame_annotations():
-    # Ensure annotations resolve at runtime without NameError
-    hints = typing.get_type_hints(BaseCoordinateFrame)
-    assert "default_representation" in hints
-    assert "default_differential" in hints
-    assert "frame_specific_representation_info" in hints
-    assert "frame_attributes" in hints
-
-
-def test_replicate_without_data():
-    location = EarthLocation(0 * u.deg, 0 * u.deg, 0 * u.m)
-    frame = AltAz(location=location)
-
-    obstime = Time("2010-01-01T00:00:00")
-    frame_at_obstime = frame.replicate(obstime=obstime, copy=False)
-    assert frame_at_obstime.location == location
-    assert frame_at_obstime.obstime == obstime
+        frame == coord

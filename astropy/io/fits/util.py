@@ -2,9 +2,11 @@
 
 import gzip
 import io
+import itertools
 import mmap
 import operator
 import os
+import platform
 import signal
 import sys
 import tempfile
@@ -16,9 +18,9 @@ from contextlib import contextmanager, suppress
 from functools import wraps
 
 import numpy as np
+from packaging.version import Version
 
 from astropy.utils import data
-from astropy.utils.compat import NUMPY_LT_2_5
 from astropy.utils.exceptions import AstropyUserWarning
 
 path_like = (str, bytes, os.PathLike)
@@ -185,7 +187,8 @@ def itersubclasses(cls, _seen=None):
         if sub not in _seen:
             _seen.add(sub)
             yield sub
-            yield from itersubclasses(sub, _seen)
+            for sub in itersubclasses(sub, _seen):
+                yield sub
 
 
 def ignore_sigint(func):
@@ -236,11 +239,28 @@ def ignore_sigint(func):
     return wrapped
 
 
+if sys.version_info[:2] >= (3, 10):
+    from itertools import pairwise
+else:
+
+    def pairwise(iterable):
+        """Return the items of an iterable paired with its next item.
+
+        Ex: s -> (s0,s1), (s1,s2), (s2,s3), ....
+        """
+        a, b = itertools.tee(iterable)
+        for _ in b:
+            # Just a little trick to advance b without having to catch
+            # StopIter if b happens to be empty
+            break
+        return zip(a, b)
+
+
 def encode_ascii(s):
     if isinstance(s, str):
         return s.encode("ascii")
     elif isinstance(s, np.ndarray) and issubclass(s.dtype.type, np.str_):
-        ns = np.strings.encode(s, "ascii").view(type(s))
+        ns = np.char.encode(s, "ascii").view(type(s))
         if ns.dtype.itemsize != s.dtype.itemsize / 4:
             ns = ns.astype((np.bytes_, s.dtype.itemsize / 4))
         return ns
@@ -262,20 +282,21 @@ def decode_ascii(s):
             s = s.decode("ascii", errors="replace")
             return s.replace("\ufffd", "?")
     elif isinstance(s, np.ndarray) and issubclass(s.dtype.type, np.bytes_):
-        # Numpy byte to string conversion is very slow.  Since we expect
-        # ASCII, we can go much faster by going via integers.
-        # We add the axis to make the last axis contiguous for viewing
-        # as numbers; here, we cannot be chararray, so also view as ndarray.
-        # At the end, we reshape to the input shape and view as its subclass.
-        raw = s[..., np.newaxis].view(np.uint8, np.ndarray)
-        if (itemsize := s.dtype.itemsize) == 0 or raw.max(initial=0) > 127:
-            # Fall back to strict ascii decode for non-ascii and zero-width
-            # cols. Preserves UnicodeDecodeError raising behavior.
-            ns = s.astype((np.str_, itemsize))
+        # np.char.encode/decode annoyingly don't preserve the type of the
+        # array, hence the view() call
+        # It also doesn't necessarily preserve widths of the strings,
+        # hence the astype()
+        if s.size == 0:
+            # Numpy apparently also has a bug that if a string array is
+            # empty calling np.char.decode on it returns an empty float64
+            # array : https://github.com/numpy/numpy/issues/13156
+            dt = s.dtype.str.replace("S", "U")
+            ns = np.array([], dtype=dt).view(type(s))
         else:
-            # Decode by widening each ascii byte to 4 bytes, which maps to UCS4
-            ns = raw.astype(np.uint32).view((np.str_, itemsize)).reshape(s.shape)
-        return ns.view(type(s))
+            ns = np.char.decode(s, "ascii").view(type(s))
+        if ns.dtype.itemsize / 4 != s.dtype.itemsize:
+            ns = ns.astype((np.str_, s.dtype.itemsize))
+        return ns
     elif isinstance(s, np.ndarray) and not issubclass(s.dtype.type, np.str_):
         # Don't silently pass through on non-string arrays; we don't want
         # to hide errors where things that are not stringy are attempting
@@ -299,9 +320,12 @@ def isreadable(f):
     if not hasattr(f, "read"):
         return False
 
+    if hasattr(f, "mode") and not any(c in f.mode for c in "r+"):
+        return False
+
     # Not closed, has a 'read()' method, and either has no known mode or a
     # readable mode--should be good enough to assume 'readable'
-    return (not hasattr(f, "mode")) or any(c in f.mode for c in "r+")
+    return True
 
 
 def iswritable(f):
@@ -319,9 +343,12 @@ def iswritable(f):
     if not hasattr(f, "write"):
         return False
 
+    if hasattr(f, "mode") and not any(c in f.mode for c in "wa+"):
+        return False
+
     # Note closed, has a 'write()' method, and either has no known mode or a
     # mode that supports writing--should be good enough to assume 'writable'
-    return (not hasattr(f, "mode")) or any(c in f.mode for c in "wa+")
+    return True
 
 
 def isfile(f):
@@ -329,7 +356,7 @@ def isfile(f):
     Returns True if the given object represents an OS-level file (that is,
     ``isinstance(f, file)``).
 
-    This also returns True if the given object is higher level
+    On Python 3 this also returns True if the given object is higher level
     wrapper on top of a FileIO object, such as a TextIOWrapper.
     """
     if isinstance(f, io.FileIO):
@@ -491,10 +518,38 @@ def fill(text, width, **kwargs):
     return "\n\n".join(maybe_fill(p) for p in paragraphs)
 
 
+# On MacOS X 10.8 and earlier, there is a bug that causes numpy.fromfile to
+# fail when reading over 2Gb of data. If we detect these versions of MacOS X,
+# we can instead read the data in chunks. To avoid performance penalties at
+# import time, we defer the setting of this global variable until the first
+# time it is needed.
+CHUNKED_FROMFILE = None
+
+
 def _array_from_file(infile, dtype, count):
     """Create a numpy array from a file or a file-like object."""
     if isfile(infile):
-        return np.fromfile(infile, dtype=dtype, count=count)
+        global CHUNKED_FROMFILE
+        if CHUNKED_FROMFILE is None:
+            if sys.platform == "darwin" and Version(platform.mac_ver()[0]) < Version(
+                "10.9"
+            ):
+                CHUNKED_FROMFILE = True
+            else:
+                CHUNKED_FROMFILE = False
+
+        if CHUNKED_FROMFILE:
+            chunk_size = int(1024**3 / dtype.itemsize)  # 1Gb to be safe
+            if count < chunk_size:
+                return np.fromfile(infile, dtype=dtype, count=count)
+            else:
+                array = np.empty(count, dtype=dtype)
+                for beg in range(0, count, chunk_size):
+                    end = min(count, beg + chunk_size)
+                    array[beg:end] = np.fromfile(infile, dtype=dtype, count=end - beg)
+                return array
+        else:
+            return np.fromfile(infile, dtype=dtype, count=count)
     else:
         # treat as file-like object with "read" method; this includes gzip file
         # objects, because numpy.fromfile just reads the compressed bytes from
@@ -504,7 +559,8 @@ def _array_from_file(infile, dtype, count):
         array = np.ndarray(buffer=s, dtype=dtype, shape=(count,))
         # copy is needed because np.frombuffer returns a read-only view of the
         # underlying buffer
-        return array.copy()
+        array = array.copy()
+        return array
 
 
 _OSX_WRITE_LIMIT = (2**32) - 1
@@ -592,9 +648,23 @@ def _array_to_file_like(arr, fileobj):
         else:
             return
 
-    # nditer version for non-contiguous arrays
-    for item in np.nditer(arr, order="C"):
-        fileobj.write(item.tobytes())
+    if hasattr(np, "nditer"):
+        # nditer version for non-contiguous arrays
+        for item in np.nditer(arr, order="C"):
+            fileobj.write(item.tobytes())
+    else:
+        # Slower version for Numpy versions without nditer;
+        # The problem with flatiter is it doesn't preserve the original
+        # byteorder
+        byteorder = arr.dtype.byteorder
+        if (sys.byteorder == "little" and byteorder == ">") or (
+            sys.byteorder == "big" and byteorder == "<"
+        ):
+            for item in arr.flat:
+                fileobj.write(item.byteswap().tobytes())
+        else:
+            for item in arr.flat:
+                fileobj.write(item.tobytes())
 
 
 def _write_string(f, s):
@@ -665,13 +735,12 @@ def _str_to_num(val):
     return num
 
 
-def _words_group(s, width, first_width=None):
+def _words_group(s, width):
     """
-    Split a long string into parts where each part is no longer than ``width``
+    Split a long string into parts where each part is no longer than ``strlen``
     and no word is cut into two pieces.  But if there are any single words
-    which are longer than ``width``, then they will be split in the middle of
-    the word.  If the width of the first part should be smaller, e.g., because
-    of a long HIERARCH header key, one can pass in ``first_width``.
+    which are longer than ``strlen``, then they will be split in the middle of
+    the word.
     """
     words = []
     slen = len(s)
@@ -682,13 +751,12 @@ def _words_group(s, width, first_width=None):
 
     # locations of the blanks
     blank_loc = np.nonzero(arr == b" ")[0]
-    current_width = width if first_width is None else first_width
     offset = 0
     xoffset = 0
 
     while True:
         try:
-            loc = np.nonzero(blank_loc >= current_width + offset)[0][0]
+            loc = np.nonzero(blank_loc >= width + offset)[0][0]
         except IndexError:
             loc = len(blank_loc)
 
@@ -699,14 +767,13 @@ def _words_group(s, width, first_width=None):
 
         # check for one word longer than strlen, break in the middle
         if offset <= xoffset:
-            offset = min(xoffset + current_width, slen)
+            offset = min(xoffset + width, slen)
 
         # collect the pieces in a list
         words.append(s[xoffset:offset])
         if offset >= slen:
             break
         xoffset = offset
-        current_width = width
 
     return words
 
@@ -744,20 +811,18 @@ def _free_space_check(hdulist, dirname=None):
         yield
     except OSError as exc:
         error_message = ""
-        if dirname is None:
-            try:
-                dirname = os.path.dirname(hdulist._file.name)
-            except (AttributeError, TypeError):
-                dirname = ""
         if not isinstance(hdulist, list):
             hdulist = [hdulist]
+        if dirname is None:
+            dirname = os.path.dirname(hdulist._file.name)
         if os.path.isdir(dirname):
             free_space = data.get_free_space_in_dir(dirname)
             hdulist_size = sum(hdu.size for hdu in hdulist)
             if free_space < hdulist_size:
                 error_message = (
-                    f"Not enough space on disk: requested {hdulist_size}, "
-                    f"available {free_space}. "
+                    "Not enough space on disk: requested {}, available {}. ".format(
+                        hdulist_size, free_space
+                    )
                 )
 
         for hdu in hdulist:
@@ -828,10 +893,7 @@ def _rstrip_inplace(array):
     # Note: the code will work if this fails; the chunks will just be larger.
     if b.ndim > 2:
         try:
-            if NUMPY_LT_2_5:
-                b.shape = -1, b.shape[-1]
-            else:
-                b._set_shape((-1, b.shape[-1]))
+            b.shape = -1, b.shape[-1]
         except AttributeError:  # can occur for non-contiguous arrays
             pass
     for j in range(0, b.shape[0], bufsize):
@@ -849,3 +911,22 @@ def _rstrip_inplace(array):
             mask = c[..., i] == 0
 
     return array
+
+
+def _is_dask_array(data):
+    """Check whether data is a dask array.
+
+    We avoid importing dask unless it is likely it is a dask array,
+    so that non-dask code is not slowed down.
+    """
+    if not hasattr(data, "compute"):
+        return False
+
+    try:
+        from dask.array import Array
+    except ImportError:
+        # If we cannot import dask, surely this cannot be a
+        # dask array!
+        return False
+    else:
+        return isinstance(data, Array)

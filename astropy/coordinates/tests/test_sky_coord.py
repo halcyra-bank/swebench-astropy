@@ -6,7 +6,6 @@ test_api_ape5.py
 """
 
 import copy
-from contextlib import nullcontext
 from copy import deepcopy
 
 import numpy as np
@@ -25,14 +24,11 @@ from astropy.coordinates import (
     Attribute,
     BaseCoordinateFrame,
     CartesianRepresentation,
-    Distance,
     EarthLocation,
     Galactic,
-    Galactocentric,
     Latitude,
     RepresentationMapping,
     SkyCoord,
-    SkyOffsetFrame,
     SphericalRepresentation,
     UnitSphericalRepresentation,
     frame_transform_graph,
@@ -41,15 +37,14 @@ from astropy.coordinates.representation import (
     DUPLICATE_REPRESENTATIONS,
     REPRESENTATION_CLASSES,
 )
-from astropy.coordinates.sky_coordinate import _item_equal
 from astropy.coordinates.tests.helper import skycoord_equal
 from astropy.coordinates.transformations import FunctionTransform
 from astropy.io import fits
 from astropy.tests.helper import assert_quantity_allclose as assert_allclose
 from astropy.time import Time
 from astropy.units import allclose as quantity_allclose
+from astropy.utils import isiterable
 from astropy.utils.compat.optional_deps import HAS_SCIPY
-from astropy.utils.exceptions import AstropyDeprecationWarning
 from astropy.wcs import WCS
 
 RA = 1.0 * u.deg
@@ -160,7 +155,7 @@ def test_round_tripping(frame0, frame1, equinox0, equinox1, obstime0, obstime1):
     }
     # also, if any are None, fill in with defaults
     for attrnm in frame0.frame_attributes:
-        if attrs0.get(attrnm) is None:
+        if attrs0.get(attrnm, None) is None:
             if attrnm == "obstime" and frame0.get_frame_attr_defaults()[attrnm] is None:
                 if "equinox" in attrs0:
                     attrs0[attrnm] = attrs0["equinox"]
@@ -406,12 +401,8 @@ def test_equal():
     ne = sc1 != sc2
     assert np.all(eq == [True, False])
     assert np.all(ne == [False, True])
-    v = sc1[0] == sc2[0]
-    assert isinstance(v, (bool, np.bool_))
-    assert v
-    v = sc1[0] != sc2[0]
-    assert isinstance(v, (bool, np.bool_))
-    assert not v
+    assert isinstance(v := (sc1[0] == sc2[0]), (bool, np.bool_)) and v
+    assert isinstance(v := (sc1[0] != sc2[0]), (bool, np.bool_)) and not v
 
     # Broadcasting
     eq = sc1[0] == sc2
@@ -427,83 +418,8 @@ def test_equal():
     ne = sc1 != sc2
     assert np.all(eq == [True, False])
     assert np.all(ne == [False, True])
-    v = sc1[0] == sc2[0]
-    assert isinstance(v, (bool, np.bool_))
-    assert v
-    v = sc1[0] != sc2[0]
-    assert isinstance(v, (bool, np.bool_))
-    assert not v
-
-
-def test_equal_radial_velocity_broadcasting():
-    """Test equality comparison with broadcasting of radial_velocity."""
-    sc_scalar = SkyCoord(1 * u.deg, 3 * u.deg, radial_velocity=1 * u.km / u.s)
-    sc_array = SkyCoord(
-        [1, 1] * u.deg,
-        [3, 3] * u.deg,
-        radial_velocity=[1, 20] * u.km / u.s,
-    )
-
-    eq = sc_scalar == sc_array
-    ne = sc_scalar != sc_array
-    assert np.all(eq == [True, False])
-    assert np.all(ne == [False, True])
-
-    eq = sc_array == sc_scalar
-    ne = sc_array != sc_scalar
-    assert np.all(eq == [True, False])
-    assert np.all(ne == [False, True])
-
-
-def test_equal_fk4_frame_attribute_mismatch():
-    """A differing primary frame attribute gives False instead of raising."""
-    sc1 = SkyCoord(1 * u.deg, 3 * u.deg, frame="fk4", equinox="B1950")
-    sc2 = SkyCoord(1 * u.deg, 3 * u.deg, frame="fk4", equinox="B1951")
-
-    assert (sc1 == sc2) is np.False_
-    assert (sc1 != sc2) is np.True_
-
-    sc3 = SkyCoord(1 * u.deg, 3 * u.deg, frame="fk5")
-    assert (sc3 == sc1) is np.False_
-
-
-def test_equal_fk4_frame_attribute_arrays_default():
-    """FK4 equality works with shape-mismatched primary frame attributes."""
-    sc1 = SkyCoord([1, 2] * u.deg, [3, 4] * u.deg, frame="fk4", equinox="B1950")
-    sc2 = SkyCoord(
-        [1, 20] * u.deg, [3, 4] * u.deg, frame="fk4", equinox=["B1950", "B1950"]
-    )
-    assert sc1.equinox.shape == ()
-    assert sc2.equinox.shape == (2,)
-    eq = sc1 == sc2
-    ne = sc1 != sc2
-    assert np.all(eq == [True, False])
-    assert np.all(ne == [False, True])
-
-
-def test_equal_fk4_frame_attribute_arrays():
-    """FK4 equality works with array-valued primary frame attributes."""
-    equinox = Time(["B1950", "B1951"])
-    obstime = Time(["B1960", "B1961"])
-    sc1 = SkyCoord(
-        [1, 2] * u.deg,
-        [3, 4] * u.deg,
-        frame="fk4",
-        equinox=equinox,
-        obstime=obstime,
-    )
-    sc2 = SkyCoord(
-        [1, 20] * u.deg,
-        [3, 4] * u.deg,
-        frame="fk4",
-        equinox=equinox,
-        obstime=obstime,
-    )
-
-    eq = sc1 == sc2
-    ne = sc1 != sc2
-    assert np.all(eq == [True, False])
-    assert np.all(ne == [False, True])
+    assert isinstance(v := (sc1[0] == sc2[0]), (bool, np.bool_)) and v
+    assert isinstance(v := (sc1[0] != sc2[0]), (bool, np.bool_)) and not v
 
 
 def test_equal_different_type():
@@ -513,162 +429,19 @@ def test_equal_different_type():
     assert not (sc1 == "a string")
 
 
-def test_equal_extra_frame_attributes():
-    """Extra frame attributes contribute element-wise to equality results."""
-    obstime = Time(["B1955", "B1956"])
-    sc1 = SkyCoord([1, 2] * u.deg, [3, 4] * u.deg, obstime=obstime)
-    sc2 = SkyCoord([1, 2] * u.deg, [3, 4] * u.deg, obstime="B1955")
-
-    eq = sc1 == sc2
-    ne = sc1 != sc2
-    assert np.all(eq == [True, False])
-    assert np.all(ne == [False, True])
-
-    sc3 = SkyCoord([1, 2] * u.deg, [3, 4] * u.deg)
-    eq = sc1 == sc3
-    ne = sc1 != sc3
-    assert np.all(eq == [False, False])
-    assert np.all(ne == [True, True])
-
-
-def test_equal_extra_frame_attribute_broadcasting_mismatch():
-    """Broadcast extra frame attributes to SkyCoord shape before comparison."""
-    sc1 = SkyCoord(
-        [[1, 2], [1, 2]] * u.deg,
-        [[3, 4], [3, 4]] * u.deg,
-        obstime=Time([["B1955"], ["B1956"]]),
-    )
-    sc2 = SkyCoord(
-        [[1, 2], [1, 2]] * u.deg,
-        [[3, 4], [3, 4]] * u.deg,
-        obstime="B1955",
-    )
-
-    eq = sc1 == sc2
-    ne = sc1 != sc2
-    assert np.all(eq == [[True, True], [False, False]])
-    assert np.all(ne == [[False, False], [True, True]])
-
-
-def test_equal_extra_frame_attribute_larger_than_coord_shape():
-    """Extra frame attributes are not broadcast against the data when they are set.
-
-    So unlike a frame attribute, an extra frame attribute can have a shape that
-    does not fit within the SkyCoord shape, and the comparison broadcasts against
-    it, giving a result larger than either input.
-    """
-    sc1 = SkyCoord(
-        [1, 2] * u.deg,
-        [3, 4] * u.deg,
-        obstime=Time([["B1955"], ["B1956"]]),
-    )
-    sc2 = SkyCoord(
-        [1, 2] * u.deg,
-        [3, 4] * u.deg,
-        obstime="B1955",
-    )
-    assert sc1.shape == (2,)
-    assert sc1.obstime.shape == (2, 1)
-
-    eq = sc1 == sc2
-    ne = sc1 != sc2
-    assert np.all(eq == [[True, True], [False, False]])
-    assert np.all(ne == [[False, False], [True, True]])
-
-    # A scalar SkyCoord carrying an array-valued extra frame attribute can be
-    # compared, giving the shape of the attribute.
-    sc3 = SkyCoord(1 * u.deg, 3 * u.deg, obstime=Time(["B1955", "B1956"]))
-    sc4 = SkyCoord(1 * u.deg, 3 * u.deg, obstime=Time(["B1955", "B1957"]))
-    assert sc3.shape == ()
-    assert np.all((sc3 == sc4) == [True, False])
-
-
-def test_equal_extra_frame_attribute_shape_mismatch():
-    """Raise when an extra frame attribute cannot broadcast to comparison shape."""
-    sc1 = SkyCoord([1, 2] * u.deg, [3, 4] * u.deg, obstime=Time(["B1955", "B1956"]))
-    sc2 = SkyCoord(
-        [1, 2] * u.deg, [3, 4] * u.deg, obstime=Time(["B1955", "B1956", "B1957"])
-    )
-
+def test_equal_exceptions():
+    sc1 = SkyCoord(1 * u.deg, 2 * u.deg, obstime="B1955")
+    sc2 = SkyCoord(1 * u.deg, 2 * u.deg)
     with pytest.raises(
         ValueError,
-        match="cannot compare: extra frame attribute 'obstime' has shape mismatch",
+        match=(
+            "cannot compare: extra frame attribute 'obstime' is not equivalent"
+            r" \(perhaps compare the frames directly to avoid this exception\)"
+        ),
     ):
-        sc1 == sc2  # noqa: B015
-
-
-def test_equal_frame():
-    """Comparing to a bare frame goes through the same comparison as a SkyCoord.
-
-    A frame carries no "extra" frame attributes, so a |SkyCoord| that has any is
-    never equal to one.
-    """
-    frame = ICRS([1, 2] * u.deg, [3, 4] * u.deg)
-    sc = SkyCoord([1, 20] * u.deg, [3, 4] * u.deg)
-
-    assert np.all((sc == frame) == [True, False])
-    assert np.all((frame == sc) == [True, False])
-    assert np.all((sc != frame) == [False, True])
-
-    # An extra frame attribute makes the SkyCoord unequal to any bare frame.
-    sc_obstime = SkyCoord([1, 2] * u.deg, [3, 4] * u.deg, obstime="B1955")
-    assert np.all((sc_obstime == frame) == [False, False])
-    assert np.all((frame == sc_obstime) == [False, False])
-
-    # A differing frame attribute or frame class gives False, not an exception.
-    assert (
-        SkyCoord(1 * u.deg, 2 * u.deg, frame="fk5", equinox="J1950")
-        == FK5(1 * u.deg, 2 * u.deg, equinox="J2000")
-    ) is np.False_
-    assert (SkyCoord(1 * u.deg, 2 * u.deg) == FK5(1 * u.deg, 2 * u.deg)) is np.False_
-
-    # But a frame without data cannot be compared at all.
-    with pytest.raises(
-        ValueError, match="Can only compare SkyCoord to Frame with data"
-    ):
-        sc == ICRS()  # noqa: B015
-
-
-def test_equal_coordinate_frame_attribute():
-    """A frame-valued attribute that cannot be compared is simply not equal.
-
-    Comparing two frames that are not equivalent, or one that has data with one
-    that does not, raises rather than giving `False`, so equality of a coordinate
-    frame attribute such as ``SkyOffsetFrame.origin`` has to allow for that.
-    """
-    origin1 = FK5(1 * u.deg, 2 * u.deg, equinox="J2000")
-    origin2 = FK5(1 * u.deg, 2 * u.deg, equinox="J1999")
-    # Comparing the two origins directly would raise.
-    with pytest.raises(TypeError, match="must have equivalent frames"):
-        origin1 == origin2  # noqa: B015
-
-    data = ICRS(3 * u.deg, 4 * u.deg).data
-    offset = lambda origin: SkyCoord(SkyOffsetFrame(origin=origin).realize_frame(data))
-    assert (offset(origin1) == offset(origin2)) is np.False_
-
-    # An equivalent origin still compares equal, and the data still matters.
-    assert (offset(origin1) == offset(FK5(1 * u.deg, 2 * u.deg))) is np.True_
-    other = SkyCoord(
-        SkyOffsetFrame(origin=origin1).realize_frame(ICRS(9 * u.deg, 4 * u.deg).data)
-    )
-    assert (offset(origin1) == other) is np.False_
-
-    # An error that is not the frame comparison declining to compare is not
-    # swallowed.
-    class Boom(FK5):
-        def __eq__(self, other):
-            raise TypeError("something else entirely")
-
-    with pytest.raises(TypeError, match="something else entirely"):
-        _item_equal(Boom(1 * u.deg, 2 * u.deg), origin1)
-
-    # Likewise when only one of the two attributes has data.
-    galcen = lambda coord: SkyCoord(
-        Galactocentric(
-            [1, 2] * u.kpc, [0, 0] * u.kpc, [0, 0] * u.kpc, galcen_coord=coord
-        )
-    )
-    assert np.all((galcen(ICRS(1 * u.deg, 2 * u.deg)) == galcen(ICRS())) == [False] * 2)
+        sc1 == sc2
+    # Note that this exception is the only one raised directly in SkyCoord.
+    # All others come from lower-level classes and are tested in test_frames.py.
 
 
 def test_attr_inheritance():
@@ -967,6 +740,25 @@ def test_to_string():
         assert with_kwargs == wrap("+01h02m03.000s +01d02m03.000s")
 
 
+@pytest.mark.parametrize("cls_other", [SkyCoord, ICRS])
+def test_seps(cls_other):
+    sc1 = SkyCoord(0 * u.deg, 1 * u.deg)
+    sc2 = cls_other(0 * u.deg, 2 * u.deg)
+
+    sep = sc1.separation(sc2)
+
+    assert (sep - 1 * u.deg) / u.deg < 1e-10
+
+    with pytest.raises(ValueError):
+        sc1.separation_3d(sc2)
+
+    sc3 = SkyCoord(1 * u.deg, 1 * u.deg, distance=1 * u.kpc)
+    sc4 = cls_other(1 * u.deg, 1 * u.deg, distance=2 * u.kpc)
+    sep3d = sc3.separation_3d(sc4)
+
+    assert sep3d == 1 * u.kpc
+
+
 def test_repr():
     sc1 = SkyCoord(0 * u.deg, 1 * u.deg, frame="icrs")
     sc2 = SkyCoord(1 * u.deg, 1 * u.deg, frame="icrs", distance=1 * u.kpc)
@@ -986,15 +778,12 @@ def test_repr():
 
 def test_repr_altaz():
     sc2 = SkyCoord(1 * u.deg, 1 * u.deg, frame="icrs", distance=1 * u.kpc)
-
-    expected_el_repr = "(-2309223.0, -3695529.0, -4641767.0)"
-
     loc = EarthLocation(-2309223 * u.m, -3695529 * u.m, -4641767 * u.m)
     time = Time("2005-03-21 00:00:00")
     sc4 = sc2.transform_to(AltAz(location=loc, obstime=time))
     assert repr(sc4).startswith(
         "<SkyCoord (AltAz: obstime=2005-03-21 00:00:00.000, "
-        f"location={expected_el_repr} m, pressure=0.0 hPa, "
+        "location=(-2309223., -3695529., -4641767.) m, pressure=0.0 hPa, "
         "temperature=0.0 deg_C, relative_humidity=0.0, obswl=1.0 micron):"
         " (az, alt, distance) in (deg, deg, kpc)\n"
     )
@@ -1035,9 +824,9 @@ def test_ops():
 
     with pytest.raises(TypeError):
         iter(sc)
-    assert not np.iterable(sc)
-    assert np.iterable(sc_arr)
-    assert np.iterable(sc_empty)
+    assert not isiterable(sc)
+    assert isiterable(sc_arr)
+    assert isiterable(sc_empty)
     it = iter(sc_arr)
     assert next(it).dec == sc_arr[0].dec
     assert next(it).dec == sc_arr[1].dec
@@ -1064,13 +853,67 @@ def test_none_transform():
     npt.assert_array_equal(sc_arr5.ra, sc_arr2.transform_to("fk5").ra)
 
 
+def test_position_angle():
+    c1 = SkyCoord(0 * u.deg, 0 * u.deg)
+
+    c2 = SkyCoord(1 * u.deg, 0 * u.deg)
+    assert_allclose(c1.position_angle(c2) - 90.0 * u.deg, 0 * u.deg)
+
+    c3 = SkyCoord(1 * u.deg, 0.1 * u.deg)
+    assert c1.position_angle(c3) < 90 * u.deg
+
+    c4 = SkyCoord(0 * u.deg, 1 * u.deg)
+    assert_allclose(c1.position_angle(c4), 0 * u.deg)
+
+    carr1 = SkyCoord(0 * u.deg, [0, 1, 2] * u.deg)
+    carr2 = SkyCoord([-1, -2, -3] * u.deg, [0.1, 1.1, 2.1] * u.deg)
+
+    res = carr1.position_angle(carr2)
+    assert res.shape == (3,)
+    assert np.all(res < 360 * u.degree)
+    assert np.all(res > 270 * u.degree)
+
+    cicrs = SkyCoord(0 * u.deg, 0 * u.deg, frame="icrs")
+    cfk5 = SkyCoord(1 * u.deg, 0 * u.deg, frame="fk5")
+    # because of the frame transform, it's just a *bit* more than 90 degrees
+    assert cicrs.position_angle(cfk5) > 90.0 * u.deg
+    assert cicrs.position_angle(cfk5) < 91.0 * u.deg
+
+
 def test_position_angle_directly():
     """Regression check for #3800: position_angle should accept floats."""
-    from astropy.coordinates import position_angle
+    from astropy.coordinates.angle_utilities import position_angle
 
     result = position_angle(10.0, 20.0, 10.0, 20.0)
     assert result.unit is u.radian
     assert result.value == 0.0
+
+
+def test_sep_pa_equivalence():
+    """Regression check for bug in #5702.
+
+    PA and separation from object 1 to 2 should be consistent with those
+    from 2 to 1
+    """
+    cfk5 = SkyCoord(1 * u.deg, 0 * u.deg, frame="fk5")
+    cfk5B1950 = SkyCoord(1 * u.deg, 0 * u.deg, frame="fk5", equinox="B1950")
+    # test with both default and explicit equinox #5722 and #3106
+    sep_forward = cfk5.separation(cfk5B1950)
+    sep_backward = cfk5B1950.separation(cfk5)
+    assert sep_forward != 0 and sep_backward != 0
+    assert_allclose(sep_forward, sep_backward)
+    posang_forward = cfk5.position_angle(cfk5B1950)
+    posang_backward = cfk5B1950.position_angle(cfk5)
+    assert posang_forward != 0 and posang_backward != 0
+    assert 179 < (posang_forward - posang_backward).wrap_at(360 * u.deg).degree < 181
+    dcfk5 = SkyCoord(1 * u.deg, 0 * u.deg, frame="fk5", distance=1 * u.pc)
+    dcfk5B1950 = SkyCoord(
+        1 * u.deg, 0 * u.deg, frame="fk5", equinox="B1950", distance=1.0 * u.pc
+    )
+    sep3d_forward = dcfk5.separation_3d(dcfk5B1950)
+    sep3d_backward = dcfk5B1950.separation_3d(dcfk5)
+    assert sep3d_forward != 0 and sep3d_backward != 0
+    assert_allclose(sep3d_forward, sep3d_backward)
 
 
 def test_directional_offset_by():
@@ -1111,14 +954,11 @@ def test_directional_offset_by():
         ]:
             # Find the displacement from sc1 to sc2,
             posang = sc1.position_angle(sc2)
-            sep = sc1.separation(sc2, origin_mismatch="ignore")
+            sep = sc1.separation(sc2)
 
             # then do the offset from sc1 and verify that you are at sc2
             sc2a = sc1.directional_offset_by(position_angle=posang, separation=sep)
-            assert (
-                np.max(np.abs(sc2.separation(sc2a, origin_mismatch="ignore").arcsec))
-                < 1e-3
-            )
+            assert np.max(np.abs(sc2.separation(sc2a).arcsec)) < 1e-3
 
     # Specific test cases
     # Go over the North pole a little way, and
@@ -1537,56 +1377,6 @@ def test_wcs_methods(mode, origin):
     scnew2 = SkyCoord2.from_pixel(xp, yp, wcs, mode=mode, origin=origin)
     assert scnew.__class__ is SkyCoord
     assert scnew2.__class__ is SkyCoord2
-
-
-@pytest.mark.parametrize("native_pixel_order", [True, False, None])
-def test_wcs_methods_lat_lon_order(native_pixel_order):
-    # Regression test for a bug that caused SkyCoord.to_pixel and
-    # SkyCoord.from_pixel to swap the pixel coordinates for a WCS in which
-    # latitude comes before longitude
-    from astropy.utils.data import get_pkg_data_contents
-    from astropy.wcs import WCS, WCSSUB_LATITUDE, WCSSUB_LONGITUDE
-
-    header = get_pkg_data_contents(
-        "../../wcs/tests/data/maps/1904-66_TAN.hdr", encoding="binary"
-    )
-    wcs = WCS(header)
-
-    # This swaps both the world and the pixel axes, so the pixel coordinates
-    # of a given position on the sky should be swapped too
-    wcs_swapped = wcs.sub([WCSSUB_LATITUDE, WCSSUB_LONGITUDE])
-
-    ref = SkyCoord(0.1 * u.deg, -89.0 * u.deg, frame="icrs")
-
-    xp, yp = ref.to_pixel(wcs)
-
-    if native_pixel_order is None:
-        ctx = pytest.warns(
-            AstropyDeprecationWarning, match="The WCS has latitude before longitude"
-        )
-    else:
-        ctx = nullcontext()
-
-    with ctx:
-        xp_swapped, yp_swapped = ref.to_pixel(
-            wcs_swapped, native_pixel_order=native_pixel_order
-        )
-
-    if native_pixel_order:
-        assert_allclose((xp_swapped, yp_swapped), (yp, xp))
-    else:
-        assert_allclose((xp_swapped, yp_swapped), (xp, yp))
-
-    with ctx:
-        new = SkyCoord.from_pixel(
-            xp_swapped, yp_swapped, wcs_swapped, native_pixel_order=native_pixel_order
-        )
-
-    # WCS is in FK5 so we need to transform back to ICRS
-    new = new.transform_to("icrs")
-
-    assert_allclose(new.ra.degree, ref.ra.degree)
-    assert_allclose(new.dec.degree, ref.dec.degree)
 
 
 def test_frame_attr_transform_inherit():
@@ -2167,27 +1957,6 @@ def test_apply_space_motion():
         c2.apply_space_motion(new_obstime=t2)
 
 
-def test_apply_space_motion_after_display():
-    """Regression test for source-coordinate mutation in gh-18334."""
-    coord = SkyCoord(
-        ra=66.42197 * u.deg,
-        dec=-70.003723 * u.deg,
-        distance=Distance(parallax=22.76407875 * u.mas),
-        pm_ra_cosdec=144.91354358 * u.mas / u.yr,
-        pm_dec=5.44564809 * u.mas / u.yr,
-        obstime="J2000",
-    )
-    new_obstime = Time("2027-01-01")
-    original_diff = coord.frame.data.differentials["s"]
-
-    result_before = coord.apply_space_motion(new_obstime)
-    str(coord)
-    result_after = coord.apply_space_motion(new_obstime)
-
-    assert coord.frame.data.differentials["s"] is original_diff
-    assert skycoord_equal(result_before, result_after)
-
-
 def test_custom_frame_skycoord():
     # also regression check for the case from #7069
 
@@ -2283,18 +2052,6 @@ NAXIS2  =                 2078 / length of second array dimension
     img = np.zeros((2136, 2078))
     assert SkyCoord(250, 2, unit="deg").contained_by(test_wcs, img)
     assert not SkyCoord(240, 2, unit="deg").contained_by(test_wcs, img)
-
-    # Regression test for a bug that caused contained_by to use swapped pixel
-    # coordinates for a WCS in which latitude comes before longitude. The
-    # position below is inside the image in the native pixel order but would
-    # be outside if the pixel coordinates were swapped.
-    from astropy.wcs import WCSSUB_LATITUDE, WCSSUB_LONGITUDE
-
-    test_wcs_swapped = test_wcs.sub([WCSSUB_LATITUDE, WCSSUB_LONGITUDE])
-    coord = test_wcs.pixel_to_world(2100, 100)
-    assert coord.contained_by(test_wcs)
-    assert coord.contained_by(test_wcs_swapped)
-    assert not coord.contained_by(test_wcs_swapped, native_pixel_order=False)
 
     ra = np.array([254.2, 254.1])
     dec = np.array([2, 12.1])

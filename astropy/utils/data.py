@@ -13,87 +13,69 @@ import io
 import os
 import re
 import shutil
+
+# import ssl moved inside functions using ssl to avoid import failure
+# when running in pyodide/Emscripten
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-import warnings
 import zipfile
-from collections.abc import Container, Generator, Iterable
-from contextlib import suppress
-from importlib import import_module
-from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryDirectory, gettempdir
-from types import MappingProxyType
-from typing import Literal, assert_never, overload
+from tempfile import NamedTemporaryFile, TemporaryDirectory, gettempdir, mkdtemp
 from warnings import warn
 
-import astropy_iers_data
+try:
+    import certifi
+except ImportError:
+    # certifi support is optional; when available it will be used for TLS/SSL
+    # downloads
+    certifi = None
 
 import astropy.config.paths
 from astropy import config as _config
-from astropy.units import Quantity, UnitBase
-from astropy.utils.compat.optional_deps import (
-    HAS_BZ2,
-    HAS_CERTIFI,
-    HAS_FSSPEC,
-    HAS_LZMA,
-    HAS_UNCOMPRESSPY,
-)
-from astropy.utils.decorators import deprecated
-from astropy.utils.exceptions import AstropyDeprecationWarning, AstropyWarning
-from astropy.utils.introspection import find_current_module
+from astropy.utils.compat.optional_deps import HAS_FSSPEC
+from astropy.utils.exceptions import AstropyWarning
+from astropy.utils.introspection import find_current_module, resolve_name
 
 # Order here determines order in the autosummary
 __all__ = [
-    "CacheDamaged",
-    "CacheMissingWarning",
     "Conf",
-    "cache_contents",
-    "cache_total_size",
-    "check_download_cache",
-    "check_free_space_in_dir",
-    "clear_download_cache",
-    "compute_hash",
     "conf",
     "download_file",
     "download_files_in_parallel",
-    "export_download_cache",
-    "get_cached_urls",
-    "get_file_contents",
-    "get_free_space_in_dir",
-    "get_pkg_data_contents",
-    "get_pkg_data_filename",
-    "get_pkg_data_filenames",
-    "get_pkg_data_fileobj",
-    "get_pkg_data_fileobjs",
-    "get_pkg_data_path",
     "get_readable_fileobj",
-    "import_download_cache",
-    "import_file_to_cache",
+    "get_pkg_data_fileobj",
+    "get_pkg_data_filename",
+    "get_pkg_data_contents",
+    "get_pkg_data_fileobjs",
+    "get_pkg_data_filenames",
+    "get_pkg_data_path",
     "is_url",
     "is_url_in_cache",
+    "get_cached_urls",
+    "cache_total_size",
+    "cache_contents",
+    "export_download_cache",
+    "import_download_cache",
+    "import_file_to_cache",
+    "check_download_cache",
+    "clear_download_cache",
+    "compute_hash",
+    "get_free_space_in_dir",
+    "check_free_space_in_dir",
+    "get_file_contents",
+    "CacheMissingWarning",
+    "CacheDamaged",
 ]
 
 _dataurls_to_alias = {}
-
-
-_IERS_DATA_REDIRECTS = {
-    "Leap_Second.dat": (
-        "IERS_LEAP_SECOND_FILE",
-        astropy_iers_data.IERS_LEAP_SECOND_FILE,
-    ),
-    "ReadMe.finals2000A": ("IERS_A_README", astropy_iers_data.IERS_A_README),
-    "ReadMe.eopc04": ("IERS_B_README", astropy_iers_data.IERS_B_README),
-    "eopc04.1962-now": ("IERS_B_FILE", astropy_iers_data.IERS_B_FILE),
-}
 
 
 class _NonClosingBufferedReader(io.BufferedReader):
     def __del__(self):
         try:
             # NOTE: self.raw will not be closed, but left in the state
-            # it was in at detachment
+            # it was in at detactment
             self.detach()
         except Exception:
             pass
@@ -103,7 +85,7 @@ class _NonClosingTextIOWrapper(io.TextIOWrapper):
     def __del__(self):
         try:
             # NOTE: self.stream will not be closed, but left in the state
-            # it was in at detachment
+            # it was in at detactment
             self.detach()
         except Exception:
             pass
@@ -115,11 +97,10 @@ class Conf(_config.ConfigNamespace):
     """
 
     dataurl = _config.ConfigItem(
-        "http://www.astropy.org/astropy-data/",
-        "Primary URL for astropy remote data site.",
+        "http://data.astropy.org/", "Primary URL for astropy remote data site."
     )
     dataurl_mirror = _config.ConfigItem(
-        "http://data.astropy.org/",
+        "http://www.astropy.org/astropy-data/",
         "Mirror URL for astropy remote data site.",
     )
     default_http_user_agent = _config.ConfigItem(
@@ -137,233 +118,19 @@ class Conf(_config.ConfigNamespace):
         True, "If False, prevents any attempt to download from Internet."
     )
     compute_hash_block_size = _config.ConfigItem(
-        2**16,  # 64K
-        "Block size for computing file hashes.",
+        2**16, "Block size for computing file hashes."  # 64K
     )
     download_block_size = _config.ConfigItem(
-        2**16,  # 64K
-        "Number of bytes of remote data to download per step.",
+        2**16, "Number of bytes of remote data to download per step."  # 64K
     )
     delete_temporary_downloads_at_exit = _config.ConfigItem(
         True,
         "If True, temporary download files created when the cache is "
         "inaccessible will be deleted at the end of the python session.",
     )
-    max_decompressed_size = _config.ConfigItem(
-        4 * 1024**3,  # 4 GiB
-        "Maximum number of bytes that may be read from a single compressed "
-        "(gzip, bzip2, xz, LZW) file or stream before an error is raised. "
-        "This protects against decompression bombs. Set to 0 to disable.",
-    )
-    max_decompression_ratio = _config.ConfigItem(
-        20,
-        "Maximum allowed ratio of decompressed to compressed bytes while "
-        "reading a compressed file. Only enforced once at least 1 MiB has "
-        "been decompressed. This protects against decompression bombs. "
-        "Set to 0 to disable.",
-    )
 
 
 conf = Conf()
-
-# The compression ratio is only meaningful (and only enforced) after this many
-# decompressed bytes, so that small, highly redundant files do not trip it.
-_MIN_BYTES_FOR_RATIO_CHECK = 1024**2
-# Upper bound on how much a single read request may decompress before the
-# limits are re-checked.
-_MAX_DECOMPRESS_CHUNK = 1024**2
-
-
-class _LimitedDecompressedReader(io.RawIOBase):
-    """Read-only raw stream that enforces decompression limits incrementally.
-
-    It wraps any decompressing binary file object (e.g. `gzip.GzipFile`) and
-    never lets more than ``max_size`` (or more than the allowed
-    decompressed-to-compressed ratio) be decompressed: the check happens on
-    every read, *before* more data is requested, so the failure occurs long
-    before memory is exhausted. Seeking is routed through the same accounting,
-    since seeking forward in a decompressor silently decompresses data.
-
-    Use `_limit_decompression` rather than instantiating this directly.
-
-    Parameters
-    ----------
-    decompressor : file-like
-        Binary file object that decompresses on ``read`` and supports ``seek``
-        (e.g. `gzip.GzipFile`, `lzma.LZMAFile`, `bz2.BZ2File`).
-    compressed : file-like
-        The underlying compressed stream that ``decompressor`` reads from. Its
-        ``tell`` is used to measure how much compressed data was consumed.
-    name : str
-        Used in the error message.
-    max_size : int
-        Maximum number of bytes that may be read from the decompressor before
-        an error is raised. Set to 0 to disable.
-    max_ratio : float
-        Maximum allowed ratio of decompressed to compressed bytes while
-        reading. Only enforced once at least 1 MiB has been decompressed.
-        Set to 0 to disable.
-    """
-
-    def __init__(self, decompressor, compressed, name, max_size, max_ratio):
-        super().__init__()
-        self._decompressor = decompressor
-        self._compressed = compressed
-        self.name = name
-        self._max_size = max_size
-        self._max_ratio = max_ratio
-        self._pos = 0
-        self._high_water = 0  # furthest decompressed offset ever reached
-
-    def readable(self):
-        return True
-
-    def seekable(self):
-        return True
-
-    def tell(self):
-        return self._pos
-
-    def _error(self, which):
-        if which == "size":
-            item, value, what = (
-                "max_decompressed_size",
-                self._max_size,
-                f"more than {self._max_size} bytes",
-            )
-        else:
-            item, value, what = (
-                "max_decompression_ratio",
-                self._max_ratio,
-                f"a decompressed-to-compressed size ratio above {self._max_ratio}",
-            )
-        message = (
-            "Reading large files unchecked was deprecated in version 8.1.  "
-            "For now, reading will succeed with a warning, but in a future version it will raise an error.  "
-            f"Decompressing {self.name!r} would produce {what}, which exceeds "
-            f"the limit set by the configuration item "
-            f"`astropy.utils.data.conf.{item}` ({value}). This could be a "
-            "decompression bomb. If you trust this file, you can raise the "
-            "limit, for example with:\n\n"
-            f"    with astropy.utils.data.conf.set_temp({item}, {10 * value}):\n"
-            "        ...\n\n"
-            "or change it permanently in the astropy configuration file "
-            f"(section [utils.data], key {item}). A value of 0 disables the "
-            "limit."
-        )
-        warn(message, AstropyDeprecationWarning, stacklevel=2)
-
-    def _check_ratio(self):
-        if (
-            self._max_ratio
-            # Only when decompressing new data: after rewinding, the compressed
-            # position is no longer comparable to the high-water mark.
-            and self._pos == self._high_water
-            and self._high_water >= _MIN_BYTES_FOR_RATIO_CHECK
-            and self._high_water / max(self._compressed.tell(), 1) > self._max_ratio
-        ):
-            self._error("ratio")
-
-    def readinto(self, b):
-        size = min(len(b), _MAX_DECOMPRESS_CHUNK)
-        if self._max_size:
-            # Ask for at most one byte beyond the limit, so that it is detected
-            # without ever decompressing more than that.
-            size = min(size, self._max_size - self._pos + 1)
-            if size <= 0:
-                self._error("size")
-        view = memoryview(b)[:size]
-        try:
-            readinto = self._decompressor.readinto
-        except AttributeError:
-            data = self._decompressor.read(size)
-            n = len(data)
-            view[:n] = data
-        else:
-            n = readinto(view)
-        self._pos += n
-        self._high_water = max(self._high_water, self._pos)
-        if self._max_size and self._pos > self._max_size:
-            self._error("size")
-        self._check_ratio()
-        return n
-
-    def readall(self):
-        # The default implementation starts with small chunks; use big ones
-        # (the limits are still checked after each).
-        chunks = []
-        while True:
-            chunk = self.read(_MAX_DECOMPRESS_CHUNK)
-            if not chunk:
-                return b"".join(chunks)
-            chunks.append(chunk)
-
-    def _discard(self, n):
-        while n > 0:
-            chunk = self.read(min(n, _MAX_DECOMPRESS_CHUNK))
-            if not chunk:
-                break
-            n -= len(chunk)
-
-    def seek(self, offset, whence=io.SEEK_SET):
-        if whence == io.SEEK_END:
-            self._discard(float("inf"))  # counts toward the limits
-            target = self._pos + offset
-        elif whence == io.SEEK_CUR:
-            target = self._pos + offset
-        elif whence == io.SEEK_SET:
-            target = offset
-        else:
-            raise ValueError(f"invalid whence ({whence})")
-        if target < 0:
-            raise ValueError("negative seek position")
-        if target < self._pos:
-            # Rewinding only re-decompresses data that was already counted.
-            self._decompressor.seek(target)
-            self._pos = target
-        else:
-            self._discard(target - self._pos)
-        return self._pos
-
-    def close(self):
-        if not self.closed:
-            try:
-                self._decompressor.close()
-            finally:
-                super().close()
-
-
-def _limit_decompression(decompressor, compressed, name):
-    """Wrap a decompressing file object so that decompression is bounded.
-
-    Parameters
-    ----------
-    decompressor : file-like
-        Binary file object that decompresses on ``read`` and supports ``seek``
-        (e.g. `gzip.GzipFile`, `lzma.LZMAFile`, `bz2.BZ2File`).
-    compressed : file-like
-        The underlying compressed stream that ``decompressor`` reads from. Its
-        ``tell`` is used to measure how much compressed data was consumed.
-    name : str
-        Used in the error message.
-
-    Returns
-    -------
-    `io.BufferedReader`
-        A buffered reader whose reads raise `ValueError` as soon as
-        ``conf.max_decompressed_size`` or ``conf.max_decompression_ratio`` is
-        exceeded. The limits are read from the configuration when this is
-        called.
-    """
-    return io.BufferedReader(
-        _LimitedDecompressedReader(
-            decompressor,
-            compressed,
-            name,
-            abs(conf.max_decompressed_size),
-            abs(conf.max_decompression_ratio),
-        )
-    )
 
 
 class CacheMissingWarning(AstropyWarning):
@@ -375,7 +142,7 @@ class CacheMissingWarning(AstropyWarning):
     """
 
 
-def is_url(string: str) -> bool:
+def is_url(string):
     """
     Test whether a string is a valid URL for :func:`download_file`.
 
@@ -397,10 +164,8 @@ def is_url(string: str) -> bool:
     return url.scheme.lower() in ["http", "https", "ftp", "sftp", "ssh", "file"]
 
 
-# Backward compatibility because some downstream packages allegedly use it.
-@deprecated(since="8.1.0", alternative="astropy.utils.data.is_url")
-def _is_url(string: str) -> bool:
-    return is_url(string)
+# Backward compatibility because some downstream packages allegedly uses it.
+_is_url = is_url
 
 
 def _requires_fsspec(url):
@@ -419,7 +184,7 @@ def _is_inside(path, parent_path):
 
 
 @contextlib.contextmanager
-def get_readable_fileobj(  # ruff: ignore[PLR0917]
+def get_readable_fileobj(
     name_or_obj,
     encoding=None,
     cache=False,
@@ -430,13 +195,12 @@ def get_readable_fileobj(  # ruff: ignore[PLR0917]
     *,
     use_fsspec=None,
     fsspec_kwargs=None,
-    fsspec_filesystem=None,
     close_files=True,
 ):
     """Yield a readable, seekable file-like object from a file or URL.
 
     This supports passing filenames, URLs, and readable file-like objects,
-    any of which can be compressed in gzip, bzip2, lzma (xz) or lzw (Z) if the
+    any of which can be compressed in gzip, bzip2 or lzma (xz) if the
     appropriate compression libraries are provided by the Python installation.
 
     Notes
@@ -519,20 +283,8 @@ def get_readable_fileobj(  # ruff: ignore[PLR0917]
         For example, pass ``fsspec_kwargs={"anon": True}`` to enable
         anonymous access to Amazon S3 open data buckets.
         See ``fsspec``'s documentation for available parameters.
-        Finer control over ``fsspec`` filesystem configuration is
-        available through the ``fsspec_filesystem`` keyword argument.
 
         .. versionadded:: 5.2
-
-    fsspec_filesystem : `fsspec.spec.AbstractFileSystem`, optional
-        A ``filesystem`` instance initialized by the user, for example,
-        via `fsspec.spec.AbstractFileSystem`. Files will be opened by calling
-        `fsspec.spec.AbstractFileSystem.open` on ``fsspec_filesystem``,
-        giving the user a way to set, for example, the filesystem's
-        ``protocol``, ``block_size``, and ``cache_type``. See
-        ``fsspec``'s documentation for available parameters.
-
-        .. versionadded:: 8.0
 
     close_files : bool, optional
         Close the file object when exiting the context manager.
@@ -542,7 +294,7 @@ def get_readable_fileobj(  # ruff: ignore[PLR0917]
 
     Returns
     -------
-    file : :term:`file-like (readable)`
+    file : readable file-like
     """
     # close_fds is a list of file handles created by this function
     # that need to be closed.  We don't want to always just close the
@@ -573,29 +325,21 @@ def get_readable_fileobj(  # ruff: ignore[PLR0917]
     if isinstance(name_or_obj, os.PathLike):
         name_or_obj = os.fspath(name_or_obj)
 
-    # Used in error messages only
-    filename = name_or_obj if isinstance(name_or_obj, str) else repr(name_or_obj)
-
     # Get a file object to the content
     if isinstance(name_or_obj, str):
         # Use fsspec to open certain cloud-hosted files (e.g., AWS S3, Google Cloud Storage)
         if use_fsspec:
             if not HAS_FSSPEC:
                 raise ModuleNotFoundError("please install `fsspec` to open this file")
-
             import fsspec  # local import because it is a niche dependency
 
-            if fsspec_filesystem:
-                fileobj = fsspec_filesystem.open(name_or_obj, **fsspec_kwargs)
-            else:
-                openfileobj = fsspec.open(name_or_obj, **fsspec_kwargs)
-                close_fds.append(openfileobj)
-                fileobj = openfileobj.open()
-
+            openfileobj = fsspec.open(name_or_obj, **fsspec_kwargs)
+            close_fds.append(openfileobj)
+            fileobj = openfileobj.open()
             close_fds.append(fileobj)
-
         else:
-            if name_is_url := is_url(name_or_obj):
+            is_url = _is_url(name_or_obj)
+            if is_url:
                 name_or_obj = download_file(
                     name_or_obj,
                     cache=cache,
@@ -605,7 +349,7 @@ def get_readable_fileobj(  # ruff: ignore[PLR0917]
                     http_headers=http_headers,
                 )
             fileobj = io.FileIO(name_or_obj, "r")
-            if name_is_url and not cache:
+            if is_url and not cache:
                 delete_fds.append(fileobj)
             close_fds.append(fileobj)
     else:
@@ -613,7 +357,7 @@ def get_readable_fileobj(  # ruff: ignore[PLR0917]
 
     # Check if the file object supports random access, and if not,
     # then wrap it in a BytesIO buffer.  It would be nicer to use a
-    # BufferedReader to avoid loading the whole file first,
+    # BufferedReader to avoid reading loading the whole file first,
     # but that might not be compatible with all possible I/O classes.
     if not hasattr(fileobj, "seek"):
         try:
@@ -628,7 +372,7 @@ def get_readable_fileobj(  # ruff: ignore[PLR0917]
             fileobj = io.BytesIO(fileobj.read())
 
     # Now read enough bytes to look at signature
-    signature = fileobj.read(6)
+    signature = fileobj.read(4)
     fileobj.seek(0)
 
     if signature[:3] == b"\x1f\x8b\x08":  # gzip
@@ -644,18 +388,23 @@ def get_readable_fileobj(  # ruff: ignore[PLR0917]
             fileobj_new.close()
         else:
             fileobj_new.seek(0)
-            fileobj = _limit_decompression(fileobj_new, fileobj, filename)
+            fileobj = fileobj_new
     elif signature[:3] == b"BZh":  # bzip2
-        if not HAS_BZ2:
+        try:
+            import bz2
+        except ImportError:
             for fd in close_fds:
                 fd.close()
             raise ModuleNotFoundError(
                 "This Python installation does not provide the bz2 module."
             )
-        import bz2
-
         try:
-            fileobj_new = bz2.BZ2File(fileobj, mode="rb")
+            # bz2.BZ2File does not support file objects, only filenames, so we
+            # need to write the data to a temporary file
+            with NamedTemporaryFile("wb", delete=False) as tmp:
+                tmp.write(fileobj.read())
+                tmp.close()
+                fileobj_new = bz2.BZ2File(tmp.name, mode="rb")
             fileobj_new.read(1)  # need to check that the file is really bzip2
         except OSError:  # invalid bzip2 file
             fileobj.seek(0)
@@ -663,58 +412,56 @@ def get_readable_fileobj(  # ruff: ignore[PLR0917]
             # raise
         else:
             fileobj_new.seek(0)
-            fileobj = _limit_decompression(fileobj_new, fileobj, filename)
-    elif signature[:6] == b"\xfd7zXZ\x00":  # xz
-        if not HAS_LZMA:
+            close_fds.append(fileobj_new)
+            fileobj = fileobj_new
+    elif signature[:3] == b"\xfd7z":  # xz
+        try:
+            import lzma
+
+            fileobj_new = lzma.LZMAFile(fileobj, mode="rb")
+            fileobj_new.read(1)  # need to check that the file is really xz
+        except ImportError:
             for fd in close_fds:
                 fd.close()
             raise ModuleNotFoundError(
                 "This Python installation does not provide the lzma module."
             )
-        import lzma
-
-        try:
-            fileobj_new = lzma.LZMAFile(fileobj, mode="rb")
-            fileobj_new.read(1)  # need to check that the file is really xz
-        except lzma.LZMAError:  # invalid xz file
+        except (OSError, EOFError):  # invalid xz file
             fileobj.seek(0)
             fileobj_new.close()
             # should we propagate this to the caller to signal bad content?
             # raise ValueError(e)
         else:
             fileobj_new.seek(0)
-            fileobj = _limit_decompression(fileobj_new, fileobj, filename)
-    elif signature[:2] == b"\x1f\x9d":  # LZW
-        if not HAS_UNCOMPRESSPY:
-            for fd in close_fds:
-                fd.close()
-            raise ModuleNotFoundError(
-                "The optional package uncompresspy is necessary for reading LZW"
-                " compressed files (.Z extension)."
-            )
-        import uncompresspy
+            fileobj = fileobj_new
 
-        try:
-            fileobj_new = uncompresspy.LZWFile(fileobj)
-            fileobj_new.read(1)
-        except ValueError:
-            fileobj.seek(0)
-            fileobj_new.close()
-        else:
-            fileobj_new.seek(0)
-            close_fds.append(fileobj)
-            fileobj = _limit_decompression(fileobj_new, fileobj, filename)
-
-    # By this point, we have a file, io.FileIO, or a buffered reader that
-    # enforces the decompression limits around a gzip.GzipFile, bz2.BZ2File,
-    # lzma.LZMAFile or uncompresspy.LZWFile, opened in binary mode (that
-    # is, read returns bytes). Now we need to, if requested, wrap it in a
+    # By this point, we have a file, io.FileIO, gzip.GzipFile, bz2.BZ2File
+    # or lzma.LZMAFile instance opened in binary mode (that is, read
+    # returns bytes).  Now we need to, if requested, wrap it in a
     # io.TextIOWrapper so read will return unicode based on the
     # encoding parameter.
 
     needs_textio_wrapper = encoding != "binary"
 
     if needs_textio_wrapper:
+        # A bz2.BZ2File can not be wrapped by a TextIOWrapper,
+        # so we decompress it to a temporary file and then
+        # return a handle to that.
+        try:
+            import bz2
+        except ImportError:
+            pass
+        else:
+            if isinstance(fileobj, bz2.BZ2File):
+                tmp = NamedTemporaryFile("wb", delete=False)
+                data = fileobj.read()
+                tmp.write(data)
+                tmp.close()
+                delete_fds.append(tmp)
+
+                fileobj = io.FileIO(tmp.name, "r")
+                close_fds.append(fileobj)
+
         fileobj = _NonClosingBufferedReader(fileobj)
         fileobj = _NonClosingTextIOWrapper(fileobj, encoding=encoding)
 
@@ -879,11 +626,8 @@ def get_pkg_data_fileobj(data_name, package=None, encoding=None, cache=True):
 
 
 def get_pkg_data_filename(
-    data_name: str,
-    package: str | None = None,
-    show_progress: bool = True,
-    remote_timeout: float | None = None,
-) -> str:
+    data_name, package=None, show_progress=True, remote_timeout=None
+):
     """
     Retrieves a data file from the standard locations for the package and
     provides a local filename for the data.
@@ -1001,12 +745,7 @@ def get_pkg_data_filename(
             )
 
 
-def get_pkg_data_contents(
-    data_name: str,
-    package: str | None = None,
-    encoding: str | None = None,
-    cache: bool = True,
-) -> bytes:
+def get_pkg_data_contents(data_name, package=None, encoding=None, cache=True):
     """
     Retrieves a data file from the standard locations and returns its
     contents as a bytes object.
@@ -1082,11 +821,7 @@ def get_pkg_data_contents(
     return contents
 
 
-def get_pkg_data_filenames(
-    datadir: str,
-    package: str | None = None,
-    pattern: str = "*",
-) -> Generator[str, None, None]:
+def get_pkg_data_filenames(datadir, package=None, pattern="*"):
     """
     Returns the path of all of the data files in a given directory
     that match a given glob pattern.
@@ -1204,7 +939,7 @@ def get_pkg_data_fileobjs(datadir, package=None, pattern="*", encoding=None):
             yield fd
 
 
-def compute_hash(localfn: str) -> str:
+def compute_hash(localfn):
     """Computes the MD5 hash for a file.
 
     The hash for a data file is used for looking up data files in a unique
@@ -1230,7 +965,7 @@ def compute_hash(localfn: str) -> str:
         ``localfn`` file.
     """
     with open(localfn, "rb") as f:
-        h = hashlib.md5(usedforsecurity=False)
+        h = hashlib.md5()
         block = f.read(conf.compute_hash_block_size)
         while block:
             h.update(block)
@@ -1239,10 +974,7 @@ def compute_hash(localfn: str) -> str:
     return h.hexdigest()
 
 
-def get_pkg_data_path(
-    *path: str,
-    package: str | None = None,
-) -> str:
+def get_pkg_data_path(*path, package=None):
     """Get path from source-included data directories.
 
     Parameters
@@ -1285,22 +1017,9 @@ def get_pkg_data_path(
         else:
             package = module.__package__
     else:
-        # Backward-compatibility for files that used to exist in astropy.utils.iers
-        if package == "astropy.utils.iers":
-            filename = os.path.basename(path[-1])
-            if filename in _IERS_DATA_REDIRECTS:
-                warn(
-                    f"Accessing {filename} in this way is deprecated in v6.0, "
-                    f"use astropy.utils.iers.{_IERS_DATA_REDIRECTS[filename][0]} "
-                    "instead.",
-                    AstropyDeprecationWarning,
-                    stacklevel=2,
-                )
-                return _IERS_DATA_REDIRECTS[filename][1]
-
         # package errors if it isn't a str
         # so there is no need for checks in the containing if/else
-        module = import_module(package)
+        module = resolve_name(package)
 
     # module path within package
     module_path = os.path.dirname(module.__file__)
@@ -1308,7 +1027,8 @@ def get_pkg_data_path(
 
     # Check that file is inside tree.
     rootpkgname = package.partition(".")[0]
-    root_dir = os.path.dirname(import_module(rootpkgname).__file__)
+    rootpkg = resolve_name(rootpkgname)
+    root_dir = os.path.dirname(rootpkg.__file__)
     if not _is_inside(full_path, root_dir):
         raise RuntimeError(
             f"attempted to get a local data file outside of the {rootpkgname} tree."
@@ -1317,10 +1037,7 @@ def get_pkg_data_path(
     return full_path
 
 
-def _find_hash_fn(
-    hexdigest: str,
-    pkgname: str = "astropy",
-) -> str | None:
+def _find_hash_fn(hexdigest, pkgname="astropy"):
     """
     Looks for a local file by hash - returns file name if found and a valid
     file, otherwise returns None.
@@ -1331,24 +1048,14 @@ def _find_hash_fn(
     return None
 
 
-@overload
-def get_free_space_in_dir(
-    path: str | os.PathLike[str], unit: Literal[False]
-) -> int: ...
-@overload
-def get_free_space_in_dir(
-    path: str | os.PathLike[str], unit: UnitBase | Literal[True]
-) -> Quantity: ...
-
-
-def get_free_space_in_dir(path: str | os.PathLike[str], unit: UnitBase | bool = False):
+def get_free_space_in_dir(path, unit=False):
     """
     Given a path to a directory, returns the amount of free space
     on that filesystem.
 
     Parameters
     ----------
-    path : str, os.PathLike
+    path : str
         The path to a directory.
 
     unit : bool or `~astropy.units.Unit`
@@ -1362,17 +1069,10 @@ def get_free_space_in_dir(path: str | os.PathLike[str], unit: UnitBase | bool = 
         If ``unit=False``, it is returned as plain integer (in bytes).
 
     """
-    if not (path := Path(path)).is_dir():
-        exc_type: type[Exception]
-        note: str
-        if path.is_file():
-            exc_type = FileExistsError
-            note = "found a file, expected a directory"
-        else:
-            exc_type = FileNotFoundError
-            note = "no such file or directory"
-        msg = f"Cannot determine free space from {path} ({note})"
-        raise exc_type(msg)
+    if not os.path.isdir(path):
+        raise OSError(
+            "Can only determine free space associated with directories, not files."
+        )
         # Actually you can on Linux but I want to avoid code that fails
         # on Windows only.
     free_space = shutil.disk_usage(path).free
@@ -1386,17 +1086,14 @@ def get_free_space_in_dir(path: str | os.PathLike[str], unit: UnitBase | bool = 
     return free_space
 
 
-def check_free_space_in_dir(
-    path: str | os.PathLike[str],
-    size: int | Quantity,
-) -> None:
+def check_free_space_in_dir(path, size):
     """
     Determines if a given directory has enough space to hold a file of
     a given size.
 
     Parameters
     ----------
-    path : str, os.PathLike[str]
+    path : str
         The path to a directory.
 
     size : int or `~astropy.units.Quantity`
@@ -1430,14 +1127,12 @@ class _ftptlswrapper(urllib.request.ftpwrapper):
 
 
 class _FTPTLSHandler(urllib.request.FTPHandler):
-    def connect_ftp(self, user, passwd, host, port, dirs, timeout):  # ruff: ignore[PLR0917]
+    def connect_ftp(self, user, passwd, host, port, dirs, timeout):
         return _ftptlswrapper(user, passwd, host, port, dirs, timeout, persistent=False)
 
 
 @functools.lru_cache
-def _build_urlopener(
-    ftp_tls: bool = False, ssl_context=None, allow_insecure: bool = False
-) -> urllib.request.OpenerDirector:
+def _build_urlopener(ftp_tls=False, ssl_context=None, allow_insecure=False):
     """
     Helper for building a `urllib.request.build_opener` which handles TLS/SSL.
     """
@@ -1460,9 +1155,7 @@ def _build_urlopener(
             "requires passing 'certfile' as well"
         )
 
-    if "cafile" not in ssl_context and HAS_CERTIFI:
-        import certifi
-
+    if "cafile" not in ssl_context and certifi is not None:
         ssl_context["cafile"] = certifi.where()
 
     ssl_context = ssl.create_default_context(**ssl_context)
@@ -1484,13 +1177,13 @@ def _build_urlopener(
     return urlopener
 
 
-def _try_url_open(  # ruff: ignore[PLR0917]
-    source_url: str,
-    timeout: float | None = None,
+def _try_url_open(
+    source_url,
+    timeout=None,
     http_headers=None,
     ftp_tls=False,
     ssl_context=None,
-    allow_insecure: bool = False,
+    allow_insecure=False,
 ):
     """Helper for opening a URL while handling TLS/SSL verification issues."""
     # Import ssl here to avoid import failure when running in pyodide/Emscripten
@@ -1498,7 +1191,7 @@ def _try_url_open(  # ruff: ignore[PLR0917]
 
     # Always try first with a secure connection
     # _build_urlopener uses lru_cache, so the ssl_context argument must be
-    # converted to a hashable type (a set of 2-tuples)
+    # converted to a hashshable type (a set of 2-tuples)
     ssl_context = frozenset(ssl_context.items() if ssl_context else [])
     urlopener = _build_urlopener(
         ftp_tls=ftp_tls, ssl_context=ssl_context, allow_insecure=False
@@ -1519,7 +1212,7 @@ def _try_url_open(  # ruff: ignore[PLR0917]
                 "misconfigured or your local root CA certificates are "
                 "out-of-date; in the latter case this can usually be "
                 'addressed by installing the Python package "certifi" '
-                "(see the documentation for astropy.utils.data.download_file)"
+                "(see the documentation for astropy.utils.data.download_url)"
             )
             if not allow_insecure:
                 msg += (
@@ -1531,7 +1224,7 @@ def _try_url_open(  # ruff: ignore[PLR0917]
                 raise urllib.error.URLError(msg)
             else:
                 msg += ". Re-trying with allow_insecure=True."
-                warn(msg, AstropyWarning, stacklevel=2)
+                warn(msg, AstropyWarning)
                 # Try again with a new urlopener allowing insecure connections
                 urlopener = _build_urlopener(
                     ftp_tls=ftp_tls, ssl_context=ssl_context, allow_insecure=True
@@ -1541,18 +1234,18 @@ def _try_url_open(  # ruff: ignore[PLR0917]
         raise
 
 
-def _download_file_from_source(  # ruff: ignore[PLR0917]
-    source_url: str,
-    show_progress: bool = True,
-    timeout: float | None = None,
-    remote_url: str | None = None,
-    cache: bool = False,
-    pkgname: str = "astropy",
+def _download_file_from_source(
+    source_url,
+    show_progress=True,
+    timeout=None,
+    remote_url=None,
+    cache=False,
+    pkgname="astropy",
     http_headers=None,
     ftp_tls=None,
     ssl_context=None,
-    allow_insecure: bool = False,
-) -> Path:
+    allow_insecure=False,
+):
     from astropy.utils.console import ProgressBarOrSpinner
 
     if not conf.allow_internet:
@@ -1582,7 +1275,8 @@ def _download_file_from_source(  # ruff: ignore[PLR0917]
             )
         except urllib.error.URLError as e:
             # e.reason might not be a string, e.g. socket.gaierror
-            if str(e.reason).startswith(("error_perm", "5")):
+            # URLError changed to report original exception in Python 3.10, 3.11 (bpo-43564)
+            if str(e.reason).lstrip("ftp error: ").startswith(("error_perm", "5")):
                 ftp_tls = True
             else:
                 raise
@@ -1603,7 +1297,8 @@ def _download_file_from_source(  # ruff: ignore[PLR0917]
 
         if size is not None:
             check_free_space_in_dir(gettempdir(), size)
-            if cache and (dldir := _get_download_cache_loc(pkgname)).exists():
+            if cache:
+                dldir = _get_download_cache_loc(pkgname)
                 check_free_space_in_dir(dldir, size)
 
         # If a user has overridden sys.stdout it might not have the
@@ -1622,7 +1317,6 @@ def _download_file_from_source(  # ruff: ignore[PLR0917]
             with NamedTemporaryFile(
                 prefix=f"astropy-download-{os.getpid()}-", delete=False
             ) as f:
-                fp = Path(f.name)
                 try:
                     bytes_read = 0
                     block = remote.read(conf.download_block_size)
@@ -1644,23 +1338,26 @@ def _download_file_from_source(  # ruff: ignore[PLR0917]
                             content=None,
                         )
                 except BaseException:
-                    with suppress(PermissionError):
-                        fp.unlink()
+                    if os.path.exists(f.name):
+                        try:
+                            os.remove(f.name)
+                        except OSError:
+                            pass
                     raise
-    return fp
+    return f.name
 
 
-def download_file(  # ruff: ignore[PLR0917]
-    remote_url: str,
-    cache: bool | Literal["update"] = False,
-    show_progress: bool = True,
-    timeout: float | None = None,
-    sources: list[str] | None = None,
-    pkgname: str = "astropy",
+def download_file(
+    remote_url,
+    cache=False,
+    show_progress=True,
+    timeout=None,
+    sources=None,
+    pkgname="astropy",
     http_headers=None,
     ssl_context=None,
-    allow_insecure: bool = False,
-) -> str:
+    allow_insecure=False,
+):
     """Downloads a URL and optionally caches the result.
 
     It returns the filename of a file containing the URL's contents.
@@ -1713,7 +1410,7 @@ def download_file(  # ruff: ignore[PLR0917]
     pkgname : `str`, optional
         The package name to use to locate the download cache. i.e. for
         ``pkgname='astropy'`` the default cache location is
-        ``~/.cache/astropy``.
+        ``~/.astropy/cache``.
 
     http_headers : dict or None
         HTTP request headers to pass into ``urlopen`` if needed. (These headers
@@ -1776,7 +1473,7 @@ def download_file(  # ruff: ignore[PLR0917]
 
     if cache:
         try:
-            dldir = _get_download_cache_loc(pkgname, ensure_exists=True)
+            dldir = _get_download_cache_loc(pkgname)
         except OSError as e:
             cache = False
             missing_cache = (
@@ -1793,9 +1490,9 @@ def download_file(  # ruff: ignore[PLR0917]
                     "otherwise use a boolean"
                 )
             else:
-                filename = dldir / _url_to_dirname(url_key) / "contents"
-                if filename.exists():
-                    return str(filename.absolute())
+                filename = os.path.join(dldir, _url_to_dirname(url_key), "contents")
+                if os.path.exists(filename):
+                    return os.path.abspath(filename)
 
     errors = {}
     for source_url in sources:
@@ -1814,10 +1511,16 @@ def download_file(  # ruff: ignore[PLR0917]
             # Success!
             break
 
-        except (urllib.error.URLError, TimeoutError) as e:
-            e.add_note(f"requested URL: {remote_url}")
+        except urllib.error.URLError as e:
+            # errno 8 is from SSL "EOF occurred in violation of protocol"
+            if (
+                hasattr(e, "reason")
+                and hasattr(e.reason, "errno")
+                and e.reason.errno == 8
+            ):
+                e.reason.strerror = f"{e.reason.strerror}. requested URL: {remote_url}"
+                e.reason.args = (e.reason.errno, e.reason.strerror)
             errors[source_url] = e
-
     else:  # No success
         if not sources:
             raise KeyError(
@@ -1836,7 +1539,7 @@ def download_file(  # ruff: ignore[PLR0917]
         try:
             return import_file_to_cache(
                 url_key,
-                str(f_name),
+                f_name,
                 remove_original=True,
                 replace=(cache == "update"),
                 pkgname=pkgname,
@@ -1851,18 +1554,14 @@ def download_file(  # ruff: ignore[PLR0917]
         # FIXME: other kinds of cache problem can occur?
 
     if missing_cache:
-        warn(CacheMissingWarning(missing_cache, f_name), stacklevel=2)
+        warn(CacheMissingWarning(missing_cache, f_name))
     if conf.delete_temporary_downloads_at_exit:
+        global _tempfilestodel
         _tempfilestodel.append(f_name)
     return os.path.abspath(f_name)
 
 
-def is_url_in_cache(
-    url_key: str,
-    pkgname: str = "astropy",
-    *,
-    on_missing: Literal["ignore", "warn", "error"] = "warn",
-) -> bool:
+def is_url_in_cache(url_key, pkgname="astropy"):
     """Check if a download for ``url_key`` is in the cache.
 
     The provided ``url_key`` will be the name used in the cache. The contents
@@ -1876,12 +1575,8 @@ def is_url_in_cache(
     pkgname : `str`, optional
         The package name to use to locate the download cache. i.e. for
         ``pkgname='astropy'`` the default cache location is
-        ``~/.cache/astropy``.
-    on_missing : 'ignore', 'warn', or 'error'
-        What to do if the cache directory doesn't exist.
-        Default: 'warn'
+        ``~/.astropy/cache``.
 
-        .. versionadded:: 8.0
 
     Returns
     -------
@@ -1893,47 +1588,38 @@ def is_url_in_cache(
     --------
     cache_contents : obtain a dictionary listing everything in the cache
     """
-    dldir = _get_download_cache_loc(pkgname, on_missing=on_missing)
-    if not dldir.exists():
+    try:
+        dldir = _get_download_cache_loc(pkgname)
+    except OSError:
         return False
-    filename = dldir / _url_to_dirname(url_key) / "contents"
-    return filename.exists()
+    filename = os.path.join(dldir, _url_to_dirname(url_key), "contents")
+    return os.path.exists(filename)
 
 
-def cache_total_size(
-    pkgname: str = "astropy",
-) -> int:
+def cache_total_size(pkgname="astropy"):
     """Return the total size in bytes of all files in the cache."""
     size = 0
-    dldir = _get_download_cache_loc(pkgname=pkgname, on_missing="ignore")
-    for root, _, files in os.walk(dldir):
+    dldir = _get_download_cache_loc(pkgname=pkgname)
+    for root, dirs, files in os.walk(dldir):
         size += sum(os.path.getsize(os.path.join(root, name)) for name in files)
     return size
 
 
-def _do_download_files_in_parallel(kwargs) -> str:
-    if (temp_config_path := kwargs.pop("temp_config")) is not None:
-        temp_config_args = (temp_config_path,)
-    else:
-        temp_config_args = ()
-    if (temp_cache_path := kwargs.pop("temp_cache")) is not None:
-        temp_cache_args = (temp_cache_path,)
-    else:
-        temp_cache_args = ()
-    with astropy.config.paths.set_temp_config(*temp_config_args):
-        with astropy.config.paths.set_temp_cache(*temp_cache_args):
+def _do_download_files_in_parallel(kwargs):
+    with astropy.config.paths.set_temp_config(kwargs.pop("temp_config")):
+        with astropy.config.paths.set_temp_cache(kwargs.pop("temp_cache")):
             return download_file(**kwargs)
 
 
-def download_files_in_parallel(  # ruff: ignore[PLR0917]
-    urls: list[str],
-    cache: bool | Literal["update"] = "update",
-    show_progress: bool = True,
-    timeout: float | None = None,
+def download_files_in_parallel(
+    urls,
+    cache="update",
+    show_progress=True,
+    timeout=None,
     sources=None,
-    multiprocessing_start_method: str | None = None,
-    pkgname: str = "astropy",
-) -> list[str]:
+    multiprocessing_start_method=None,
+    pkgname="astropy",
+):
     """Download multiple files in parallel from the given URLs.
 
     Blocks until all files have downloaded.  The result is a list of
@@ -1990,7 +1676,7 @@ def download_files_in_parallel(  # ruff: ignore[PLR0917]
     pkgname : `str`, optional
         The package name to use to locate the download cache. i.e. for
         ``pkgname='astropy'`` the default cache location is
-        ``~/.cache/astropy``.
+        ``~/.astropy/cache``.
 
     Returns
     -------
@@ -2004,11 +1690,6 @@ def download_files_in_parallel(  # ruff: ignore[PLR0917]
     files will have been successfully downloaded and will remain in
     the cache.
     """
-    from astropy.config.paths import (
-        set_temp_cache,
-        set_temp_config,
-    )
-
     from .console import ProgressBar
 
     if timeout is None:
@@ -2027,7 +1708,6 @@ def download_files_in_parallel(  # ruff: ignore[PLR0917]
             'it will be set to ``"update"``. You may need to manually remove '
             "the cached files with clear_download_cache() afterwards.",
             AstropyWarning,
-            stacklevel=2,
         )
         cache = "update"
 
@@ -2046,10 +1726,10 @@ def download_files_in_parallel(  # ruff: ignore[PLR0917]
                 cache=cache,
                 show_progress=False,
                 timeout=timeout,
-                sources=sources.get(u),
+                sources=sources.get(u, None),
                 pkgname=pkgname,
-                temp_cache=set_temp_cache._get_current_override(),
-                temp_config=set_temp_config._get_current_override(),
+                temp_cache=astropy.config.paths.set_temp_cache._temp_path,
+                temp_config=astropy.config.paths.set_temp_config._temp_path,
             )
             for u in combined_urls
         ],
@@ -2057,7 +1737,7 @@ def download_files_in_parallel(  # ruff: ignore[PLR0917]
         multiprocess=True,
         multiprocessing_start_method=multiprocessing_start_method,
     )
-    paths: list[str] = []
+    paths = []
     for url in urls:
         paths.append(combined_paths[combined_urls.index(url)])
     return paths
@@ -2065,22 +1745,24 @@ def download_files_in_parallel(  # ruff: ignore[PLR0917]
 
 # This is used by download_file and _deltemps to determine the files to delete
 # when the interpreter exits
-_tempfilestodel: list[Path] = []
+_tempfilestodel = []
 
 
 @atexit.register
 def _deltemps():
+    global _tempfilestodel
+
     if _tempfilestodel is not None:
         while len(_tempfilestodel) > 0:
             fn = _tempfilestodel.pop()
-            if fn.is_file():
+            if os.path.isfile(fn):
                 try:
-                    fn.unlink()
+                    os.remove(fn)
                 except OSError:
                     # oh well we tried
                     # could be held open by some process, on Windows
                     pass
-            elif fn.is_dir():
+            elif os.path.isdir(fn):
                 try:
                     shutil.rmtree(fn)
                 except OSError:
@@ -2089,12 +1771,7 @@ def _deltemps():
                     pass
 
 
-def clear_download_cache(
-    hashorurl: str | None = None,
-    pkgname: str = "astropy",
-    *,
-    on_missing: Literal["ignore", "warn", "error"] = "warn",
-) -> None:
+def clear_download_cache(hashorurl=None, pkgname="astropy"):
     """Clears the data file cache by deleting the local file(s).
 
     If a URL is provided, it will be the name used in the cache. The contents
@@ -2116,40 +1793,27 @@ def clear_download_cache(
     pkgname : `str`, optional
         The package name to use to locate the download cache. i.e. for
         ``pkgname='astropy'`` the default cache location is
-        ``~/.cache/astropy``.
-
-    on_missing : 'ignore', 'warn', or 'error'
-        What to do if the path requested for deletion doesn't exist.
-        Default: 'warn'
-
-        .. versionadded:: 8.0
+        ``~/.astropy/cache``.
     """
     try:
-        dldir = _get_download_cache_loc(pkgname, on_missing="ignore")
-        if not dldir.exists():
-            match on_missing:
-                case "ignore":
-                    pass
-                case "warn":
-                    warn(
-                        f"{dldir} does not exist",
-                        CacheMissingWarning,
-                        stacklevel=2,
-                    )
-                case "error":
-                    raise FileNotFoundError(f"no such file or directory {dldir}")
-                case _ as unreachable:
-                    assert_never(unreachable)
-            return
+        dldir = _get_download_cache_loc(pkgname)
+    except OSError as e:
+        # Problem arose when trying to open the cache
+        # Just a warning, though
+        msg = "Not clearing data cache - cache inaccessible due to "
+        estr = "" if len(e.args) < 1 else (": " + str(e))
+        warn(CacheMissingWarning(msg + e.__class__.__name__ + estr))
+        return
+    try:
         if hashorurl is None:
             # Optional: delete old incompatible caches too
             _rmtree(dldir)
-        elif is_url(hashorurl):
-            filepath = dldir / _url_to_dirname(hashorurl)
+        elif _is_url(hashorurl):
+            filepath = os.path.join(dldir, _url_to_dirname(hashorurl))
             _rmtree(filepath)
         else:
             # Not a URL, it should be either a filename or a hash
-            filepath = dldir / hashorurl
+            filepath = os.path.join(dldir, hashorurl)
             rp = os.path.relpath(filepath, dldir)
             if rp.startswith(".."):
                 raise RuntimeError(
@@ -2161,12 +1825,12 @@ def clear_download_cache(
                 # It's a filename not the hash of a URL
                 # so we want to zap the directory containing the
                 # files "url" and "contents"
-                filepath = dldir / d
+                filepath = os.path.join(dldir, d)
             if os.path.exists(filepath):
                 _rmtree(filepath)
-            elif len(hashorurl) == 2 * hashlib.md5(
-                usedforsecurity=False
-            ).digest_size and re.match(r"[0-9a-f]+", hashorurl):
+            elif len(hashorurl) == 2 * hashlib.md5().digest_size and re.match(
+                r"[0-9a-f]+", hashorurl
+            ):
                 # It's the hash of some file contents, we have to find the right file
                 filename = _find_hash_fn(hashorurl)
                 if filename is not None:
@@ -2174,71 +1838,48 @@ def clear_download_cache(
     except OSError as e:
         msg = "Not clearing data from cache - problem arose "
         estr = "" if len(e.args) < 1 else (": " + str(e))
-        warn(CacheMissingWarning(msg + e.__class__.__name__ + estr), stacklevel=2)
+        warn(CacheMissingWarning(msg + e.__class__.__name__ + estr))
 
 
-def _get_download_cache_loc(
-    pkgname: str = "astropy",
-    *,
-    ensure_exists: bool = False,
-    on_missing: Literal["ignore", "warn", "error"] = "warn",
-) -> Path:
-    """Finds the path to the cache directory.
+def _get_download_cache_loc(pkgname="astropy"):
+    """Finds the path to the cache directory and makes them if they don't exist.
 
     Parameters
     ----------
     pkgname : `str`, optional
         The package name to use to locate the download cache. i.e. for
         ``pkgname='astropy'`` the default cache location is
-        ``~/.cache/astropy``.
-
-    ensure_exists : bool, optional, keyword-only
-        Default: False
-
-    on_missing : 'ignore', 'warn', or 'error'
-        What to do if the download cache directory doesn't exist.
-        Default: 'warn'
-
-        .. versionadded:: 8.0
+        ``~/.astropy/cache``.
 
     Returns
     -------
-    datadir : pathlib.Path
+    datadir : str
         The path to the data cache directory.
     """
-    dldir = astropy.config.paths.get_cache_dir_path(
-        pkgname,
-        ensure_exists=False,
-    ).joinpath("download", "url")
+    try:
+        datadir = os.path.join(
+            astropy.config.paths.get_cache_dir(pkgname), "download", "url"
+        )
 
-    if ensure_exists:
-        dldir.mkdir(parents=True, exist_ok=True)
+        if not os.path.exists(datadir):
+            try:
+                os.makedirs(datadir)
+            except OSError:
+                if not os.path.exists(datadir):
+                    raise
+        elif not os.path.isdir(datadir):
+            raise OSError(f"Data cache directory {datadir} is not a directory")
 
-    if dldir.is_dir():
-        return dldir
-
-    if dldir.exists():
-        raise NotADirectoryError(f"Data cache directory {dldir} is not a directory")
-
-    match on_missing:
-        case "ignore":
-            pass
-        case "warn":
-            warnings.warn(
-                f"{dldir} does not exist",
-                CacheMissingWarning,
-                stacklevel=2,
-            )
-        case "error":
-            raise FileNotFoundError(f"No such file or directory {dldir}")
-        case _ as unreachable:
-            assert_never(unreachable)
-
-    return dldir
+        return datadir
+    except OSError as e:
+        msg = "Remote data cache could not be accessed due to "
+        estr = "" if len(e.args) < 1 else (": " + str(e))
+        warn(CacheMissingWarning(msg + e.__class__.__name__ + estr))
+        raise
 
 
-def _url_to_dirname(url: str) -> str:
-    if not is_url(url):
+def _url_to_dirname(url):
+    if not _is_url(url):
         raise ValueError(f"Malformed URL: '{url}'")
     # Make domain names case-insensitive
     # Also makes the http:// case-insensitive
@@ -2247,7 +1888,15 @@ def _url_to_dirname(url: str) -> str:
     if urlobj[0].lower() in ["http", "https"] and urlobj[1] and urlobj[2] == "":
         urlobj[2] = "/"
     url_c = urllib.parse.urlunsplit(urlobj)
-    return hashlib.md5(url_c.encode("utf-8"), usedforsecurity=False).hexdigest()
+    return hashlib.md5(url_c.encode("utf-8")).hexdigest()
+
+
+class ReadOnlyDict(dict):
+    def __setitem__(self, key, value):
+        raise TypeError("This object is read-only.")
+
+
+_NOTHING = ReadOnlyDict({})
 
 
 class CacheDamaged(ValueError):
@@ -2256,21 +1905,13 @@ class CacheDamaged(ValueError):
     whichever is not None, should resolve this particular problem.
     """
 
-    def __init__(
-        self,
-        *args: object,
-        bad_urls: list[str] | None = None,
-        bad_files: list[Path] | None = None,
-        **kwargs,
-    ):
+    def __init__(self, *args, bad_urls=None, bad_files=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.bad_urls = bad_urls if bad_urls is not None else []
         self.bad_files = bad_files if bad_files is not None else []
 
 
-def check_download_cache(
-    pkgname: str = "astropy",
-) -> None:
+def check_download_cache(pkgname="astropy"):
     """Do a consistency check on the cache.
 
     .. note::
@@ -2298,7 +1939,7 @@ def check_download_cache(
     pkgname : str, optional
         The package name to use to locate the download cache, i.e., for
         ``pkgname='astropy'`` the default cache location is
-        ``~/.cache/astropy``.
+        ``~/.astropy/cache``.
 
     Raises
     ------
@@ -2311,14 +1952,12 @@ def check_download_cache(
         :func:`clear_download_cache` to resolve, or may indicate some kind of
         misconfiguration.
     """
-    bad_files: str[Path] = set()
-    messages: set[str] = set()
-    dldir = _get_download_cache_loc(pkgname=pkgname, on_missing="ignore")
-    if not dldir.exists():
-        return
+    bad_files = set()
+    messages = set()
+    dldir = _get_download_cache_loc(pkgname=pkgname)
     with os.scandir(dldir) as it:
         for entry in it:
-            f = dldir.joinpath(entry.name).absolute()
+            f = os.path.abspath(os.path.join(dldir, entry.name))
             if entry.name.startswith("rmtree-"):
                 if f not in _tempfilestodel:
                     bad_files.add(f)
@@ -2327,17 +1966,17 @@ def check_download_cache(
                 for sf in os.listdir(f):
                     if sf in ["url", "contents"]:
                         continue
-                    sf = f / sf
+                    sf = os.path.join(f, sf)
                     bad_files.add(sf)
                     messages.add(f"Unexpected file f{sf}")
-                urlf = f / "url"
+                urlf = os.path.join(f, "url")
                 url = None
-                if not urlf.is_file():
+                if not os.path.isfile(urlf):
                     bad_files.add(urlf)
                     messages.add(f"Problem with URL file f{urlf}")
                 else:
                     url = get_file_contents(urlf, encoding="utf-8")
-                    if not is_url(url):
+                    if not _is_url(url):
                         bad_files.add(f)
                         messages.add(f"Malformed URL: {url}")
                     else:
@@ -2348,7 +1987,7 @@ def check_download_cache(
                                 f"URL hashes to {hashname} but is stored in"
                                 f" {entry.name}"
                             )
-                if not f.joinpath("contents").is_file():
+                if not os.path.isfile(os.path.join(f, "contents")):
                     bad_files.add(f)
                     if url is None:
                         messages.add(f"Hash {entry.name} is missing contents")
@@ -2360,13 +1999,36 @@ def check_download_cache(
                 bad_files.add(f)
                 messages.add(f"Left-over non-directory {f} in cache")
     if bad_files:
-        raise CacheDamaged("\n".join(messages), bad_files=sorted(bad_files))
+        raise CacheDamaged("\n".join(messages), bad_files=bad_files)
 
 
-def _rmtree(
-    path: str | os.PathLike[str],
-    replace: str | os.PathLike[str] | None = None,
-) -> None:
+@contextlib.contextmanager
+def _SafeTemporaryDirectory(suffix=None, prefix=None, dir=None):
+    """Temporary directory context manager.
+
+    This will not raise an exception if the temporary directory goes away
+    before it's supposed to be deleted. Specifically, what is deleted will
+    be the directory *name* produced; if no such directory exists, no
+    exception will be raised.
+
+    It would be safer to delete it only if it's really the same directory
+    - checked by file descriptor - and if it's still called the same thing.
+    But that opens a platform-specific can of worms.
+
+    It would also be more robust to use ExitStack and TemporaryDirectory,
+    which is more aggressive about removing readonly things.
+    """
+    d = mkdtemp(suffix=suffix, prefix=prefix, dir=dir)
+    try:
+        yield d
+    finally:
+        try:
+            shutil.rmtree(d)
+        except OSError:
+            pass
+
+
+def _rmtree(path, replace=None):
     """More-atomic rmtree. Ignores missing directory."""
     with TemporaryDirectory(
         prefix="rmtree-", dir=os.path.dirname(os.path.abspath(path))
@@ -2381,13 +2043,12 @@ def _rmtree(
                     f"Unable to remove directory {path} because a file in it "
                     "is in use and you are on Windows",
                     path,
-                ),
-                stacklevel=2,
+                )
             )
             raise
         except OSError as e:
             if e.errno == errno.EXDEV:
-                warn(e.strerror or "", AstropyWarning, stacklevel=2)
+                warn(e.strerror, AstropyWarning)
                 shutil.move(path, os.path.join(d, "to-zap"))
             else:
                 raise
@@ -2403,20 +2064,15 @@ def _rmtree(
                     # already there, fine
                     pass
                 elif e.errno == errno.EXDEV:
-                    warn(e.strerror or "", AstropyWarning, stacklevel=2)
+                    warn(e.strerror, AstropyWarning)
                     shutil.move(replace, path)
                 else:
                     raise
 
 
 def import_file_to_cache(
-    url_key: str,
-    filename: str,
-    remove_original: bool = False,
-    pkgname: str = "astropy",
-    *,
-    replace: bool = True,
-) -> str:
+    url_key, filename, remove_original=False, pkgname="astropy", *, replace=True
+):
     """Import the on-disk file specified by filename to the cache.
 
     The provided ``url_key`` will be the name used in the cache. The file
@@ -2444,24 +2100,22 @@ def import_file_to_cache(
     pkgname : `str`, optional
         The package name to use to locate the download cache. i.e. for
         ``pkgname='astropy'`` the default cache location is
-        ``~/.cache/astropy``.
+        ``~/.astropy/cache``.
     replace : boolean, optional
         Whether or not to replace an existing object in the cache, if one exists.
         If replacement is not requested but the object exists, silently pass.
     """
-    cache_dir = _get_download_cache_loc(pkgname=pkgname, ensure_exists=True)
+    cache_dir = _get_download_cache_loc(pkgname=pkgname)
     cache_dirname = _url_to_dirname(url_key)
-    local_dirname = cache_dir / cache_dirname
-    local_filename = local_dirname / "contents"
-    with TemporaryDirectory(
-        prefix="temp_dir", dir=cache_dir, ignore_cleanup_errors=True
-    ) as temp_dir:
-        temp_path = Path(temp_dir)
-        temp_filename = temp_path / "contents"
+    local_dirname = os.path.join(cache_dir, cache_dirname)
+    local_filename = os.path.join(local_dirname, "contents")
+    with _SafeTemporaryDirectory(prefix="temp_dir", dir=cache_dir) as temp_dir:
+        temp_filename = os.path.join(temp_dir, "contents")
         # Make sure we're on the same filesystem
         # This will raise an exception if the url_key doesn't turn into a valid filename
         shutil.copy(filename, temp_filename)
-        temp_path.joinpath("url").write_text(url_key, encoding="utf-8")
+        with open(os.path.join(temp_dir, "url"), "w", encoding="utf-8") as f:
+            f.write(url_key)
         if replace:
             _rmtree(local_dirname, replace=temp_dir)
         else:
@@ -2481,11 +2135,7 @@ def import_file_to_cache(
     return os.path.abspath(local_filename)
 
 
-def get_cached_urls(
-    pkgname: str = "astropy",
-    *,
-    on_missing: Literal["ignore", "warn", "error"] = "warn",
-) -> list[str]:
+def get_cached_urls(pkgname="astropy"):
     """
     Get the list of URLs in the cache. Especially useful for looking up what
     files are stored in your cache when you don't have internet access.
@@ -2499,13 +2149,7 @@ def get_cached_urls(
     pkgname : `str`, optional
         The package name to use to locate the download cache. i.e. for
         ``pkgname='astropy'`` the default cache location is
-        ``~/.cache/astropy``.
-
-    on_missing : 'ignore', 'warn', or 'error'
-        What to do if the cache directory doesn't exist.
-        Default: 'warn'
-
-        .. versionadded:: 8.0
+        ``~/.astropy/cache``.
 
     Returns
     -------
@@ -2516,14 +2160,10 @@ def get_cached_urls(
     --------
     cache_contents : obtain a dictionary listing everything in the cache
     """
-    return sorted(cache_contents(pkgname=pkgname, on_missing=on_missing).keys())
+    return sorted(cache_contents(pkgname=pkgname).keys())
 
 
-def cache_contents(
-    pkgname: str = "astropy",
-    *,
-    on_missing: Literal["ignore", "warn", "error"] = "warn",
-) -> MappingProxyType[str, str]:
+def cache_contents(pkgname="astropy"):
     """Obtain a dict mapping cached URLs to filenames.
 
     This dictionary is a read-only snapshot of the state of the cache when this
@@ -2533,25 +2173,24 @@ def cache_contents(
     busy with many running astropy processes, although the same issues apply to
     most functions in this module.
     """
-    dldir = _get_download_cache_loc(pkgname=pkgname, on_missing=on_missing)
-    if not dldir.exists():
-        return MappingProxyType({})
-
-    r: dict[str, str] = {}
+    r = {}
+    try:
+        dldir = _get_download_cache_loc(pkgname=pkgname)
+    except OSError:
+        return _NOTHING
     with os.scandir(dldir) as it:
         for entry in it:
-            if entry.is_dir():
-                url = get_file_contents(dldir / entry.name / "url", encoding="utf-8")
-                r[str(url)] = str(dldir.joinpath(entry.name, "contents").absolute())
-    return MappingProxyType(r)
+            if entry.is_dir:
+                url = get_file_contents(
+                    os.path.join(dldir, entry.name, "url"), encoding="utf-8"
+                )
+                r[url] = os.path.abspath(os.path.join(dldir, entry.name, "contents"))
+    return ReadOnlyDict(r)
 
 
 def export_download_cache(
-    filename_or_obj,
-    urls: Iterable[str] | None = None,
-    overwrite: bool = False,
-    pkgname: str = "astropy",
-) -> None:
+    filename_or_obj, urls=None, overwrite=False, pkgname="astropy"
+):
     """Exports the cache contents as a ZIP file.
 
     Parameters
@@ -2571,7 +2210,7 @@ def export_download_cache(
     pkgname : `str`, optional
         The package name to use to locate the download cache. i.e. for
         ``pkgname='astropy'`` the default cache location is
-        ``~/.cache/astropy``.
+        ``~/.astropy/cache``.
 
     See Also
     --------
@@ -2590,11 +2229,8 @@ def export_download_cache(
 
 
 def import_download_cache(
-    filename_or_obj,
-    urls: Container[str] | None = None,
-    update_cache: bool = False,
-    pkgname: str = "astropy",
-) -> None:
+    filename_or_obj, urls=None, update_cache=False, pkgname="astropy"
+):
     """Imports the contents of a ZIP file into the cache.
 
     Each member of the ZIP file should be named by a quoted version of the
@@ -2615,7 +2251,7 @@ def import_download_cache(
     pkgname : `str`, optional
         The package name to use to locate the download cache. i.e. for
         ``pkgname='astropy'`` the default cache location is
-        ``~/.cache/astropy``.
+        ``~/.astropy/cache``.
 
     See Also
     --------
@@ -2632,11 +2268,7 @@ def import_download_cache(
             # but throughout this file.
             if urls is not None and url not in urls:
                 continue
-            if (
-                not update_cache
-                and _get_download_cache_loc(pkgname, on_missing="ignore").exists()
-                and is_url_in_cache(url, pkgname=pkgname)
-            ):
+            if not update_cache and is_url_in_cache(url, pkgname=pkgname):
                 continue
             f_temp_name = os.path.join(d, str(i))
             with z.open(zf) as f_zip, open(f_temp_name, "wb") as f_temp:

@@ -13,18 +13,17 @@ import warnings
 
 import numpy as np
 from matplotlib import rcParams
-from matplotlib.ticker import Formatter
 
 from astropy import units as u
 from astropy.coordinates import Angle
 from astropy.units import UnitsError
 
-DMS_RE = re.compile(r"^dd(:mm(:ss(\.(s)+)?)?)?$")
-HMS_RE = re.compile(r"^hh(:mm(:ss(\.(s)+)?)?)?$")
-DDEC_RE = re.compile(r"^d(\.(d)+)?$")
-DMIN_RE = re.compile(r"^m(\.(m)+)?$")
-DSEC_RE = re.compile(r"^s(\.(s)+)?$")
-SCAL_RE = re.compile(r"^x(\.(x)+)?$")
+DMS_RE = re.compile("^dd(:mm(:ss(.(s)+)?)?)?$")
+HMS_RE = re.compile("^hh(:mm(:ss(.(s)+)?)?)?$")
+DDEC_RE = re.compile("^d(.(d)+)?$")
+DMIN_RE = re.compile("^m(.(m)+)?$")
+DSEC_RE = re.compile("^s(.(s)+)?$")
+SCAL_RE = re.compile("^x(.(x)+)?$")
 
 
 # Units with custom representations - see the note where it is used inside
@@ -58,35 +57,12 @@ CUSTOM_UNITS = {
 }
 
 
-def _fix_minus(labels: list[str], /) -> list[str]:
-    # correctly support axes.unicode_minus, but do it in a
-    # way that preserves arbitrary separators: only fix the leading character
-    # see https://github.com/astropy/astropy/issues/15898
-    return [Formatter.fix_minus(s[0]) + s[1:] for s in labels]
-
-
 class BaseFormatterLocator:
     """
     A joint formatter/locator.
-
-    Parameters
-    ----------
-    values : `~astropy.units.Quantity`, optional
-        The locations of the ticks. At most one of ``values``, ``number``,
-        and ``spacing`` can be specified.
-    number : int, optional
-        The approximate number of ticks.
-    spacing : `~astropy.units.Quantity`, optional
-        The spacing between ticks.
-    format : str, optional
-        The format to use for the tick labels.
-    unit : `~astropy.units.Unit`, optional
-        The unit of the coordinate values.
-    format_unit : `~astropy.units.Unit`, optional
-        The unit to use for the tick labels. Defaults to ``unit``.
     """
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         values=None,
         number=None,
@@ -123,7 +99,7 @@ class BaseFormatterLocator:
         if not values.unit.is_equivalent(self._unit):
             raise UnitsError(
                 "value should be in units compatible with "
-                f"coordinate units ({self._unit}) but found {values.unit}"
+                "coordinate units ({}) but found {}".format(self._unit, values.unit)
             )
         self._number = None
         self._spacing = None
@@ -150,7 +126,7 @@ class BaseFormatterLocator:
         self._values = None
 
     def minor_locator(self, spacing, frequency, value_min, value_max):
-        if self.values is not None or self.number == 0:
+        if self.values is not None:
             return [] * self._unit
 
         minor_spacing = spacing.value / frequency
@@ -172,39 +148,16 @@ class BaseFormatterLocator:
     def _locate_values(value_min, value_max, spacing):
         imin = np.ceil(value_min / spacing)
         imax = np.floor(value_max / spacing)
-        return np.arange(imin, imax + 1, dtype=int)
+        values = np.arange(imin, imax + 1, dtype=int)
+        return values
 
 
 class AngleFormatterLocator(BaseFormatterLocator):
     """
-    A joint formatter/locator for angular coordinates.
-
-    Parameters
-    ----------
-    values : `~astropy.units.Quantity`, optional
-        The locations of the ticks. At most one of ``values``, ``number``,
-        and ``spacing`` can be specified.
-    number : int, optional
-        The approximate number of ticks.
-    spacing : `~astropy.units.Quantity` ['angle'], optional
-        The spacing between ticks.
-    format : str, optional
-        The format to use for the tick labels, e.g., ``'dd:mm:ss'`` or
-        ``'d.ddd'``.
-    unit : `~astropy.units.Unit`, optional
-        The unit of the coordinate values. Defaults to degrees.
-    decimal : bool, optional
-        Whether to use decimal formatting for the tick labels. By default,
-        this is `True` unless the format unit is degrees or hours, in which
-        case sexagesimal formatting is used.
-    format_unit : `~astropy.units.Unit`, optional
-        The unit to use for the tick labels. Defaults to ``unit``.
-    show_decimal_unit : bool, optional
-        Whether to include the unit in the tick labels when using decimal
-        formatting.
+    A joint formatter/locator.
     """
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         values=None,
         number=None,
@@ -231,7 +184,6 @@ class AngleFormatterLocator(BaseFormatterLocator):
         self._decimal = decimal
         self._sep = None
         self.show_decimal_unit = show_decimal_unit
-        self._alwayssign = False
 
         super().__init__(
             values=values,
@@ -296,10 +248,6 @@ class AngleFormatterLocator(BaseFormatterLocator):
 
         if value is None:
             return
-
-        self._alwayssign = value.startswith("+")
-        if self._alwayssign:
-            value = value[1:]
 
         if DMS_RE.match(value) is not None:
             self._decimal = False
@@ -400,11 +348,6 @@ class AngleFormatterLocator(BaseFormatterLocator):
                 # spacing was manually specified
                 spacing_value = self.spacing.to_value(self._unit)
 
-            elif self.number == 0:
-                # Return a finite spacing in case the caller needs to format
-                # a single coordinate, e.g. for the mouseover display.
-                return [] * self._unit, 1 * u.arcsec
-
             elif self.number is not None:
                 # number of ticks was specified, work out optimal spacing
 
@@ -461,7 +404,7 @@ class AngleFormatterLocator(BaseFormatterLocator):
                     # from the end. We do this rather than just trusting e.g.
                     # str() because str(15.) == 15.0. We format using 10 decimal
                     # places by default before stripping the zeros since this
-                    # corresponds to a resolution of less than a microarcsecond,
+                    # corresponds to a resolution of less than a microarcecond,
                     # which should be sufficient.
                     spacing = spacing.to_value(unit)
                     fields = 0
@@ -539,37 +482,19 @@ class AngleFormatterLocator(BaseFormatterLocator):
                 fields=fields,
                 sep=sep,
                 format=fmt,
-                alwayssign=self._alwayssign,
             ).tolist()
 
-            return _fix_minus(string)
+            return string
         else:
             return []
 
 
 class ScalarFormatterLocator(BaseFormatterLocator):
     """
-    A joint formatter/locator for scalar (non-angular) coordinates.
-
-    Parameters
-    ----------
-    values : `~astropy.units.Quantity`, optional
-        The locations of the ticks. At most one of ``values``, ``number``,
-        and ``spacing`` can be specified.
-    number : int, optional
-        The approximate number of ticks.
-    spacing : `~astropy.units.Quantity`, optional
-        The spacing between ticks.
-    format : str, optional
-        The format to use for the tick labels, e.g., ``'x.xxx'``.
-    unit : `~astropy.units.Unit`, optional
-        The unit of the coordinate values. If not given, this defaults to
-        the unit of ``spacing`` or ``values`` if either is specified.
-    format_unit : `~astropy.units.Unit`, optional
-        The unit to use for the tick labels. Defaults to ``unit``.
+    A joint formatter/locator.
     """
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         values=None,
         number=None,
@@ -578,12 +503,15 @@ class ScalarFormatterLocator(BaseFormatterLocator):
         unit=None,
         format_unit=None,
     ):
-        if unit is None:
-            if spacing is not None:
-                unit = spacing.unit
-            elif values is not None:
-                unit = values.unit
-        format_unit = format_unit or unit
+        if unit is not None:
+            unit = unit
+            format_unit = format_unit or unit
+        elif spacing is not None:
+            unit = spacing.unit
+            format_unit = format_unit or spacing.unit
+        elif values is not None:
+            unit = values.unit
+            format_unit = format_unit or values.unit
 
         super().__init__(
             values=values,
@@ -654,20 +582,13 @@ class ScalarFormatterLocator(BaseFormatterLocator):
         else:
             # In the special case where value_min is the same as value_max, we
             # don't locate any ticks. This can occur for example when taking a
-            # slice for a cube (along the dimension sliced). We return a
-            # non-zero spacing in case the caller needs to format a single
-            # coordinate, e.g. for mouseover.
+            # slice for a cube (along the dimension sliced).
             if value_min == value_max:
-                return [] * self._unit, 1 * self._unit
+                return [] * self._unit, 0 * self._unit
 
             if self.spacing is not None:
                 # spacing was manually specified
                 spacing = self.spacing.to_value(self._unit)
-
-            elif self.number == 0:
-                # Return a finite spacing in case the caller needs to format
-                # a single coordinate, e.g. for the mouseover display.
-                return [] * self._unit, 1 * self._unit
 
             elif self.number is not None:
                 # number of ticks was specified, work out optimal spacing
@@ -704,18 +625,14 @@ class ScalarFormatterLocator(BaseFormatterLocator):
                 else:
                     precision = 0
             elif self.format.startswith("%"):
-                return [(self.format % x.to_value(self._format_unit)) for x in values]
+                return [(self.format % x.value) for x in values]
             else:
                 precision = self._precision
 
-            return _fix_minus(
-                [
-                    ("{0:." + str(precision) + "f}").format(
-                        x.to_value(self._format_unit)
-                    )
-                    for x in values
-                ]
-            )
+            return [
+                ("{0:." + str(precision) + "f}").format(x.to_value(self._format_unit))
+                for x in values
+            ]
 
         else:
             return []

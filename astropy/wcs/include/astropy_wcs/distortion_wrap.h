@@ -9,15 +9,13 @@
 #include "pyutil.h"
 #include "distortion.h"
 
-extern PyObject* DistLookupType;
+extern PyTypeObject PyDistLookupType;
 
 typedef struct {
-#ifndef _Py_OPAQUE_PYOBJECT
   PyObject_HEAD
-#endif
   distortion_lookup_t                    x;
   /*@null@*/ /*@shared@*/ PyArrayObject* py_data;
-} DistLookup;
+} PyDistLookup;
 
 int
 _setup_distortion_type(

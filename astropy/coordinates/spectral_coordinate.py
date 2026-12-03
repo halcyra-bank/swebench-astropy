@@ -5,13 +5,13 @@ import numpy as np
 
 import astropy.units as u
 from astropy.constants import c
-from astropy.coordinates.baseframe import BaseCoordinateFrame, frame_transform_graph
-from astropy.coordinates.builtin_frames import ICRS
-from astropy.coordinates.representation import (
+from astropy.coordinates import (
+    ICRS,
     CartesianDifferential,
     CartesianRepresentation,
+    SkyCoord,
 )
-from astropy.coordinates.sky_coordinate import SkyCoord
+from astropy.coordinates.baseframe import BaseCoordinateFrame, frame_transform_graph
 from astropy.coordinates.spectral_quantity import SpectralQuantity
 from astropy.utils.exceptions import AstropyUserWarning
 
@@ -53,20 +53,24 @@ def _apply_relativistic_doppler_shift(scoord, velocity):
     # since we can't guarantee that their metadata would be correct/consistent.
     squantity = scoord.view(SpectralQuantity)
 
-    beta = (velocity / c).to_value(u.dimensionless_unscaled)
-    doppler_factor = np.sqrt((1.0 + beta) / (1.0 - beta))
+    beta = velocity / c
+    doppler_factor = np.sqrt((1 + beta) / (1 - beta))
 
-    match squantity.unit.physical_type:
-        case u.physical.length:
-            return squantity * doppler_factor
-        case u.physical.frequency | u.physical.energy | u.physical.wavenumber:
-            return squantity / doppler_factor
-        case u.physical.velocity:
-            return (squantity.to(u.Hz) / doppler_factor).to(squantity.unit)
-    raise RuntimeError(  # pragma: no cover
-        f"Unexpected units in velocity shift: {squantity.unit}. This should not"
-        " happen, so please report this in the astropy issue tracker!"
-    )
+    if squantity.unit.is_equivalent(u.m):  # wavelength
+        return squantity * doppler_factor
+    elif (
+        squantity.unit.is_equivalent(u.Hz)
+        or squantity.unit.is_equivalent(u.eV)
+        or squantity.unit.is_equivalent(1 / u.m)
+    ):
+        return squantity / doppler_factor
+    elif squantity.unit.is_equivalent(KMS):  # velocity
+        return (squantity.to(u.Hz) / doppler_factor).to(squantity.unit)
+    else:  # pragma: no cover
+        raise RuntimeError(
+            f"Unexpected units in velocity shift: {squantity.unit}. This should not"
+            " happen, so please report this in the astropy issue tracker!"
+        )
 
 
 def update_differentials_to_match(
@@ -138,13 +142,15 @@ class SpectralCoord(SpectralQuantity):
     """
     A spectral coordinate with its corresponding unit.
 
-    .. note::
-        The |SpectralCoord| class at this time does not fully support cases where the
-        observer and target are moving relativistically relative to each other, so care
-        should be taken in those cases. The behavior of instances of multiple spectral values
-        combined with multiple target frames as an N * M dimensional |SpectralCoord|
-        has also not yet been finalised. It is possible that there will be API changes in future
-        versions of Astropy based on user feedback.
+    .. note:: The |SpectralCoord| class is new in Astropy v4.1 and should be
+              considered experimental at this time. Note that we do not fully
+              support cases where the observer and target are moving
+              relativistically relative to each other, so care should be taken
+              in those cases. It is possible that there will be API changes in
+              future versions of Astropy based on user feedback. If you have
+              specific ideas for how it might be improved, please  let us know
+              on the `astropy-dev mailing list`_ or at
+              http://feedback.astropy.org.
 
     Parameters
     ----------
@@ -174,7 +180,7 @@ class SpectralCoord(SpectralQuantity):
     """
 
     @u.quantity_input(radial_velocity=u.km / u.s)
-    def __new__(  # ruff: ignore[PLR0917]
+    def __new__(
         cls,
         value,
         unit=None,
@@ -296,7 +302,7 @@ class SpectralCoord(SpectralQuantity):
 
         return coord
 
-    def replicate(  # ruff: ignore[PLR0917]
+    def replicate(
         self,
         value=None,
         unit=None,
@@ -353,7 +359,8 @@ class SpectralCoord(SpectralQuantity):
                 raise ValueError(
                     "Cannot specify value as a Quantity and also specify unit"
                 )
-            value, unit = value.value, value.unit
+            else:
+                value, unit = value.value, value.unit
 
         value = value if value is not None else self.value
         unit = unit or self.unit
@@ -362,7 +369,7 @@ class SpectralCoord(SpectralQuantity):
         doppler_convention = doppler_convention or self.doppler_convention
         doppler_rest = doppler_rest or self.doppler_rest
 
-        # If value is being taken from self and copy is True
+        # If value is being taken from self and copy is Tru
         if copy:
             value = value.copy()
 
@@ -386,7 +393,7 @@ class SpectralCoord(SpectralQuantity):
                 redshift=redshift,
                 doppler_convention=doppler_convention,
                 doppler_rest=doppler_rest,
-                copy=None,
+                copy=False,
             )
 
     @property
@@ -476,7 +483,10 @@ class SpectralCoord(SpectralQuantity):
                 return 0 * KMS
             else:
                 return self._radial_velocity
-        return self._calculate_radial_velocity(self._observer, self._target)
+        else:
+            return self._calculate_radial_velocity(
+                self._observer, self._target, as_scalar=True
+            )
 
     @property
     def redshift(self):
@@ -492,7 +502,7 @@ class SpectralCoord(SpectralQuantity):
         return self.radial_velocity.to(u.dimensionless_unscaled, u.doppler_redshift())
 
     @staticmethod
-    def _calculate_radial_velocity(observer, target):
+    def _calculate_radial_velocity(observer, target, as_scalar=False):
         """
         Compute the line-of-sight velocity from the observer to the target.
 
@@ -502,6 +512,9 @@ class SpectralCoord(SpectralQuantity):
             The frame of the observer.
         target : `~astropy.coordinates.BaseCoordinateFrame`
             The frame of the target.
+        as_scalar : bool
+            If `True`, the magnitude of the velocity vector will be returned,
+            otherwise the full vector will be returned.
 
         Returns
         -------
@@ -517,7 +530,12 @@ class SpectralCoord(SpectralQuantity):
 
         d_vel = target_icrs.velocity - observer_icrs.velocity
 
-        return pos_hat.dot(d_vel)
+        vel_mag = pos_hat.dot(d_vel)
+
+        if as_scalar:
+            return vel_mag
+        else:
+            return vel_mag * pos_hat
 
     @staticmethod
     def _normalized_position_vector(observer, target):
@@ -546,7 +564,9 @@ class SpectralCoord(SpectralQuantity):
         # Reset any that are 0 to 1 to avoid nans from 0/0
         dp_norm[dp_norm == 0] = 1 * dp_norm.unit
 
-        return d_pos / dp_norm
+        pos_hat = d_pos / dp_norm
+
+        return pos_hat
 
     @u.quantity_input(velocity=u.km / u.s)
     def with_observer_stationary_relative_to(
@@ -638,13 +658,19 @@ class SpectralCoord(SpectralQuantity):
         )
 
         # Calculate the initial and final los velocity
-        init_obs_vel = self._calculate_radial_velocity(self.observer, self.target)
-        fin_obs_vel = self._calculate_radial_velocity(observer, self.target)
+        init_obs_vel = self._calculate_radial_velocity(
+            self.observer, self.target, as_scalar=True
+        )
+        fin_obs_vel = self._calculate_radial_velocity(
+            observer, self.target, as_scalar=True
+        )
 
         # Apply transformation to data
         new_data = _apply_relativistic_doppler_shift(self, fin_obs_vel - init_obs_vel)
 
-        return self.replicate(value=new_data, observer=observer)
+        new_coord = self.replicate(value=new_data, observer=observer)
+
+        return new_coord
 
     def with_radial_velocity_shift(self, target_shift=None, observer_shift=None):
         """
@@ -725,8 +751,12 @@ class SpectralCoord(SpectralQuantity):
             observer_icrs.cartesian.with_differentials(observer_velocity)
         ).transform_to(self._observer)
 
-        init_obs_vel = self._calculate_radial_velocity(observer_icrs, target_icrs)
-        fin_obs_vel = self._calculate_radial_velocity(new_observer, new_target)
+        init_obs_vel = self._calculate_radial_velocity(
+            observer_icrs, target_icrs, as_scalar=True
+        )
+        fin_obs_vel = self._calculate_radial_velocity(
+            new_observer, new_target, as_scalar=True
+        )
 
         new_data = _apply_relativistic_doppler_shift(self, fin_obs_vel - init_obs_vel)
 

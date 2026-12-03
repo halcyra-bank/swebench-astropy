@@ -4,6 +4,7 @@
 Tests for miscellaneous functionality in the `funcs` module
 """
 
+
 import numpy as np
 import pytest
 from numpy import testing as npt
@@ -18,7 +19,6 @@ from astropy.coordinates.funcs import (
     get_sun,
 )
 from astropy.time import Time
-from astropy.utils.exceptions import AstropyPendingDeprecationWarning
 
 CARTESIAN_POS = r.CartesianRepresentation([1, 2, 3] * u.kpc)
 CARTESIAN_VEL = r.CartesianDifferential([8, 9, 10] * u.km / u.s)
@@ -70,7 +70,7 @@ def test_constellations(recwarn):
 
     assert res == "Ursa Major"
     assert res_short == "UMa"
-    assert isinstance(res, str) or getattr(res, "shape", None) == ()
+    assert isinstance(res, str) or getattr(res, "shape", None) == tuple()
 
     # these are taken from the ReadMe for Roman 1987
     ras = [9, 23.5, 5.12, 9.4555, 12.8888, 15.6687, 19, 6.2222]
@@ -84,7 +84,7 @@ def test_constellations(recwarn):
     # non-ASCII character
     boores = get_constellation(SkyCoord(15 * u.hour, 30 * u.deg, frame="icrs"))
     assert boores == "Boötes"
-    assert isinstance(boores, str) or getattr(boores, "shape", None) == ()
+    assert isinstance(boores, str) or getattr(boores, "shape", None) == tuple()
 
 
 @pytest.mark.xfail
@@ -127,21 +127,14 @@ def test_concatenate():
     fk5 = FK5(1 * u.deg, 2 * u.deg)
     sc = SkyCoord(3 * u.deg, 4 * u.deg, frame="fk5")
 
-    with pytest.warns(AstropyPendingDeprecationWarning, match=r"np\.concatenate"):
-        res = concatenate([fk5, sc])
+    res = concatenate([fk5, sc])
     np.testing.assert_allclose(res.ra, [1, 3] * u.deg)
     np.testing.assert_allclose(res.dec, [2, 4] * u.deg)
 
-    with (
-        pytest.raises(TypeError),
-        pytest.warns(AstropyPendingDeprecationWarning, match=r"np\.concatenate"),
-    ):
+    with pytest.raises(TypeError):
         concatenate(fk5)
 
-    with (
-        pytest.raises(TypeError),
-        pytest.warns(AstropyPendingDeprecationWarning, match=r"np\.concatenate"),
-    ):
+    with pytest.raises(TypeError):
         concatenate(1 * u.deg)
 
     # positions and velocities
@@ -158,20 +151,13 @@ def test_concatenate():
         pm_dec=23 * u.mas / u.yr,
     )
 
-    with pytest.warns(AstropyPendingDeprecationWarning, match=r"np\.concatenate"):
-        res = concatenate([fr, sc])
+    res = concatenate([fr, sc])
 
-    with (
-        pytest.raises(ValueError),
-        pytest.warns(AstropyPendingDeprecationWarning, match=r"np\.concatenate"),
-    ):
+    with pytest.raises(ValueError):
         concatenate([fr, fk5])
 
     fr2 = ICRS(ra=10 * u.deg, dec=11.0 * u.deg)
-    with (
-        pytest.raises(ValueError),
-        pytest.warns(AstropyPendingDeprecationWarning, match=r"np\.concatenate"),
-    ):
+    with pytest.raises(ValueError):
         concatenate([fr, fr2])
 
 
@@ -196,8 +182,8 @@ def test_concatenate():
 def test_concatenate_representations(rep, n):
     # Test that combining with itself succeeds
     expected_shape = (n * rep.shape[0],) + rep.shape[1:] if rep.shape else (n,)
-    with pytest.warns(AstropyPendingDeprecationWarning, match=r"np\.concatenate"):
-        tmp = concatenate_representations(n * (rep,))
+
+    tmp = concatenate_representations(n * (rep,))
     assert tmp.shape == expected_shape
 
     if "s" in rep.differentials:
@@ -206,29 +192,19 @@ def test_concatenate_representations(rep, n):
 
 def test_concatenate_representations_invalid_input():
     # Test that combining pairs fails
-    with (
-        pytest.raises(TypeError),
-        pytest.warns(AstropyPendingDeprecationWarning, match=r"np\.concatenate"),
-    ):
+    with pytest.raises(TypeError):
         concatenate_representations((CARTESIAN_POS, SPHERICAL_POS))
 
-    with (
-        pytest.raises(ValueError),
-        pytest.warns(AstropyPendingDeprecationWarning, match=r"np\.concatenate"),
-    ):
+    with pytest.raises(ValueError):
         concatenate_representations((CARTESIAN_POS, CARTESIAN_POS_AND_VEL))
 
     # Check that passing in a single object fails
-    with (
-        pytest.raises(TypeError),
-        pytest.warns(AstropyPendingDeprecationWarning, match=r"np\.concatenate"),
-    ):
+    with pytest.raises(TypeError):
         concatenate_representations(CARTESIAN_POS)
 
 
 def test_concatenate_representations_different_units():
-    with pytest.warns(AstropyPendingDeprecationWarning, match=r"np\.concatenate"):
-        concat = concatenate_representations(
-            [r.CartesianRepresentation([1, 2, 3] * unit) for unit in (u.pc, u.kpc)]
-        )
+    concat = concatenate_representations(
+        [r.CartesianRepresentation([1, 2, 3] * unit) for unit in (u.pc, u.kpc)]
+    )
     assert np.array_equal(concat.xyz, [[1, 1000], [2, 2000], [3, 3000]] * u.pc)

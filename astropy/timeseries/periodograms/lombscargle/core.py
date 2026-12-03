@@ -38,30 +38,22 @@ class LombScargle(BasePeriodogram):
     Parameters
     ----------
     t : array-like or `~astropy.units.Quantity` ['time']
-        Sequence of observation times.
+        sequence of observation times
     y : array-like or `~astropy.units.Quantity`
-        Sequence of observations associated with times t.
+        sequence of observations associated with times t
     dy : float, array-like, or `~astropy.units.Quantity`, optional
-        Error or sequence of observational errors associated with times t.
+        error or sequence of observational errors associated with times t
     fit_mean : bool, optional
-        If True, include a constant offset as part of the model at each
+        if True, include a constant offset as part of the model at each
         frequency. This can lead to more accurate results, especially in the
         case of incomplete phase coverage.
     center_data : bool, optional
-        If True, pre-center the data by subtracting the weighted mean
-        of the input data. This is especially important if fit_mean = False.
+        if True, pre-center the data by subtracting the weighted mean
+        of the input data. This is especially important if fit_mean = False
     nterms : int, optional
-        Number of terms to use in the Fourier fit.
+        number of terms to use in the Fourier fit
     normalization : {'standard', 'model', 'log', 'psd'}, optional
         Normalization to use for the periodogram.
-
-    References
-    ----------
-    .. [1] Vanderplas, J., Connolly, A. Ivezic, Z. & Gray, A. *Introduction to
-        astroML: Machine learning for astrophysics*. Proceedings of the
-        Conference on Intelligent Data Understanding (2012)
-    .. [2] VanderPlas, J. & Ivezic, Z. *Periodograms for Multiband Astronomical
-        Time Series*. ApJ 812.1:18 (2015)
 
     Examples
     --------
@@ -76,7 +68,7 @@ class LombScargle(BasePeriodogram):
 
     >>> frequency, power = LombScargle(t, y).autopower()
     >>> frequency[np.argmax(power)]  # doctest: +FLOAT_CMP
-    np.float64(1.0007641728995051)
+    1.0007641728995051
 
     Compute the Lomb-Scargle periodogram at a user-specified frequency grid:
 
@@ -99,11 +91,19 @@ class LombScargle(BasePeriodogram):
     Note here that the Lomb-Scargle power is always a unitless quantity,
     because it is related to the :math:`\\chi^2` of the best-fit periodic
     model at each frequency.
+
+    References
+    ----------
+    .. [1] Vanderplas, J., Connolly, A. Ivezic, Z. & Gray, A. *Introduction to
+        astroML: Machine learning for astrophysics*. Proceedings of the
+        Conference on Intelligent Data Understanding (2012)
+    .. [2] VanderPlas, J. & Ivezic, Z. *Periodograms for Multiband Astronomical
+        Time Series*. ApJ 812.1:18 (2015)
     """
 
     available_methods = available_methods()
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         t,
         y,
@@ -218,7 +218,7 @@ class LombScargle(BasePeriodogram):
         Parameters
         ----------
         samples_per_peak : float, optional
-            The approximate number of desired samples across the typical peak.
+            The approximate number of desired samples across the typical peak
         nyquist_factor : float, optional
             The multiple of the average nyquist frequency used to choose the
             maximum frequency if maximum_frequency is not provided.
@@ -229,7 +229,7 @@ class LombScargle(BasePeriodogram):
             If specified, then use this maximum frequency rather than one
             chosen based on the average nyquist frequency.
         return_freq_limits : bool, optional
-            If True, return only the frequency limits rather than the full
+            if True, return only the frequency limits rather than the full
             frequency grid.
 
         Returns
@@ -256,7 +256,7 @@ class LombScargle(BasePeriodogram):
         else:
             return minimum_frequency + df * np.arange(Nf)
 
-    def autopower(  # ruff: ignore[PLR0917]
+    def autopower(
         self,
         method="auto",
         method_kwds=None,
@@ -271,7 +271,7 @@ class LombScargle(BasePeriodogram):
         Parameters
         ----------
         method : str, optional
-            Specify the lomb scargle implementation to use. Options are:
+            specify the lomb scargle implementation to use. Options are:
 
             - 'auto': choose the best method based on the input
             - 'fast': use the O[N log N] fast method. Note that this requires
@@ -285,15 +285,15 @@ class LombScargle(BasePeriodogram):
               requires evenly-spaced frequencies: by default this will be checked
               unless ``assume_regular_frequency`` is set to True.
             - 'scipy': use ``scipy.signal.lombscargle``, which is an O[N^2]
-              implementation. Note that this requires Scipy 1.15 or later
-              for heteroskedastic errors.
+              implementation written in C. Note that this does not support
+              heteroskedastic errors.
 
         method_kwds : dict, optional
-            Additional keywords to pass to the lomb-scargle method.
+            additional keywords to pass to the lomb-scargle method
         normalization : {'standard', 'model', 'log', 'psd'}, optional
             If specified, override the normalization specified at instantiation.
         samples_per_peak : float, optional
-            The approximate number of desired samples across the typical peak.
+            The approximate number of desired samples across the typical peak
         nyquist_factor : float, optional
             The multiple of the average nyquist frequency used to choose the
             maximum frequency if maximum_frequency is not provided.
@@ -310,10 +310,6 @@ class LombScargle(BasePeriodogram):
         -------
         frequency, power : ndarray
             The frequency and Lomb-Scargle power
-
-        .. versionchanged:: 8.0
-           The default method chosen when ``method='auto'`` now prefers the
-           low-rank approximation implementation when applicable.
         """
         frequency = self.autofrequency(
             samples_per_peak=samples_per_peak,
@@ -343,13 +339,11 @@ class LombScargle(BasePeriodogram):
         Parameters
         ----------
         frequency : array-like or `~astropy.units.Quantity` ['frequency']
-            Frequencies (not angular frequencies) at which to evaluate the
+            frequencies (not angular frequencies) at which to evaluate the
             periodogram. Note that in order to use method='fast', frequencies
             must be regularly-spaced.
-        normalization : {'standard', 'model', 'log', 'psd'}, optional
-            If specified, override the normalization specified at instantiation.
         method : str, optional
-            Specify the lomb scargle implementation to use. Options are:
+            specify the lomb scargle implementation to use. Options are:
 
             - 'auto': choose the best method based on the input
             - 'fast': use the O[N log N] fast method. Note that this requires
@@ -363,15 +357,18 @@ class LombScargle(BasePeriodogram):
               requires evenly-spaced frequencies: by default this will be checked
               unless ``assume_regular_frequency`` is set to True.
             - 'scipy': use ``scipy.signal.lombscargle``, which is an O[N^2]
-              implementation. Note that this requires Scipy 1.15 or later
-              for heteroskedastic errors.
+              implementation written in C. Note that this does not support
+              heteroskedastic errors.
 
         assume_regular_frequency : bool, optional
-            If True, assume that the input frequency is of the form
+            if True, assume that the input frequency is of the form
             freq = f0 + df * np.arange(N). Only referenced if method is 'auto'
             or 'fast'.
+        normalization : {'standard', 'model', 'log', 'psd'}, optional
+            If specified, override the normalization specified at instantiation.
+
         method_kwds : dict, optional
-            Additional keywords to pass to the lomb-scargle method.
+            additional keywords to pass to the lomb-scargle method
 
         Returns
         -------
@@ -399,19 +396,6 @@ class LombScargle(BasePeriodogram):
         Convert the provided times (if absolute) to relative times using the
         current _tstart value. If the times provided are relative, they are
         returned without conversion (though we still do some checks).
-
-        Parameters
-        ----------
-        name : str
-            The name of the argument the times were provided as, used in error
-            messages.
-        times : `~astropy.time.Time`, `~astropy.time.TimeDelta`, `~astropy.units.Quantity`, or array-like
-            The times to convert.
-
-        Returns
-        -------
-        times : `~astropy.units.Quantity` or array-like
-            The times relative to the reference time of the time series.
         """
         if isinstance(times, TimeDelta):
             times = times.to("day")
@@ -446,7 +430,7 @@ class LombScargle(BasePeriodogram):
         t : array-like or `~astropy.units.Quantity` ['time']
             Times (length ``n_samples``) at which to compute the model.
         frequency : float
-            The frequency for the model.
+            the frequency for the model
 
         Returns
         -------
@@ -480,8 +464,7 @@ class LombScargle(BasePeriodogram):
 
         Returns
         -------
-        offset : float or `~astropy.units.Quantity`
-            The offset of the model, in the units of ``y``.
+        offset : scalar
 
         See Also
         --------
@@ -514,7 +497,7 @@ class LombScargle(BasePeriodogram):
         Parameters
         ----------
         frequency : float
-            The frequency for the model.
+            the frequency for the model
         units : bool
             If True (default), return design matrix with data units.
 
@@ -548,7 +531,7 @@ class LombScargle(BasePeriodogram):
         Parameters
         ----------
         frequency : float
-            The frequency for the model.
+            the frequency for the model
         t : array-like, `~astropy.units.Quantity`, or `~astropy.time.Time` (optional)
             Times (length ``n_samples``) at which to compute the model.
             If not specified, then the times and uncertainties of the input
@@ -588,23 +571,23 @@ class LombScargle(BasePeriodogram):
         cumulative : bool, optional
             If True, then return the cumulative distribution.
 
+        See Also
+        --------
+        false_alarm_probability
+        false_alarm_level
+
         Returns
         -------
         dist : np.ndarray
             The probability density or cumulative probability associated with
             the provided powers.
-
-        See Also
-        --------
-        false_alarm_probability
-        false_alarm_level
         """
         dH = 1 if self.fit_mean or self.center_data else 0
         dK = dH + 2 * self.nterms
         dist = _statistics.cdf_single if cumulative else _statistics.pdf_single
         return dist(power, len(self._trel), self.normalization, dH=dH, dK=dK)
 
-    def false_alarm_probability(  # ruff: ignore[PLR0917]
+    def false_alarm_probability(
         self,
         power,
         method="baluev",
@@ -626,17 +609,8 @@ class LombScargle(BasePeriodogram):
             The periodogram value.
         method : {'baluev', 'davies', 'naive', 'bootstrap'}, optional
             The approximation method to use.
-        samples_per_peak : float, optional
-            The approximate number of desired samples across the typical peak.
-        nyquist_factor : float, optional
-            The multiple of the average nyquist frequency used to choose the
-            maximum frequency if maximum_frequency is not provided.
-        minimum_frequency : float, optional
-            If specified, then use this minimum frequency rather than one
-            chosen based on the size of the baseline.
-        maximum_frequency : float, optional
-            If specified, then use this maximum frequency rather than one
-            chosen based on the average nyquist frequency.
+        maximum_frequency : float
+            The maximum frequency of the periodogram.
         method_kwds : dict, optional
             Additional method-specific keywords.
 
@@ -644,11 +618,6 @@ class LombScargle(BasePeriodogram):
         -------
         false_alarm_probability : np.ndarray
             The false alarm probability
-
-        See Also
-        --------
-        distribution
-        false_alarm_level
 
         Notes
         -----
@@ -666,6 +635,11 @@ class LombScargle(BasePeriodogram):
 
         Note also that for normalization='psd', the distribution can only be
         computed for periodograms constructed with errors specified.
+
+        See Also
+        --------
+        distribution
+        false_alarm_level
 
         References
         ----------
@@ -699,7 +673,7 @@ class LombScargle(BasePeriodogram):
             method_kwds=method_kwds,
         )
 
-    def false_alarm_level(  # ruff: ignore[PLR0917]
+    def false_alarm_level(
         self,
         false_alarm_probability,
         method="baluev",
@@ -719,19 +693,10 @@ class LombScargle(BasePeriodogram):
         ----------
         false_alarm_probability : array-like
             The false alarm probability (0 < fap < 1).
+        maximum_frequency : float
+            The maximum frequency of the periodogram.
         method : {'baluev', 'davies', 'naive', 'bootstrap'}, optional
             The approximation method to use; default='baluev'.
-        samples_per_peak : float, optional
-            The approximate number of desired samples across the typical peak.
-        nyquist_factor : float, optional
-            The multiple of the average nyquist frequency used to choose the
-            maximum frequency if maximum_frequency is not provided.
-        minimum_frequency : float, optional
-            If specified, then use this minimum frequency rather than one
-            chosen based on the size of the baseline.
-        maximum_frequency : float, optional
-            If specified, then use this maximum frequency rather than one
-            chosen based on the average nyquist frequency.
         method_kwds : dict, optional
             Additional method-specific keywords.
 
@@ -740,11 +705,6 @@ class LombScargle(BasePeriodogram):
         power : np.ndarray
             The periodogram peak height corresponding to the specified
             false alarm probability.
-
-        See Also
-        --------
-        distribution
-        false_alarm_probability
 
         Notes
         -----
@@ -763,6 +723,11 @@ class LombScargle(BasePeriodogram):
 
         Note also that for normalization='psd', the distribution can only be
         computed for periodograms constructed with errors specified.
+
+        See Also
+        --------
+        distribution
+        false_alarm_probability
 
         References
         ----------

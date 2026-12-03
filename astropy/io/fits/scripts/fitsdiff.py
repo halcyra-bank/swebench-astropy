@@ -80,12 +80,13 @@ class StoreListAction(argparse.Action):
                 log.warning(f"{self.dest} argument {value} does not exist")
                 return
             try:
-                values = [v.strip() for v in open(value)]
+                values = [v.strip() for v in open(value).readlines()]
                 setattr(namespace, self.dest, values)
             except OSError as exc:
                 log.warning(
-                    f"reading {value} for {self.dest} failed: {exc}; "
-                    "ignoring this argument"
+                    "reading {} for {} failed: {}; ignoring this argument".format(
+                        value, self.dest, exc
+                    )
                 )
                 del exc
         else:
@@ -98,8 +99,6 @@ def handle_options(argv=None):
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    # TODO: pass suggest_on_error as kwarg when PYTHON_LT_14 is dropped
-    parser.suggest_on_error = True
 
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {__version__}"
@@ -400,29 +399,20 @@ def main(args=None):
     try:
         for a, b in files:
             # TODO: pass in any additional arguments here too
-            try:
-                diff = fits.diff.FITSDiff(
-                    a,
-                    b,
-                    ignore_hdus=opts.ignore_hdus,
-                    ignore_keywords=opts.ignore_keywords,
-                    ignore_comments=opts.ignore_comments,
-                    ignore_fields=opts.ignore_fields,
-                    numdiffs=opts.numdiffs,
-                    rtol=opts.rtol,
-                    atol=opts.atol,
-                    ignore_blanks=opts.ignore_blanks,
-                    ignore_blank_cards=opts.ignore_blank_cards,
-                )
-            except OSError:
-                if not opts.quiet:
-                    msg = f"Warning: failed to open {a}"
-                    if b != a:
-                        msg += f" (or {b})"
-                    msg += ". Skipping."
-                    print(msg, file=sys.stderr)
-                identical.append(None)
-                continue
+            diff = fits.diff.FITSDiff(
+                a,
+                b,
+                ignore_hdus=opts.ignore_hdus,
+                ignore_keywords=opts.ignore_keywords,
+                ignore_comments=opts.ignore_comments,
+                ignore_fields=opts.ignore_fields,
+                numdiffs=opts.numdiffs,
+                rtol=opts.rtol,
+                atol=opts.atol,
+                ignore_blanks=opts.ignore_blanks,
+                ignore_blank_cards=opts.ignore_blank_cards,
+            )
+
             diff.report(fileobj=out_file)
             identical.append(diff.identical)
 

@@ -5,7 +5,6 @@ FITS files, individual HDUs, FITS headers, or just FITS data.
 
 Used to implement the fitsdiff program.
 """
-
 import fnmatch
 import glob
 import io
@@ -20,7 +19,12 @@ from itertools import islice
 import numpy as np
 
 from astropy import __version__
-from astropy.utils.diff import diff_values, report_diff_values, where_not_allclose
+from astropy.utils.diff import (
+    diff_values,
+    fixed_width_indent,
+    report_diff_values,
+    where_not_allclose,
+)
 from astropy.utils.misc import NOT_OVERWRITING_MSG
 
 from .card import BLANK_CARD, Card
@@ -182,7 +186,7 @@ class _BaseDiff:
             return fileobj.getvalue()
 
     def _writeln(self, text):
-        self._fileobj.write(textwrap.indent(text, self._indent * "  ") + "\n")
+        self._fileobj.write(fixed_width_indent(text, self._indent) + "\n")
 
     def _diff(self):
         raise NotImplementedError
@@ -720,6 +724,13 @@ class HeaderDiff(_BaseDiff):
             A list of header keywords whose comments should be ignored in the
             comparison.  May contain wildcard strings as with ignore_keywords.
 
+        numdiffs : int, optional
+            The number of pixel/table values to output when reporting HDU data
+            differences.  Though the count of differences is the same either
+            way, this allows controlling the number of different values that
+            are kept in memory or output.  If a negative value is given, then
+            numdiffs is treated as unlimited (default: 10).
+
         rtol : float, optional
             The relative difference to allow when comparing two float values
             either in header values, image arrays, or table columns
@@ -836,8 +847,10 @@ class HeaderDiff(_BaseDiff):
         valuesa, commentsa = get_header_values_comments(cardsa)
         valuesb, commentsb = get_header_values_comments(cardsb)
 
-        keywordsa = set(valuesa)
-        keywordsb = set(valuesb)
+        # Normalize all keyword to upper-case for comparison's sake;
+        # TODO: HIERARCH keywords should be handled case-sensitively I think
+        keywordsa = {k.upper() for k in valuesa}
+        keywordsb = {k.upper() for k in valuesb}
 
         self.common_keywords = sorted(keywordsa.intersection(keywordsb))
         if len(cardsa) != len(cardsb):
@@ -1038,8 +1051,6 @@ class ImageDataDiff(_BaseDiff):
         self.diff_dimensions = ()
         self.diff_pixels = []
         self.diff_ratio = 0
-        self.max_absolute = 0
-        self.max_relative = 0
 
         # self.diff_pixels only holds up to numdiffs differing pixels, but this
         # self.diff_total stores the total count of differences between
@@ -1069,9 +1080,7 @@ class ImageDataDiff(_BaseDiff):
             rtol = self.rtol
             atol = self.atol
 
-        diffs, self.max_absolute, self.max_relative = where_not_allclose(
-            self.a, self.b, atol=atol, rtol=rtol, return_maxdiff=True
-        )
+        diffs = where_not_allclose(self.a, self.b, atol=atol, rtol=rtol)
 
         self.diff_total = len(diffs[0])
 
@@ -1107,8 +1116,7 @@ class ImageDataDiff(_BaseDiff):
             return
 
         for index, values in self.diff_pixels:
-            # Convert to int to avoid np.int64 in list repr.
-            index = [int(x + 1) for x in reversed(index)]
+            index = [x + 1 for x in reversed(index)]
             self._writeln(f" Data differs at {index}:")
             report_diff_values(
                 values[0],
@@ -1122,11 +1130,10 @@ class ImageDataDiff(_BaseDiff):
         if self.diff_total > self.numdiffs:
             self._writeln(" ...")
         self._writeln(
-            f" {self.diff_total} different pixels found "
-            f"({self.diff_ratio:.2%} different)."
+            " {} different pixels found ({:.2%} different).".format(
+                self.diff_total, self.diff_ratio
+            )
         )
-        self._writeln(f" Maximum relative difference: {self.max_relative}")
-        self._writeln(f" Maximum absolute difference: {self.max_absolute}")
 
 
 class RawDataDiff(ImageDataDiff):
@@ -1211,8 +1218,9 @@ class RawDataDiff(ImageDataDiff):
 
         self._writeln(" ...")
         self._writeln(
-            f" {self.diff_total} different bytes found "
-            f"({self.diff_ratio:.2%} different)."
+            " {} different bytes found ({:.2%} different).".format(
+                self.diff_total, self.diff_ratio
+            )
         )
 
 
@@ -1520,8 +1528,8 @@ class TableDataDiff(_BaseDiff):
             return
 
         # Finally, let's go through and report column data differences:
-        for (col, row), values in self.diff_values:
-            self._writeln(f" Column {col} data differs in row {row}:")
+        for indx, values in self.diff_values:
+            self._writeln(" Column {} data differs in row {}:".format(*indx))
             report_diff_values(
                 values[0],
                 values[1],
@@ -1540,8 +1548,9 @@ class TableDataDiff(_BaseDiff):
             self._writeln(" ...")
 
         self._writeln(
-            f" {self.diff_total} different table data element(s) found "
-            f"({self.diff_ratio:.2%} different)."
+            " {} different table data element(s) found ({:.2%} different).".format(
+                self.diff_total, self.diff_ratio
+            )
         )
 
 
@@ -1560,8 +1569,9 @@ def report_diff_keyword_attr(fileobj, attr, diffs, keyword, ind=0):
             else:
                 dup = f"[{idx + 1}]"
             fileobj.write(
-                textwrap.indent(
-                    f" Keyword {keyword:8}{dup} has different {attr}:\n", ind * "  "
+                fixed_width_indent(
+                    f" Keyword {keyword:8}{dup} has different {attr}:\n",
+                    ind,
                 )
             )
             report_diff_values(val[0], val[1], fileobj=fileobj, indent_width=ind + 1)

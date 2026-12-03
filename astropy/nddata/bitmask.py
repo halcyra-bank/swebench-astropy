@@ -3,23 +3,24 @@ A module that provides functions for manipulating bit masks and data quality
 (DQ) arrays.
 
 """
-
 import numbers
 import warnings
+from collections import OrderedDict
 
 import numpy as np
 
 __all__ = [
-    "BitFlagNameMap",
-    "InvalidBitFlag",
     "bitfield_to_boolean_mask",
-    "extend_bit_flag_map",
     "interpret_bit_flags",
+    "BitFlagNameMap",
+    "extend_bit_flag_map",
+    "InvalidBitFlag",
 ]
 
 
 _ENABLE_BITFLAG_CACHING = True
-_SUPPORTED_FLAGS = int(np.bitwise_not(0, dtype="uint64", casting="unsafe"))
+_MAX_UINT_TYPE = np.maximum_sctype(np.uint)
+_SUPPORTED_FLAGS = int(np.bitwise_not(0, dtype=_MAX_UINT_TYPE, casting="unsafe"))
 
 
 def _is_bit_flag(n):
@@ -42,7 +43,7 @@ def _is_bit_flag(n):
     if n < 1:
         return False
 
-    return n.bit_count() == 1
+    return bin(n).count("1") == 1
 
 
 def _is_int(n):
@@ -53,6 +54,8 @@ def _is_int(n):
 
 class InvalidBitFlag(ValueError):
     """Indicates that a value is not an integer that is a power of 2."""
+
+    pass
 
 
 class BitFlag(int):
@@ -66,8 +69,8 @@ class BitFlag(int):
 
         if not (_is_int(val) and _is_bit_flag(val)):
             raise InvalidBitFlag(
-                f"Value '{val}' is not a valid bit flag: bit flag value must be "
-                "an integral power of two."
+                "Value '{}' is not a valid bit flag: bit flag value must be "
+                "an integral power of two.".format(val)
             )
 
         s = int.__new__(cls, val)
@@ -77,7 +80,7 @@ class BitFlag(int):
 
 
 class BitFlagNameMeta(type):
-    def __new__(cls, name, bases, members):
+    def __new__(mcls, name, bases, members):
         for k, v in members.items():
             if not k.startswith("_"):
                 v = BitFlag(v)
@@ -86,7 +89,7 @@ class BitFlagNameMeta(type):
         attrl = list(map(str.lower, attr))
 
         if _ENABLE_BITFLAG_CACHING:
-            cache = {}
+            cache = OrderedDict()
 
         for b in bases:
             for k, v in b.__dict__.items():
@@ -113,7 +116,7 @@ class BitFlagNameMeta(type):
         else:
             members = {"_locked": True, "__version__": "", **members}
 
-        return super().__new__(cls, name, bases, members)
+        return super().__new__(mcls, name, bases, members)
 
     def __setattr__(cls, name, val):
         if name == "_locked":
@@ -173,7 +176,7 @@ class BitFlagNameMeta(type):
             items = dict(items)
 
         return extend_bit_flag_map(
-            cls.__name__ + "_" + "_".join(list(items)), cls, **items
+            cls.__name__ + "_" + "_".join([k for k in items]), cls, **items
         )
 
     def __iadd__(cls, other):
@@ -198,7 +201,7 @@ class BitFlagNameMeta(type):
 class BitFlagNameMap(metaclass=BitFlagNameMeta):
     """
     A base class for bit flag name maps used to describe data quality (DQ)
-    flags of images by providing a mapping from a mnemonic flag name to a flag
+    flags of images by provinding a mapping from a mnemonic flag name to a flag
     value.
 
     Mapping for a specific instrument should subclass this class.
@@ -220,6 +223,8 @@ class BitFlagNameMap(metaclass=BitFlagNameMeta):
         ...     DEAD = 32
 
     """
+
+    pass
 
 
 def extend_bit_flag_map(cls_name, base_cls=BitFlagNameMap, **kwargs):
@@ -310,7 +315,7 @@ def interpret_bit_flags(bit_flags, flip_bits=None, flag_name_map=None):
          A `BitFlagNameMap` object that provides mapping from mnemonic
          bit flag names to integer bit values in order to translate mnemonic
          flags to numeric values when ``bit_flags`` that are comma- or
-         '+'-separated list of mnemonic bit flag names.
+         '+'-separated list of menmonic bit flag names.
 
     Returns
     -------
@@ -426,7 +431,6 @@ def interpret_bit_flags(bit_flags, flip_bits=None, flag_name_map=None):
                 )
             bit_flags = [bit_flags]
 
-        bit_flags = [f.strip() for f in bit_flags]
         if flag_name_map is not None:
             try:
                 int(bit_flags[0])
@@ -468,7 +472,7 @@ def interpret_bit_flags(bit_flags, flip_bits=None, flag_name_map=None):
     return bitmask
 
 
-def bitfield_to_boolean_mask(  # ruff: ignore[PLR0917]
+def bitfield_to_boolean_mask(
     bitfield,
     ignore_flags=0,
     flip_bits=None,
@@ -617,7 +621,7 @@ good_mask_value=False, dtype=numpy.bool_)
          A `BitFlagNameMap` object that provides mapping from mnemonic
          bit flag names to integer bit values in order to translate mnemonic
          flags to numeric values when ``bit_flags`` that are comma- or
-         '+'-separated list of mnemonic bit flag names.
+         '+'-separated list of menmonic bit flag names.
 
     Returns
     -------

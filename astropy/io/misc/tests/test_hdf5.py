@@ -10,6 +10,7 @@ from astropy.table import Column, QTable, Table
 from astropy.table.table_helpers import simple_table
 from astropy.units import allclose as quantity_allclose
 from astropy.units.quantity import QuantityInfo
+from astropy.utils.compat import NUMPY_LT_1_22
 from astropy.utils.compat.optional_deps import HAS_H5PY
 from astropy.utils.data import get_pkg_data_filename
 from astropy.utils.exceptions import AstropyUserWarning
@@ -701,11 +702,11 @@ def assert_objects_equal(obj1, obj2, attrs, compare_class=True):
             # HDF5 does not perfectly preserve dtype: byte order can change, and
             # unicode gets stored as bytes.  So, we just check safe casting, to
             # ensure we do not, e.g., accidentally change integer to float, etc.
-            if a1.names is not None:
-                expected = Table(np.empty(0, dtype=a1))
-                expected.convert_unicode_to_bytestring()
-                a1 = expected.as_array().dtype
-            assert np.can_cast(a2, a1, casting="safe")
+            if NUMPY_LT_1_22 and a1.names:
+                # For old numpy, can_cast does not deal well with structured dtype.
+                assert a1.names == a2.names
+            else:
+                assert np.can_cast(a2, a1, casting="safe")
         else:
             assert np.all(a1 == a2)
 
@@ -805,20 +806,16 @@ def test_hdf5_mixins_per_column(table_cls, name_col, tmp_path):
         assert t2[name]._time.jd2.__class__ is np.ndarray
 
 
-@pytest.mark.skipif(not HAS_H5PY, reason="requires h5py")
 @pytest.mark.parametrize("name_col", unsupported_cols.items())
-def test_fits_unsupported_mixin(name_col, tmp_path):
+@pytest.mark.xfail(reason="column type unsupported")
+def test_fits_unsupported_mixin(self, name_col, tmp_path):
     # Check that we actually fail in writing unsupported columns defined
     # on top.
     filename = tmp_path / "test_simple.fits"
     name, col = name_col
-    t = Table([col], names=[name])
-    with pytest.raises(
-        TypeError, match="Object dtype .* has no native HDF5 equivalent"
-    ):
-        t.write(
-            filename, format="hdf5", path="root", serialize_meta=True, overwrite=True
-        )
+    Table([col], names=[name]).write(
+        filename, format="hdf5", path="root", serialize_meta=True
+    )
 
 
 @pytest.mark.skipif(not HAS_H5PY, reason="requires h5py")

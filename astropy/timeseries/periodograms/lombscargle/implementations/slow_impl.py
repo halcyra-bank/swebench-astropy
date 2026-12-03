@@ -1,7 +1,7 @@
 import numpy as np
 
 
-def lombscargle_slow(  # ruff: ignore[PLR0917]
+def lombscargle_slow(
     t, y, dy, frequency, normalization="standard", fit_mean=True, center_data=True
 ):
     """Lomb-Scargle Periodogram.
@@ -12,20 +12,20 @@ def lombscargle_slow(  # ruff: ignore[PLR0917]
     Parameters
     ----------
     t, y, dy : array-like
-        Times, values, and errors of the data points. These should be
+        times, values, and errors of the data points. These should be
         broadcastable to the same shape. None should be `~astropy.units.Quantity`.
     frequency : array-like
-        Frequencies (not angular frequencies) at which to calculate periodogram.
+        frequencies (not angular frequencies) at which to calculate periodogram
     normalization : str, optional
         Normalization to use for the periodogram.
         Options are 'standard', 'model', 'log', or 'psd'.
     fit_mean : bool, optional
-        If True, include a constant offset as part of the model at each
+        if True, include a constant offset as part of the model at each
         frequency. This can lead to more accurate results, especially in the
         case of incomplete phase coverage.
     center_data : bool, optional
-        If True, pre-center the data by subtracting the weighted mean
-        of the input data. This is especially important if ``fit_mean = False``.
+        if True, pre-center the data by subtracting the weighted mean
+        of the input data. This is especially important if ``fit_mean = False``
 
     Returns
     -------
@@ -61,7 +61,7 @@ def lombscargle_slow(  # ruff: ignore[PLR0917]
     omega = omega.ravel()[np.newaxis, :]
 
     # make following arrays into column vectors
-    t, y, dy, w = (x[:, np.newaxis] for x in (t, y, dy, w))
+    t, y, dy, w = map(lambda x: x[:, np.newaxis], (t, y, dy, w))
 
     sin_omega_t = np.sin(omega * t)
     cos_omega_t = np.cos(omega * t)

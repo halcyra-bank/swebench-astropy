@@ -264,16 +264,8 @@ It is also possible to convert between uncertainty types::
 ..
   EXAMPLE END
 
-Covariance
-----------
-
-A `~astropy.nddata.Covariance` uncertainty type is also implemented; however,
-its functionality is generally limited to construction and storage of sparse
-covariance matrices.  Additional functionality will be implemented as requested.
-See :ref:`nddata-covariance` for more description and example usage.
-
 WCS
-===
+---
 
 The ``wcs`` should contain a mapping from the gridded data to world
 coordinates. There are no restrictions placed on the property currently but it
@@ -357,12 +349,12 @@ copies during initialization by setting the ``copy`` parameter to ``True``::
     >>> ndd = NDData(array)
     >>> ndd.data[2] = 10
     >>> array[2]  # Original array has changed
-    np.int64(10)
+    10
 
     >>> ndd2 = NDData(array, copy=True)
     >>> ndd2.data[2] = 3
     >>> array[2]  # Original array hasn't changed.
-    np.int64(10)
+    10
 
 .. note::
     In some cases setting ``copy=True`` will copy the ``data`` twice. Known
@@ -385,7 +377,7 @@ of the output. These four operations are implemented on
 `~astropy.nddata.NDData` with appropriate propagation of uncertainties,
 masks, and units.
 
-For example, let's work on the following ``data`` with a mask, unit, and
+For example, let's work on the the following ``data`` with a mask, unit, and
 (uniform) uncertainty::
 
     >>> import numpy as np
@@ -463,7 +455,7 @@ the first example in this section, we see that the underlying
 masked ones::
 
     >>> sum_axis_1  # doctest: +FLOAT_CMP
-    NDDataArray([——, 9.], unit='m')
+    NDDataArray([6., 9.], unit='m')
 
 where the first data element is masked. We can instead get the sum
 for only unmasked values with the ``operation_ignores_mask`` option::
@@ -526,3 +518,4 @@ Converting the ``data``, ``unit``, and ``mask`` to a ``MaskedQuantity``::
     >>> from astropy.utils.masked import Masked
     >>> Masked(u.Quantity(ndd.data, ndd.unit), ndd.mask)  # doctest: +FLOAT_CMP
     <MaskedQuantity [——, 2., 3., ——] m>
+

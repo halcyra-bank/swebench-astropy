@@ -3,12 +3,11 @@
 
 import warnings
 from copy import deepcopy
-from typing import TypeVar
 
 import numpy as np
 
 from astropy.nddata.nduncertainty import NDUncertainty
-from astropy.units import Quantity, dimensionless_unscaled
+from astropy.units import dimensionless_unscaled
 from astropy.utils import format_doc, sharedmethod
 from astropy.utils.exceptions import AstropyUserWarning
 from astropy.utils.masked import Masked
@@ -101,9 +100,6 @@ _arit_doc = """
     """
 
 
-T_NDArith = TypeVar("T_NDArith", bound="NDArithmeticMixin")
-
-
 class NDArithmeticMixin:
     """
     Mixin class to add arithmetic to an NDData object.
@@ -167,7 +163,7 @@ class NDArithmeticMixin:
 
     """
 
-    def _arithmetic(  # ruff: ignore[PLR0917]
+    def _arithmetic(
         self,
         operation,
         operand,
@@ -238,30 +234,13 @@ class NDArithmeticMixin:
             :meth:`NDArithmeticMixin.add`.
 
         """
-        # Check for numpy keywords not supported in astropy
-        numpy_extra_kwds = ["out", "dtype"]
-
-        # Pop off problem keywords when they exist, otherwise set numpy key value to None
-        for np_kwd in numpy_extra_kwds:
-            if np_kwd not in kwds:
-                np_key_val = None
-                continue
-            else:
-                np_key_val = kwds.pop(np_kwd)
-
-            # Check if the key value is populated, error if not None
-            if np_key_val is not None:
-                raise ValueError(
-                    f"{np_kwd} key is not None, {np_kwd} parameter not supported for np.min, np.max, np.mean, and np.sum, or parameter does not exist. {np_kwd} gives {np_key_val}"
-                )
-
         # Find the appropriate keywords for the appropriate method (not sure
         # if data and uncertainty are ever used ...)
         kwds2 = {"mask": {}, "meta": {}, "wcs": {}, "data": {}, "uncertainty": {}}
-        for i, kwd in kwds.items():
+        for i in kwds:
             splitted = i.split("_", 1)
             try:
-                kwds2[splitted[0]][splitted[1]] = kwd
+                kwds2[splitted[0]][splitted[1]] = kwds[i]
             except KeyError:
                 raise KeyError(f"Unknown prefix {splitted[0]} for parameter {i}")
 
@@ -396,39 +375,22 @@ class NDArithmeticMixin:
             Quantity.
         """
         # Do the calculation with or without units
-        if self.unit is None and hasattr(operand, "data"):
-            if hasattr(operand, "unit") and operand.unit is None:
+        if self.unit is None:
+            if operand.unit is None:
                 result = operation(self.data, operand.data)
             else:
                 result = operation(
-                    # Convert between units if necessary. This previously used
-                    # the << operator, but that can produce unwanted type
-                    # upcasting, so we need to specify dtype=None explicitly,
-                    # effectively handing off dtype introspection to numpy at
-                    # runtime.
-                    Quantity(
-                        self.data, unit=dimensionless_unscaled, dtype=None, copy=None
-                    ),
-                    Quantity(operand.data, unit=operand.unit, dtype=None, copy=None),
+                    self.data << dimensionless_unscaled, operand.data << operand.unit
                 )
         elif hasattr(operand, "unit"):
             if operand.unit is not None:
-                result = operation(
-                    Quantity(self.data, unit=self.unit, dtype=None, copy=None),
-                    Quantity(operand.data, unit=operand.unit, dtype=None, copy=None),
-                )
+                result = operation(self.data << self.unit, operand.data << operand.unit)
             else:
                 result = operation(
-                    Quantity(self.data, unit=self.unit, dtype=None, copy=None),
-                    Quantity(
-                        operand.data, unit=dimensionless_unscaled, dtype=None, copy=None
-                    ),
+                    self.data << self.unit, operand.data << dimensionless_unscaled
                 )
         elif operand is not None:
-            result = operation(
-                Quantity(self.data, unit=self.unit, dtype=None, copy=None),
-                Quantity(operand.data, unit=operand.unit, dtype=None, copy=None),
-            )
+            result = operation(self.data << self.unit, operand.data << operand.unit)
         else:
             result = operation(self.data, axis=kwds["axis"])
 
@@ -515,7 +477,7 @@ class NDArithmeticMixin:
             # Both have uncertainties so just propagate.
 
             # only supply the axis kwarg if one has been specified for a collapsing operation
-            axis_kwarg = dict(axis=kwds["axis"]) if "axis" in kwds else {}
+            axis_kwarg = dict(axis=kwds["axis"]) if "axis" in kwds else dict()
             return self.uncertainty.propagate(
                 operation, operand, result, correlation, **axis_kwarg
             )
@@ -558,13 +520,10 @@ class NDArithmeticMixin:
         elif self.mask is None and operand is not None:
             # Make a copy so there is no reference in the result.
             return deepcopy(operand.mask)
-        elif operand is None or getattr(operand, "mask", None) is None:
-            # first condition lets through masks within collapse operations,
-            # second lets through masks when doing arithmetic on an
-            # operand without a mask:
+        elif operand is None:
             return deepcopy(self.mask)
         else:
-            # Now let's calculate the resulting mask (operation enforces copy)
+            # Now lets calculate the resulting mask (operation enforces copy)
             return handle_mask(self.mask, operand.mask, **kwds)
 
     def _arithmetic_wcs(self, operation, operand, compare_wcs, **kwds):
@@ -692,67 +651,6 @@ class NDArithmeticMixin:
         )
 
     @sharedmethod
-    def _convert_operand_class_with_suitable_dtype(
-        self_or_cls, target_cls: type[T_NDArith], operand, ref=None
-    ) -> T_NDArith:
-        """
-        Convert an operand to the target class, first converting Python scalars
-        to a NumPy dtype that preserves their expected casting behaviour under
-        arithmetic with a reference operand or dtype (see NEP 50,
-        https://numpy.org/neps/nep-0050-scalar-promotion.html).
-
-        Parameters
-        ----------
-        target_cls : class
-            Class to create an instance of, with ``operand`` as the argument.
-
-        operand : object convertible to ``target_cls`` (`~astropy.nddata.NDData`-like)
-
-        ref : ``NDData``-like, `~numpy.ndarray`-like or `~numpy.dtype`, optional
-            Reference operand/dtype with which arithmetic is to be performed.
-
-        Returns
-        -------
-        result : instance of ``target_cls``
-        """
-        # No need to do any special type conversion unless the operand is a
-        # numeric, non-numpy scalar (NB. when deprecating PYTHON_LT_3_12,
-        # "bytes" & "memoryview" *could* be replaced with "Buffer" here):
-        if (
-            ref is None
-            or not np.isscalar(operand)
-            or isinstance(operand, (np.number, str, bytes, memoryview))
-        ):
-            return target_cls(operand)
-
-        # Python scalars receive special "weak typing" treatment in NumPy 2
-        # (NEP 50) and need to be cast explicitly to the appropriate dtype
-        # before conversion to NDData, otherwise the instance just defaults to
-        # 64 bits, leading to unwanted upcasting in subsequent arithmetic,
-        # compared with NumPy. This weak typing does not apply to *lists* of
-        # Python scalars etc., which NumPy converts to arrays in the default
-        # way when doing arithmetic.
-
-        # The arg for result_type() below has to be convertible to an ndarray
-        # (including sub-classes like Quantity) or dtype, but cannot be a
-        # Python sequence (because it takes a list of args). Also, we can't do
-        # isinstance(ref, NDData) here, because it produces a circular import,
-        # but the following is at least as general:
-        if hasattr(ref, "data") and (
-            hasattr(ref.data, "__array__") or hasattr(ref.data, "__array_interface__")
-        ):
-            ref = ref.data  # grab ref array from NDData-like container
-        try:
-            dtype = np.result_type(ref, operand)
-        except TypeError:  # in case arg is a list/tuple/...
-            dtype = np.result_type(np.array(ref), operand)
-
-        # Convert scalar operand to a dtype appropriate for the ref:
-        operand = np.array(operand, dtype=dtype)
-
-        return target_cls(operand)
-
-    @sharedmethod
     def _prepare_then_do_arithmetic(
         self_or_cls, operation, operand=None, operand2=None, **kwargs
     ):
@@ -803,9 +701,7 @@ class NDArithmeticMixin:
                 # Convert the first operand to the class of this method.
                 # This is important so that always the correct _arithmetics is
                 # called later that method.
-                operand = self_or_cls._convert_operand_class_with_suitable_dtype(
-                    cls, operand, ref=operand2
-                )
+                operand = cls(operand)
 
         else:
             # It was used as classmethod so self_or_cls represents the cls
@@ -819,9 +715,7 @@ class NDArithmeticMixin:
                 )
 
             # Convert to this class. See above comment why.
-            operand = self_or_cls._convert_operand_class_with_suitable_dtype(
-                cls, operand, ref=operand2
-            )
+            operand = cls(operand)
 
         # At this point operand, operand2, kwargs and cls are determined.
         if operand2 is not None and not issubclass(
@@ -831,9 +725,7 @@ class NDArithmeticMixin:
             # arithmetic operations with numbers, lists, numpy arrays, numpy masked
             # arrays, astropy quantities, masked quantities and of other subclasses
             # of NDData.
-            operand2 = self_or_cls._convert_operand_class_with_suitable_dtype(
-                cls, operand2, ref=operand.data
-            )
+            operand2 = cls(operand2)
 
             # Now call the _arithmetics method to do the arithmetic.
             result, init_kwds = operand._arithmetic(operation, operand2, **kwargs)

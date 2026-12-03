@@ -41,19 +41,19 @@ from astropy.utils.exceptions import AstropyWarning
 
 __all__ = [
     "Conf",
-    "IOWarning",
-    "UnimplementedWarning",
-    "VOTableChangeWarning",
-    "VOTableSpecError",
-    "VOTableSpecWarning",
-    "VOWarning",
     "conf",
-    "parse_vowarning",
+    "warn_or_raise",
     "vo_raise",
     "vo_reraise",
     "vo_warn",
-    "warn_or_raise",
     "warn_unknown_attrs",
+    "parse_vowarning",
+    "VOWarning",
+    "VOTableChangeWarning",
+    "VOTableSpecWarning",
+    "UnimplementedWarning",
+    "IOWarning",
+    "VOTableSpecError",
 ]
 
 
@@ -84,7 +84,7 @@ def _format_message(message, name, config=None, pos=None):
 
 def _suppressed_warning(warning, config, stacklevel=2):
     warning_class = type(warning)
-    config.setdefault("_warning_counts", {}).setdefault(warning_class, 0)
+    config.setdefault("_warning_counts", dict()).setdefault(warning_class, 0)
     config["_warning_counts"][warning_class] += 1
     message_count = config["_warning_counts"][warning_class]
     if message_count <= conf.max_warnings:
@@ -95,7 +95,7 @@ def _suppressed_warning(warning, config, stacklevel=2):
         warn(warning, stacklevel=stacklevel + 1)
 
 
-def warn_or_raise(  # ruff: ignore[PLR0917]
+def warn_or_raise(
     warning_class, exception_class=None, args=(), config=None, pos=None, stacklevel=1
 ):
     """
@@ -156,7 +156,7 @@ def vo_warn(warning_class, args=(), config=None, pos=None, stacklevel=1):
         _suppressed_warning(warning, config, stacklevel=stacklevel + 1)
 
 
-def warn_unknown_attrs(element, attrs, config, pos, good_attr=[], stacklevel=1):  # ruff: ignore[PLR0917]
+def warn_unknown_attrs(element, attrs, config, pos, good_attr=[], stacklevel=1):
     for attr in attrs:
         if attr not in good_attr:
             vo_warn(W48, (attr, element), config, pos, stacklevel=stacklevel + 1)
@@ -164,7 +164,7 @@ def warn_unknown_attrs(element, attrs, config, pos, good_attr=[], stacklevel=1):
 
 _warning_pat = re.compile(
     r":?(?P<nline>[0-9?]+):(?P<nchar>[0-9?]+): "
-    r"((?P<warning>[WE]\d+): )?(?P<rest>.*)$"
+    + r"((?P<warning>[WE]\d+): )?(?P<rest>.*)$"
 )
 
 
@@ -252,12 +252,6 @@ class VOTableChangeWarning(VOWarning, SyntaxWarning):
 class VOTableSpecWarning(VOWarning, SyntaxWarning):
     """
     The input XML file violates the spec, but there is an obvious workaround.
-    """
-
-
-class ModelMappingSpecWarning(VOWarning, SyntaxWarning):
-    """
-    The input model mapping XML mapping block violates the spec.
     """
 
 
@@ -418,7 +412,7 @@ class W06(VOTableSpecWarning):
     """
     This warning is emitted when a ``ucd`` attribute does not match
     the syntax of a `unified content descriptor
-    <https://vizier.unistra.fr/doc/UCD.htx>`__.
+    <http://vizier.u-strasbg.fr/doc/UCD.htx>`__.
 
     If the VOTable version is 1.2 or later, the UCD will also be
     checked to ensure it conforms to the controlled vocabulary defined
@@ -507,7 +501,7 @@ class W11(VOTableSpecWarning):
     """
     Earlier versions of the VOTable specification used a ``gref``
     attribute on the ``LINK`` element to specify a `GLU reference
-    <http://aladin.unistra.fr/glu/>`__.  New files should
+    <http://aladin.u-strasbg.fr/glu/>`__.  New files should
     specify a ``glu:`` protocol using the ``href`` attribute.
 
     Since ``astropy.io.votable`` does not currently support GLU references, it
@@ -642,29 +636,30 @@ class W19(VOTableSpecWarning):
     """
 
     message_template = (
-        "The fields defined in the VOTable do not match those in the embedded FITS file"
+        "The fields defined in the VOTable do not match those in the "
+        + "embedded FITS file"
     )
 
 
 class W20(VOTableSpecWarning):
     """
     If no version number is explicitly given in the VOTable file, the
-    parser assumes it is written to the VOTable 1.4 specification.
+    parser assumes it is written to the VOTable 1.1 specification.
     """
 
     message_template = "No version number specified in file.  Assuming {}"
-    default_args = ("1.4",)
+    default_args = ("1.1",)
 
 
 class W21(UnimplementedWarning):
     """
     Unknown issues may arise using ``astropy.io.votable`` with VOTable files
-    from a version not in 1.1 through 1.6.
+    from a version other than 1.1, 1.2, 1.3, or 1.4.
     """
 
     message_template = (
-        "astropy.io.votable is designed for VOTable versions 1.1 through 1.6,"
-        " but this file is {}"
+        "astropy.io.votable is designed for VOTable version 1.1, 1.2, 1.3,"
+        " and 1.4, but this file is {}"
     )
     default_args = ("x",)
 
@@ -887,10 +882,8 @@ class W36(VOTableSpecWarning):
 
 class W37(UnimplementedWarning):
     """
-    The 4 datatypes defined in the VOTable specification and supported by
-    ``astropy.io.votable`` are ``TABLEDATA``, ``BINARY``, ``BINARY2`` and ``FITS``.
-    In addition, ``astropy.io.votable`` also supports ``PARQUET`` serialization, which is
-    a candidate for addition to the VOTable specification.
+    The 3 datatypes defined in the VOTable specification and supported by
+    ``astropy.io.votable`` are ``TABLEDATA``, ``BINARY`` and ``FITS``.
 
     **References:** `1.1
     <http://www.ivoa.net/documents/VOTable/20040811/REC-VOTable-1.1-20040811.html#sec:data>`__,
@@ -1073,10 +1066,9 @@ class W49(VOTableSpecWarning):
 class W50(VOTableSpecWarning):
     """
     Invalid unit string as defined in the `Units in the VO, Version 1.0
-    <https://www.ivoa.net/documents/VOUnits/20140523/index.html>`_
-    (VOTable version >= 1.4) or `Standards for Astronomical Catalogues,
-    Version 2.0 <https://cdsarc.cds.unistra.fr/doc/catstd-3.2.htx>`_
-    (version < 1.4).
+    <https://www.ivoa.net/documents/VOUnits>`_ (VOTable version >= 1.4)
+    or `Standards for Astronomical Catalogues, Version 2.0
+    <http://cdsarc.u-strasbg.fr/doc/catstd-3.2.htx>`_ (version < 1.4).
 
     Consider passing an explicit ``unit_format`` parameter if the units
     in this file conform to another specification.
@@ -1133,117 +1125,12 @@ class W54(VOTableSpecWarning):
 class W55(VOTableSpecWarning):
     """
     When non-ASCII characters are detected when reading
-    a value for a FIELD with ``datatype="char"`` in a file older than
-    VOTable 1.6, we can issue this warning.
+    a TABLEDATA value for a FIELD with ``datatype="char"``, we
+    can issue this warning.
     """
 
     message_template = (
         'FIELD ({}) has datatype="char" but contains non-ASCII value ({})'
-    )
-    default_args = ("", "")
-
-
-class W56(VOTableSpecWarning):
-    """
-    The column fields as defined using ``FIELD`` elements do not match
-    those in the headers of the embedded PARQUET file.  If ``verify`` is not
-    ``'exception'``, the embedded PARQUET file will take precedence.
-    """
-
-    message_template = (
-        "The fields defined in the VOTable do not match those in the "
-        "embedded PARQUET file"
-    )
-
-
-class W57(VOTableSpecWarning):
-    """
-    The ``refposition`` attribute on the ``COOSYS`` element is only allowed on
-    VOTABLE versions 1.5 and greater.
-    favor of a reference to the Space-Time Coordinate (STC) data
-    model (see `utype
-    <http://www.ivoa.net/documents/VOTable/20091130/REC-VOTable-1.2.html#sec:utype>`__
-    and the IVOA note `referencing STC in VOTable
-    <http://ivoa.net/Documents/latest/VOTableSTC.html>`__.
-    """
-
-    message_template = "refposition only allowed on VOTABLE v1.5 and greater"
-
-
-class W58(VOTableSpecWarning):
-    """
-    The value of an attribute declared as ``xs:token`` in the VOTable
-    schema, such as ``name``, may not be read back as it was written.
-
-    VOTable states that the blanks and spaces in such an attribute are not
-    meaningful: no leading or trailing space, and no two spaces in a row.
-    The underlying XML Schema type also excludes tabs, line feeds, and
-    carriage returns.  A value carrying any of this is not rejected and the
-    document still validates, but readers differ over whether they remove
-    it, so the value is not portable.
-
-    **References**: `1.5
-    <https://www.ivoa.net/documents/VOTable/20250116/REC-VOTable-1.5.html#tth_sEc3.2>`__,
-    `XML Schema Part 2 <https://www.w3.org/TR/xmlschema-2/#token>`__,
-    `XML 1.0 section 3.3.3 <https://www.w3.org/TR/xml/#AVNormalize>`__
-    """
-
-    message_template = (
-        "{} attribute '{}' may not round trip: whitespace is not "
-        "significant in an xs:token attribute"
-    )
-    default_args = ("name", "x")
-
-
-class W59(VOTableSpecWarning):
-    """
-    The ``unicodeChar`` datatype is deprecated as of VOTable 1.6.
-    Use ``char`` (UTF-8 encoded) instead.
-    """
-
-    message_template = (
-        'FIELD ({}) has datatype="unicodeChar" which is deprecated in VOTable 1.6+; '
-        'use datatype="char" with UTF-8 encoding instead'
-    )
-    default_args = ("",)
-
-
-class W60(VOTableSpecWarning):
-    """
-    Binary data for a FIELD with ``datatype="char"`` is not valid UTF-8.
-    The invalid bytes are replaced with U+FFFD.
-    """
-
-    message_template = (
-        'FIELD ({}) has datatype="char" but contains bytes that are not valid '
-        "UTF-8 ({!r}); they have been replaced"
-    )
-    default_args = ("", b"")
-
-
-class W61(VOTableSpecWarning):
-    """
-    From VOTable 1.6, ``width`` on a ``char`` FIELD is the maximum number of
-    characters, and the column is sized to it. Longer values are truncated.
-    """
-
-    message_template = (
-        'FIELD ({}) has width="{}" but contains a longer value ({}); '
-        "it will be truncated"
-    )
-    default_args = ("", "", "")
-
-
-class W62(VOTableSpecWarning):
-    """
-    Characters outside the Unicode Basic Multilingual Plane are not allowed
-    in ``unicodeChar``. They are written as UTF-16 surrogate pairs anyway.
-    Use ``datatype="char"`` instead.
-    """
-
-    message_template = (
-        'FIELD ({}) has datatype="unicodeChar" but value ({}) contains '
-        "characters outside the Basic Multilingual Plane"
     )
     default_args = ("", "")
 
@@ -1637,14 +1524,6 @@ class E25(VOTableSpecWarning):
     message_template = "No FIELDs are defined; DATA section will be ignored."
 
 
-class E26(VOTableSpecError):
-    """
-    The mapping block can only be set in a type=meta RESOURCE.
-    """
-
-    message_template = "Mapping block can not be set in a RESOURCE with type=result"
-
-
 def _get_warning_and_exception_classes(prefix):
     classes = []
     for key, val in globals().items():
@@ -1686,5 +1565,5 @@ def _build_doc_string():
 if __doc__ is not None:
     __doc__ = __doc__.format(**_build_doc_string())
 
-__all__ += [x[0] for x in _get_warning_and_exception_classes("W")]
-__all__ += [x[0] for x in _get_warning_and_exception_classes("E")]
+__all__.extend([x[0] for x in _get_warning_and_exception_classes("W")])
+__all__.extend([x[0] for x in _get_warning_and_exception_classes("E")])

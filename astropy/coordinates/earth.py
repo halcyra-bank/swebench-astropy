@@ -1,50 +1,45 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
+import collections
 import json
 import socket
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import NamedTuple
+from warnings import warn
 
+import erfa
 import numpy as np
 
 from astropy import constants as consts
 from astropy import units as u
 from astropy.units.quantity import QuantityInfoBase
 from astropy.utils import data
-from astropy.utils.data import conf as data_conf
-from astropy.utils.data import get_pkg_data_contents
+from astropy.utils.decorators import format_doc
+from astropy.utils.exceptions import AstropyUserWarning
 
 from .angles import Angle, Latitude, Longitude
 from .errors import UnknownSiteException
 from .matrix_utilities import matrix_transpose
 from .representation import (
+    BaseRepresentation,
     CartesianDifferential,
     CartesianRepresentation,
 )
-from .representation.geodetic import ELLIPSOIDS
 
 __all__ = [
     "EarthLocation",
+    "BaseGeodeticRepresentation",
+    "WGS84GeodeticRepresentation",
+    "WGS72GeodeticRepresentation",
+    "GRS80GeodeticRepresentation",
 ]
 
+GeodeticLocation = collections.namedtuple("GeodeticLocation", ["lon", "lat", "height"])
 
-class GeodeticLocation(NamedTuple):
-    """A namedtuple for geodetic coordinates.
-
-    The longitude is increasing to the east, so west longitudes are negative.
-    """
-
-    lon: Longitude
-    """The longitude, increasing to the east."""
-
-    lat: Latitude
-    """The latitude."""
-
-    height: u.Quantity
-    """The height above the reference ellipsoid."""
-
+ELLIPSOIDS = {}
+"""Available ellipsoids (defined in erfam.h, with numbers exposed in erfa)."""
+# Note: they get filled by the creation of the geodetic classes.
 
 OMEGA_EARTH = (1.002_737_811_911_354_48 * u.cycle / u.day).to(
     1 / u.s, u.dimensionless_angles()
@@ -74,21 +69,19 @@ def _get_json_result(url, err_str, use_google):
     from .name_resolve import NameResolveError
 
     try:
-        headers = {"User-Agent": data_conf.default_http_user_agent}
-        req = urllib.request.Request(url, headers=headers)
         # Retrieve JSON response from Google maps API
-        resp = urllib.request.urlopen(req, timeout=data.conf.remote_timeout)
+        resp = urllib.request.urlopen(url, timeout=data.conf.remote_timeout)
         resp_data = json.loads(resp.read().decode("utf8"))
 
     except urllib.error.URLError as e:
         # This catches a timeout error, see:
         #   http://stackoverflow.com/questions/2712524/handling-urllib2s-timeout-python
-        msg = (
-            "connection timed out" if isinstance(e.reason, socket.timeout) else e.reason
-        )
-        raise NameResolveError(err_str.format(msg=msg)) from e
+        if isinstance(e.reason, socket.timeout):
+            raise NameResolveError(err_str.format(msg="connection timed out")) from e
+        else:
+            raise NameResolveError(err_str.format(msg=e.reason)) from e
 
-    except TimeoutError:
+    except socket.timeout:
         # There are some cases where urllib2 does not catch socket.timeout
         # especially while receiving response data on an already previously
         # working request
@@ -267,21 +260,17 @@ class EarthLocation(u.Quantity):
         if unit.physical_type != "length":
             raise u.UnitsError("Geocentric coordinates should be in units of length.")
 
-        # TODO: this part could be removed, with the try/except around the
-        # assignment to struct["x"], ..., below.  But this is a small API change
-        # in that it will no longer possible to initialize with a unit-full x,
-        # and unit-less y, z. Arguably, though, that would just solve a bug.
         try:
-            x = u.Quantity(x, unit, copy=None)
-            y = u.Quantity(y, unit, copy=None)
-            z = u.Quantity(z, unit, copy=None)
+            x = u.Quantity(x, unit, copy=False)
+            y = u.Quantity(y, unit, copy=False)
+            z = u.Quantity(z, unit, copy=False)
         except u.UnitsError:
             raise u.UnitsError("Geocentric coordinate units should all be consistent.")
 
-        x, y, z = np.broadcast_arrays(x, y, z, subok=True)
-        struct = np.empty_like(x, dtype=cls._location_dtype)
-        struct["x"], struct["y"], struct["z"] = x, y, z
-        return super().__new__(cls, struct, unit, copy=False)
+        x, y, z = np.broadcast_arrays(x, y, z)
+        struc = np.empty(x.shape, cls._location_dtype)
+        struc["x"], struc["y"], struc["z"] = x, y, z
+        return super().__new__(cls, struc, unit, copy=False)
 
     @classmethod
     def from_geodetic(cls, lon, lat, height=0.0, ellipsoid=None):
@@ -318,11 +307,11 @@ class EarthLocation(u.Quantity):
         """
         ellipsoid = _check_ellipsoid(ellipsoid, default=cls._ellipsoid)
         # As wrapping fails on readonly input, we do so manually
-        lon = Angle(lon, u.degree, copy=None).wrap_at(180 * u.degree)
-        lat = Latitude(lat, u.degree, copy=None)
+        lon = Angle(lon, u.degree, copy=False).wrap_at(180 * u.degree)
+        lat = Latitude(lat, u.degree, copy=False)
         # don't convert to m by default, so we can use the height unit below.
         if not isinstance(height, u.Quantity):
-            height = u.Quantity(height, u.m, copy=None)
+            height = u.Quantity(height, u.m, copy=False)
         # get geocentric coordinates.
         geodetic = ELLIPSOIDS[ellipsoid](lon, lat, height, copy=False)
         xyz = geodetic.to_cartesian().get_xyz(xyz_axis=-1) << height.unit
@@ -349,7 +338,10 @@ class EarthLocation(u.Quantity):
             `astropy-data repository <https://github.com/astropy/astropy-data>`_ .
             If the cache already exists the function will use it even if the
             version in the astropy-data repository has been updated unless the
-            ``refresh_cache=True`` option is used.
+            ``refresh_cache=True`` option is used.  If there is no cache and the
+            online version cannot be reached, this function falls back on a
+            built-in list, which currently only contains the Greenwich Royal
+            Observatory as an example case.
 
         Parameters
         ----------
@@ -372,7 +364,7 @@ class EarthLocation(u.Quantity):
         >>> from astropy.coordinates import EarthLocation
         >>> keck = EarthLocation.of_site('Keck Observatory')  # doctest: +REMOTE_DATA
         >>> keck.geodetic  # doctest: +REMOTE_DATA +FLOAT_CMP
-        GeodeticLocation(lon=<Longitude -155.4744763 deg>, lat=<Latitude 19.82625353 deg>, height=<Quantity 4159.6 m>)
+        GeodeticLocation(lon=<Longitude -155.47833333 deg>, lat=<Latitude 19.82833333 deg>, height=<Quantity 4160. m>)
         >>> keck.info  # doctest: +REMOTE_DATA
         name = W. M. Keck Observatory
         dtype = (float64, float64, float64)
@@ -380,19 +372,19 @@ class EarthLocation(u.Quantity):
         class = EarthLocation
         n_bad = 0
         >>> keck.info.meta  # doctest: +REMOTE_DATA
-        {'source': ..., 'timezone': 'US/Hawaii'}
+        {'source': 'IRAF Observatory Database', 'timezone': 'US/Hawaii'}
 
         See Also
         --------
         get_site_names : the list of sites that this function can access
         """
-        registry = cls._get_site_registry(refresh_cache)
+        registry = cls._get_site_registry(force_download=refresh_cache)
         try:
             el = registry[site_name]
         except UnknownSiteException as e:
             raise UnknownSiteException(
                 e.site, "EarthLocation.get_site_names", close_names=e.close_names
-            ) from None
+            ) from e
 
         if cls is el.__class__:
             return el
@@ -514,7 +506,10 @@ class EarthLocation(u.Quantity):
             `astropy-data repository <https://github.com/astropy/astropy-data>`_ .
             If the cache already exists the function will use it even if the
             version in the astropy-data repository has been updated unless the
-            ``refresh_cache=True`` option is used.
+            ``refresh_cache=True`` option is used.  If there is no cache and the
+            online version cannot be reached, this function falls back on a
+            built-in list, which currently only contains the Greenwich Royal
+            Observatory as an example case.
 
         Parameters
         ----------
@@ -534,29 +529,54 @@ class EarthLocation(u.Quantity):
         of_site : Gets the actual location object for one of the sites names
             this returns.
         """
-        return cls._get_site_registry(refresh_cache).names
+        return cls._get_site_registry(force_download=refresh_cache).names
 
     @classmethod
-    def _get_site_registry(cls, refresh_cache=False):
+    def _get_site_registry(cls, force_download=False, force_builtin=False):
         """
-        Gets the site registry.  The first time this tries to download the data.
-        Subsequent calls will use the cached version unless explicitly overridden.
+        Gets the site registry.  The first time this either downloads or loads
+        from the data file packaged with astropy.  Subsequent calls will use the
+        cached version unless explicitly overridden.
+
+        Parameters
+        ----------
+        force_download : bool or str
+            If not False, force replacement of the cached registry with a
+            downloaded version. If a str, that will be used as the URL to
+            download from (if just True, the default URL will be used).
+        force_builtin : bool
+            If True, load from the data file bundled with astropy and set the
+            cache to that.
+
+        Returns
+        -------
+        reg : astropy.coordinates.sites.SiteRegistry
         """
         # need to do this here at the bottom to avoid circular dependencies
-        from .sites import SiteRegistry
+        from .sites import get_builtin_sites, get_downloaded_sites
 
-        if refresh_cache or not cls._site_registry:
-            # we explicitly set the encoding because the default is to leave it set by
-            # the users' locale, which may fail if it's not matched to the sites.json
-            cls._site_registry = SiteRegistry.from_json(
-                json.loads(
-                    get_pkg_data_contents(
-                        "coordinates/sites.json",
-                        encoding="UTF-8",
-                        cache="update" if refresh_cache else True,
+        if force_builtin and force_download:
+            raise ValueError("Cannot have both force_builtin and force_download True")
+
+        if force_builtin:
+            cls._site_registry = get_builtin_sites()
+        else:
+            if force_download or not cls._site_registry:
+                try:
+                    if isinstance(force_download, str):
+                        cls._site_registry = get_downloaded_sites(force_download)
+                    else:
+                        cls._site_registry = get_downloaded_sites()
+                except OSError:
+                    if force_download:
+                        raise
+                    msg = (
+                        "Could not access the main site list. Falling back on the "
+                        "built-in version, which is rather limited. If you want to "
+                        "retry the download, use the option 'refresh_cache=True'."
                     )
-                )
-            )
+                    warn(msg, AstropyUserWarning)
+                    cls._site_registry = get_builtin_sites()
         return cls._site_registry
 
     @property
@@ -872,7 +892,8 @@ class EarthLocation(u.Quantity):
     def __len__(self):
         if self.shape == ():
             raise IndexError("0-d EarthLocation arrays cannot be indexed")
-        return super().__len__()
+        else:
+            return super().__len__()
 
     def _to_value(self, unit, equivalencies=[]):
         """Helper method for to and to_value."""
@@ -884,3 +905,87 @@ class EarthLocation(u.Quantity):
             equivalencies = self._equivalencies
         new_array = self.unit.to(unit, array_view, equivalencies=equivalencies)
         return new_array.view(self.dtype).reshape(self.shape)
+
+
+geodetic_base_doc = """{__doc__}
+
+    Parameters
+    ----------
+    lon, lat : angle-like
+        The longitude and latitude of the point(s), in angular units. The
+        latitude should be between -90 and 90 degrees, and the longitude will
+        be wrapped to an angle between 0 and 360 degrees. These can also be
+        instances of `~astropy.coordinates.Angle` and either
+        `~astropy.coordinates.Longitude` not `~astropy.coordinates.Latitude`,
+        depending on the parameter.
+    height : `~astropy.units.Quantity` ['length']
+        The height to the point(s).
+    copy : bool, optional
+        If `True` (default), arrays will be copied. If `False`, arrays will
+        be references, though possibly broadcast to ensure matching shapes.
+
+"""
+
+
+@format_doc(geodetic_base_doc)
+class BaseGeodeticRepresentation(BaseRepresentation):
+    """Base geodetic representation."""
+
+    attr_classes = {"lon": Longitude, "lat": Latitude, "height": u.Quantity}
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if "_ellipsoid" in cls.__dict__:
+            ELLIPSOIDS[cls._ellipsoid] = cls
+
+    def __init__(self, lon, lat=None, height=None, copy=True):
+        if height is None and not isinstance(lon, self.__class__):
+            height = 0 << u.m
+
+        super().__init__(lon, lat, height, copy=copy)
+        if not self.height.unit.is_equivalent(u.m):
+            raise u.UnitTypeError(
+                f"{self.__class__.__name__} requires height with units of length."
+            )
+
+    def to_cartesian(self):
+        """
+        Converts WGS84 geodetic coordinates to 3D rectangular (geocentric)
+        cartesian coordinates.
+        """
+        xyz = erfa.gd2gc(
+            getattr(erfa, self._ellipsoid), self.lon, self.lat, self.height
+        )
+        return CartesianRepresentation(xyz, xyz_axis=-1, copy=False)
+
+    @classmethod
+    def from_cartesian(cls, cart):
+        """
+        Converts 3D rectangular cartesian coordinates (assumed geocentric) to
+        WGS84 geodetic coordinates.
+        """
+        lon, lat, height = erfa.gc2gd(
+            getattr(erfa, cls._ellipsoid), cart.get_xyz(xyz_axis=-1)
+        )
+        return cls(lon, lat, height, copy=False)
+
+
+@format_doc(geodetic_base_doc)
+class WGS84GeodeticRepresentation(BaseGeodeticRepresentation):
+    """Representation of points in WGS84 3D geodetic coordinates."""
+
+    _ellipsoid = "WGS84"
+
+
+@format_doc(geodetic_base_doc)
+class WGS72GeodeticRepresentation(BaseGeodeticRepresentation):
+    """Representation of points in WGS72 3D geodetic coordinates."""
+
+    _ellipsoid = "WGS72"
+
+
+@format_doc(geodetic_base_doc)
+class GRS80GeodeticRepresentation(BaseGeodeticRepresentation):
+    """Representation of points in GRS80 3D geodetic coordinates."""
+
+    _ellipsoid = "GRS80"

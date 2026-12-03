@@ -28,12 +28,10 @@ from astropy.modeling.functional_models import (
     Exponential1D,
     Gaussian1D,
     Gaussian2D,
-    GeneralSersic2D,
     KingProjectedAnalytic1D,
     Linear1D,
     Logarithmic1D,
     Lorentz1D,
-    Lorentz2D,
     Moffat1D,
     Moffat2D,
     Multiply,
@@ -290,17 +288,6 @@ FUNC_MODELS_2D = [
         * u.m,
     },
     {
-        "class": Lorentz2D,
-        "parameters": {
-            "amplitude": 2 * u.Jy,
-            "x_0": 505 * u.nm,
-            "y_0": 507 * u.nm,
-            "fwhm": 100 * u.AA,
-        },
-        "evaluation": [(0.51 * u.micron, 0.53 * u.micron, 0.08635579 * u.Jy)],
-        "bounding_box": [[255, 755], [257, 757]] * u.nm,
-    },
-    {
         "class": Const2D,
         "parameters": {"amplitude": 3 * u.Jy},
         "evaluation": [(0.6 * u.micron, 0.2 * u.m, 3 * u.Jy)],
@@ -416,23 +403,6 @@ FUNC_MODELS_2D = [
             "theta": 0,
         },
         "evaluation": [(3 * u.arcsec, 2.5 * u.arcsec, 2.829990489 * u.MJy / u.sr)],
-        "bounding_box": False,
-    },
-    {
-        "class": GeneralSersic2D,
-        "parameters": {
-            "amplitude": 3 * u.MJy / u.sr,
-            "x_0": 1 * u.arcsec,
-            "y_0": 2 * u.arcsec,
-            "r_eff": 2 * u.arcsec,
-            "n": 4,
-            "c": 1,
-            "ellip": 0,
-            "theta": 0,
-        },
-        "evaluation": [
-            (3 * u.arcsec, 2.5 * u.arcsec, 2.9704014001846475 * u.MJy / u.sr)
-        ],
         "bounding_box": False,
     },
     {
@@ -580,14 +550,12 @@ MODELS = (
     + POLY_MODELS
 )
 
-SCIPY_MODELS = {Sersic1D, Sersic2D, GeneralSersic2D, AiryDisk2D}
+SCIPY_MODELS = {Sersic1D, Sersic2D, AiryDisk2D}
 
 # These models will fail fitting test, because built in fitting data
 #   will produce non-finite values
 NON_FINITE_LevMar_MODELS = [
     Sersic1D,
-    Sersic2D,
-    GeneralSersic2D,
     ArcSine1D,
     ArcCosine1D,
     PowerLaw1D,
@@ -603,7 +571,6 @@ NON_FINITE_TRF_MODELS = [
     ArcCosine1D,
     Sersic1D,
     Sersic2D,
-    GeneralSersic2D,
     PowerLaw1D,
     ExponentialCutoffPowerLaw1D,
     BrokenPowerLaw1D,
@@ -612,7 +579,6 @@ NON_FINITE_TRF_MODELS = [
 # These models will fail the LMLSQFitter fitting test due to non-finite
 NON_FINITE_LM_MODELS = [
     Sersic1D,
-    Sersic2D,
     ArcSine1D,
     ArcCosine1D,
     PowerLaw1D,
@@ -620,20 +586,17 @@ NON_FINITE_LM_MODELS = [
     Schechter1D,
     ExponentialCutoffPowerLaw1D,
     BrokenPowerLaw1D,
-    GeneralSersic2D,
 ]
 
 # These models will fail the DogBoxLSQFitter fitting test due to non-finite
 NON_FINITE_DogBox_MODELS = [
     Sersic1D,
     Sersic2D,
-    GeneralSersic2D,
     ArcSine1D,
     ArcCosine1D,
     SmoothlyBrokenPowerLaw1D,
     ExponentialCutoffPowerLaw1D,
     LogParabola1D,
-    Gaussian2D,
 ]
 
 
@@ -820,18 +783,14 @@ def test_models_fitting(model, fitter):
         return
 
     m = model["class"](**model["parameters"])
-
-    if m.has_bounds and isinstance(fitter, LMLSQFitter):
-        pytest.skip("The LMLSQFitter fitter does not support models with bounds")
-
     if len(model["evaluation"][0]) == 2:
         x = np.linspace(1, 3, 100) * model["evaluation"][0][0].unit
-        y = np.exp(-(x.value**2)) * model["evaluation"][0][1].unit
+        y = np.exp(-x.value**2) * model["evaluation"][0][1].unit
         args = [x, y]
     else:
         x = np.linspace(1, 3, 100) * model["evaluation"][0][0].unit
         y = np.linspace(1, 3, 100) * model["evaluation"][0][1].unit
-        z = np.exp(-(x.value**2 + y.value**2)) * model["evaluation"][0][2].unit
+        z = np.exp(-x.value**2 - y.value**2) * model["evaluation"][0][2].unit
         args = [x, y, z]
 
     # Test that the model fits even if it has units on parameters
@@ -1127,7 +1086,9 @@ def test_models_evaluate_magunits(model):
 
 def test_Schechter1D_errors():
     # Non magnitude units are bad
-    model = Schechter1D(phi_star=1.0e-4 * (u.Mpc**-3), m_star=-20.0 * u.km, alpha=-1.9)
+    model = Schechter1D(
+        phi_star=1.0e-4 * (u.Mpc**-3), m_star=-20.0 * u.km, alpha=-1.9
+    )
     MESSAGE = r"The units of magnitude and m_star must be a magnitude"
     with pytest.raises(u.UnitsError, match=MESSAGE):
         model(-23 * u.km)
@@ -1149,22 +1110,3 @@ def test_Schechter1D_errors():
     )
     with pytest.raises(u.UnitsError, match=MESSAGE):
         model(-23 * u.mag)
-
-
-def test_compound_without_units_for_data_parameters():
-    # Regression test for a bug that caused models returned by
-    # CompoundModel.without_units_for_data to return a model that has top-level
-    # parameters decoupled from the parameters on the individual models.
-
-    g1 = Gaussian1D(amplitude=2 * u.Jy, stddev=4 * u.nm, mean=1000 * u.nm)
-    g2 = Gaussian1D(amplitude=1 * u.Jy, stddev=2 * u.nm, mean=500 * u.nm)
-
-    gg = g1 * g2
-
-    gg_nounit = gg.without_units_for_data(x=1 * u.nm, y=2 * u.Jy**2)[0]
-
-    gg_nounit.amplitude_0 = 5
-    assert gg_nounit.left.amplitude == 5
-
-    gg_nounit.amplitude_1 = 6
-    assert gg_nounit.right.amplitude == 6

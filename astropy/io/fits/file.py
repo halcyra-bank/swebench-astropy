@@ -4,24 +4,25 @@ import errno
 import gzip
 import http.client
 import io
-import math
 import mmap
+import operator
 import os
 import re
 import sys
 import tempfile
 import warnings
 import zipfile
+from functools import reduce
 
 import numpy as np
 
 # NOTE: Python can be built without bz2.
-from astropy.utils.compat.optional_deps import HAS_BZ2, HAS_LZMA, HAS_UNCOMPRESSPY
+from astropy.utils.compat.optional_deps import HAS_BZ2
 from astropy.utils.data import (
+    _is_url,
     _requires_fsspec,
     download_file,
     get_readable_fileobj,
-    is_url,
 )
 from astropy.utils.decorators import classproperty
 from astropy.utils.exceptions import AstropyUserWarning
@@ -42,12 +43,6 @@ from .util import (
 
 if HAS_BZ2:
     import bz2
-
-if HAS_LZMA:
-    import lzma
-
-if HAS_UNCOMPRESSPY:
-    import uncompresspy
 
 
 # Maps astropy.io.fits-specific file mode names to the appropriate file
@@ -103,32 +98,11 @@ MEMMAP_MODES = {
 GZIP_MAGIC = b"\x1f\x8b\x08"
 PKZIP_MAGIC = b"\x50\x4b\x03\x04"
 BZIP2_MAGIC = b"\x42\x5a"
-LZMA_MAGIC = b"\xfd7zXZ\x00"
-LZW_MAGIC = b"\x1f\x9d"
-
-# This should be in sync with the default for tiled compression in
-# hdu.compressed.settings; cannot import from there unfortunately.
-
-DEFAULT_GZIP_LEVEL = 6
 
 
 def _is_bz2file(fileobj):
     if HAS_BZ2:
         return isinstance(fileobj, bz2.BZ2File)
-    else:
-        return False
-
-
-def _is_lzmafile(fileobj):
-    if HAS_LZMA:
-        return isinstance(fileobj, lzma.LZMAFile)
-    else:
-        return False
-
-
-def _is_lzwfile(fileobj):
-    if HAS_UNCOMPRESSPY:
-        return isinstance(fileobj, uncompresspy.LZWFile)
     else:
         return False
 
@@ -161,7 +135,6 @@ class _File:
         *,
         use_fsspec=None,
         fsspec_kwargs=None,
-        decompress_in_memory=False,
     ):
         self.strict_memmap = bool(memmap)
         memmap = True if memmap is None else memmap
@@ -196,8 +169,8 @@ class _File:
             objmode = _normalize_fits_mode(fileobj_mode(fileobj))
             if mode is not None and mode != objmode:
                 raise ValueError(
-                    f"Requested FITS mode '{mode}' not compatible with open file "
-                    f"handle mode '{objmode}'"
+                    "Requested FITS mode '{}' not compatible with open file "
+                    "handle mode '{}'".format(mode, objmode)
                 )
             mode = objmode
         if mode is None:
@@ -219,7 +192,7 @@ class _File:
         if (
             isinstance(fileobj, (str, bytes))
             and mode not in ("ostream", "append", "update")
-            and is_url(fileobj)
+            and _is_url(fileobj)
         ):
             self.name = download_file(fileobj, cache=cache)
         # Handle responses from URL requests that have already been opened
@@ -254,24 +227,6 @@ class _File:
             self.compression = "zip"
         elif _is_bz2file(fileobj):
             self.compression = "bzip2"
-        elif _is_lzmafile(fileobj):
-            self.compression = "lzma"
-        elif _is_lzwfile(fileobj):
-            self.compression = "lzw"
-
-        if (
-            self.compression is not None
-            and decompress_in_memory
-            and mode in ("readonly", "copyonwrite", "denywrite")
-        ):
-            # By default blocks are decompressed on the fly, when calling
-            # self.read. This is good for memory usage, avoiding decompression
-            # of the whole file, but it can be slow. With
-            # decompress_in_memory=True it is possible to decompress instead
-            # the whole file in memory.
-            fd = self._file
-            self._file = io.BytesIO(self._file.read())
-            fd.close()
 
         if mode in ("readonly", "copyonwrite", "denywrite") or (
             self.compression and mode == "update"
@@ -298,15 +253,6 @@ class _File:
             elif not self.readonly and not self._mmap_available:
                 # Test mmap.flush--see
                 # https://github.com/astropy/astropy/issues/968
-                self.memmap = False
-            elif not self.readonly and sys.platform == "emscripten":
-                # Emscripten's munmap writes a writeable shared mapping back
-                # to whichever file currently holds the file descriptor number
-                # the mapping was created with, so once that descriptor is
-                # closed and reused (as happens when a resized file is
-                # rewritten in update mode), another file gets overwritten.
-                # Emscripten's mmap is an in-memory copy anyway, so nothing is
-                # lost by not using it.
                 self.memmap = False
 
     def __repr__(self):
@@ -369,7 +315,7 @@ class _File:
             shape = (size // dtype.itemsize,)
 
         if size and shape:
-            actualsize = math.prod(shape) * dtype.itemsize
+            actualsize = np.prod(shape) * dtype.itemsize
 
             if actualsize > size:
                 raise ValueError(
@@ -408,21 +354,11 @@ class _File:
                         # using the ACCESS_COPY mode in mmap so that users can
                         # modify arrays. However, on some systems, the OS raises
                         # a '[Errno 12] Cannot allocate memory' OSError if the
-                        # address space is smaller than the file. Also on windows
-                        # a '[WinError 1455] The paging file is too small for
-                        # this operation to complete' Windows error is raised or
-                        # equiivalent a '[Errno 22] Invalid argument. The solution
+                        # address space is smaller than the file. The solution
                         # is to open the file in mode='denywrite', which at
                         # least allows the file to be opened even if the
                         # resulting arrays will be truly read-only.
-
-                        if (
-                            exc.errno == errno.ENOMEM
-                            or (
-                                exc.errno == errno.EINVAL
-                                and getattr(exc, "winerror", 0) == 1455
-                            )
-                        ) and self.mode == "readonly":
+                        if exc.errno == errno.ENOMEM and self.mode == "readonly":
                             warnings.warn(
                                 "Could not memory map array with "
                                 "mode='readonly', falling back to "
@@ -436,29 +372,18 @@ class _File:
                                 access=MEMMAP_MODES["denywrite"],
                                 offset=0,
                             )
-                        elif not self.strict_memmap:
-                            # mmap failed but wasn't explicitly requested,
-                            # fall back to non-mmap reading
-                            warnings.warn(
-                                "Could not memory map array; falling back to "
-                                "non-memory-mapped file reading. You can disable "
-                                "this warning by setting memmap=False",
-                                AstropyUserWarning,
-                            )
-                            self.memmap = False
                         else:
                             raise
 
-                if self._mmap is not None:
-                    return np.ndarray(
-                        shape=shape, dtype=dtype, offset=offset, buffer=self._mmap
-                    )
-
-            # Non-mmap path (also used as fallback when mmap fails)
-            count = math.prod(shape)
-            self._file.seek(offset)
-            data = _array_from_file(self._file, dtype, count)
-            return data.reshape(shape)
+                return np.ndarray(
+                    shape=shape, dtype=dtype, offset=offset, buffer=self._mmap
+                )
+            else:
+                count = reduce(operator.mul, shape)
+                self._file.seek(offset)
+                data = _array_from_file(self._file, dtype, count)
+                data.shape = shape
+                return data
         finally:
             # Make sure we leave the file in the position we found it; on
             # some platforms (e.g. Windows) mmaping a file handle can also
@@ -505,7 +430,7 @@ class _File:
         if self.size and pos > self.size:
             warnings.warn(
                 "File may have been truncated: actual file length "
-                f"({self.size}) is smaller than the expected size ({pos})",
+                "({}) is smaller than the expected size ({})".format(self.size, pos),
                 AstropyUserWarning,
             )
 
@@ -582,7 +507,7 @@ class _File:
                     "Use 'update' mode instead"
                 )
             # Handle gzip files
-            kwargs = {"mode": IO_FITS_MODES[mode], "compresslevel": DEFAULT_GZIP_LEVEL}
+            kwargs = dict(mode=IO_FITS_MODES[mode])
             if isinstance(obj_or_name, str):
                 kwargs["filename"] = obj_or_name
             else:
@@ -607,30 +532,6 @@ class _File:
             bzip2_mode = "w" if is_ostream else "r"
             self._file = bz2.BZ2File(obj_or_name, mode=bzip2_mode)
             self.compression = "bzip2"
-        elif (is_ostream and ext == ".xz") or magic.startswith(LZMA_MAGIC):
-            # Handle lzma files
-            if mode in ["update", "append"]:
-                raise OSError(
-                    "update and append modes are not supported with lzma files"
-                )
-            if not HAS_LZMA:
-                raise ModuleNotFoundError(
-                    "This Python installation does not provide the lzma module."
-                )
-            lzma_mode = "w" if is_ostream else "r"
-            self._file = lzma.LZMAFile(obj_or_name, mode=lzma_mode)
-            self.compression = "lzma"
-        elif (is_ostream and ext == ".Z") or magic.startswith(LZW_MAGIC):
-            # Handle LZW files
-            if mode in ["update", "append", "ostream"]:
-                raise OSError(f"{mode} mode not supported with LZW files")
-            if not HAS_UNCOMPRESSPY:
-                raise ModuleNotFoundError(
-                    "The optional package uncompresspy is necessary for reading"
-                    " LZW compressed files (.Z extension)."
-                )
-            self._file = uncompresspy.LZWFile(obj_or_name, mode="rb")
-            self.compression = "lzw"
         return self.compression is not None
 
     def _open_fileobj(self, fileobj, mode, overwrite):
@@ -655,7 +556,7 @@ class _File:
             # means that the current file position is at the end of the file.
             if mode in ["ostream", "append"]:
                 self._file.seek(0)
-            magic = self._file.read(6)
+            magic = self._file.read(4)
             # No matter whether the underlying file was opened with 'ab' or
             # 'ab+', we need to return to the beginning of the file in order
             # to properly process the FITS header (and handle the possibility
@@ -698,14 +599,14 @@ class _File:
         ):
             raise OSError(
                 "File-like object does not have a 'write' "
-                f"method, required for mode '{self.mode}'."
+                "method, required for mode '{}'.".format(self.mode)
             )
 
         # Any mode except for 'ostream' requires readability
         if self.mode != "ostream" and not hasattr(self._file, "read"):
             raise OSError(
                 "File-like object does not have a 'read' "
-                f"method, required for mode {self.mode!r}."
+                "method, required for mode {!r}.".format(self.mode)
             )
 
     def _open_filename(self, filename, mode, overwrite):
@@ -715,7 +616,7 @@ class _File:
 
         if os.path.exists(self.name):
             with open(self.name, "rb") as f:
-                magic = f.read(6)
+                magic = f.read(4)
         else:
             magic = b""
 
@@ -728,10 +629,7 @@ class _File:
         # Make certain we're back at the beginning of the file
         # BZ2File does not support seek when the file is open for writing, but
         # when opening a file for write, bz2.BZ2File always truncates anyway.
-        if not (
-            (_is_bz2file(self._file) or (_is_lzmafile(self._file)))
-            and mode == "ostream"
-        ):
+        if not (_is_bz2file(self._file) and mode == "ostream"):
             self._file.seek(0)
 
     @classproperty(lazy=True)

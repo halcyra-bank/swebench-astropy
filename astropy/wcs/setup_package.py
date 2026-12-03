@@ -2,18 +2,20 @@
 
 import io
 import os
+import os.path
 import shutil
 import sys
 from collections import defaultdict
-from pathlib import Path
+from os.path import join
 
-from numpy import get_include as get_numpy_include
+import numpy
 from setuptools import Extension
+from setuptools.dep_util import newer_group
 
 from extension_helpers import get_compiler, import_file, pkg_config, write_if_different
 
-WCSROOT = Path(__file__).parent
-WCSVERSION = "8.10"
+WCSROOT = os.path.relpath(os.path.dirname(__file__))
+WCSVERSION = "7.12"
 
 
 def b(s):
@@ -111,7 +113,7 @@ def write_wcsconfig_h(paths):
 
 
 def generate_c_docstrings():
-    docstrings = import_file(WCSROOT / "docstrings.py")
+    docstrings = import_file(os.path.join(WCSROOT, "docstrings.py"))
     docstrings = docstrings.__dict__
     keys = [
         key for key, val in docstrings.items()
@@ -142,7 +144,7 @@ its contents, edit astropy/wcs/docstrings.py
     h_file.write("\n#endif\n\n")
 
     write_if_different(
-        WCSROOT / "include" / "astropy_wcs" / "docstrings.h",
+        join(WCSROOT, "include", "astropy_wcs", "docstrings.h"),
         h_file.getvalue().encode("utf-8"),
     )
 
@@ -175,15 +177,14 @@ MSVC, do not support string literals greater than 256 characters.
         c_file.write("    };\n\n")
 
     write_if_different(
-        WCSROOT / "src" / "docstrings.c",
-        c_file.getvalue().encode("utf-8"),
+        join(WCSROOT, "src", "docstrings.c"), c_file.getvalue().encode("utf-8")
     )
 
 
 def get_wcslib_cfg(cfg, wcslib_files, include_paths):
     debug = "--debug" in sys.argv
 
-    cfg["include_dirs"].append(get_numpy_include())
+    cfg["include_dirs"].append(numpy.get_include())
     cfg["define_macros"].extend(
         [
             ("ECHO", None),
@@ -194,30 +195,21 @@ def get_wcslib_cfg(cfg, wcslib_files, include_paths):
     )
 
     if (
-        int(os.environ.get("ASTROPY_USE_SYSTEM_WCSLIB", "0"))
-        or int(os.environ.get("ASTROPY_USE_SYSTEM_ALL", "0"))
+        int(os.environ.get("ASTROPY_USE_SYSTEM_WCSLIB", 0))
+        or int(os.environ.get("ASTROPY_USE_SYSTEM_ALL", 0))
     ) and not sys.platform == "win32":
-        wcsconfig_h_path = WCSROOT / "include" / "wcsconfig.h"
-        wcsconfig_h_path.unlink(missing_ok=True)
+        wcsconfig_h_path = join(WCSROOT, "include", "wcsconfig.h")
+        if os.path.exists(wcsconfig_h_path):
+            os.unlink(wcsconfig_h_path)
         for k, v in pkg_config(["wcslib"], ["wcs"]).items():
             cfg[k].extend(v)
     else:
         write_wcsconfig_h(include_paths)
 
-        wcslib_path = Path("cextern", "wcslib")  # Path to wcslib
-        wcslib_cpath = wcslib_path / "C"  # Path to wcslib source files
-        cfg["sources"].extend(wcslib_cpath / x for x in wcslib_files)
+        wcslib_path = join("cextern", "wcslib")  # Path to wcslib
+        wcslib_cpath = join(wcslib_path, "C")  # Path to wcslib source files
+        cfg["sources"].extend(join(wcslib_cpath, x) for x in wcslib_files)
         cfg["include_dirs"].append(wcslib_cpath)
-
-        # WCSLIB's wcsprintf.c declares its module-static output buffer with the
-        # thread-local storage specifier WCSLIB_TLS so concurrent callers each
-        # get their own buffer.  Upstream supplies this via configure
-        # (-DWCSLIB_TLS=...), but astropy compiles the bundled sources without
-        # running configure, so define it here per compiler.
-        if get_compiler() == "msvc":
-            cfg["define_macros"].append(("WCSLIB_TLS", "__declspec(thread)"))
-        else:
-            cfg["define_macros"].append(("WCSLIB_TLS", "__thread"))
 
     if debug:
         cfg["define_macros"].append(("DEBUG", None))
@@ -246,11 +238,9 @@ def get_wcslib_cfg(cfg, wcslib_files, include_paths):
     if sys.platform.startswith("linux"):
         cfg["define_macros"].append(("HAVE_SINCOS", None))
 
-    # The wcserr spinlock in WCSLIB 8.9+ requires C11 stdatomic; with an
-    # older -std it silently compiles to a no-op and error reporting is
-    # not thread-safe.
+    # For 4.7+ enable C99 syntax in older compilers (need 'gnu99' std for gcc)
     if get_compiler() == "unix":
-        cfg["extra_compile_args"].extend(["-std=gnu11"])
+        cfg["extra_compile_args"].extend(["-std=gnu99"])
 
     # Squelch a few compilation warnings in WCSLIB
     if get_compiler() in ("unix", "mingw32"):
@@ -296,13 +286,13 @@ def get_extensions():
     ]
 
     wcslib_config_paths = [
-        WCSROOT / "include" / "astropy_wcs" / "wcsconfig.h",
-        WCSROOT / "include" / "wcsconfig.h",
+        join(WCSROOT, "include", "astropy_wcs", "wcsconfig.h"),
+        join(WCSROOT, "include", "wcsconfig.h"),
     ]
 
     get_wcslib_cfg(cfg, wcslib_files, wcslib_config_paths)
 
-    cfg["include_dirs"].append(WCSROOT / "include")
+    cfg["include_dirs"].append(join(WCSROOT, "include"))
 
     astropy_wcs_files = [  # List of astropy.wcs files to compile
         "distortion.c",
@@ -310,7 +300,6 @@ def get_extensions():
         "docstrings.c",
         "pipeline.c",
         "pyutil.c",
-        "wcsparam_array.c",
         "astropy_wcs.c",
         "astropy_wcs_api.c",
         "sip.c",
@@ -325,13 +314,15 @@ def get_extensions():
         "wcslib_tabprm_wrap.c",
         "wcslib_wtbarr_wrap.c",
     ]
-    cfg["sources"].extend(WCSROOT / "src" / x for x in astropy_wcs_files)
+    cfg["sources"].extend(join(WCSROOT, "src", x) for x in astropy_wcs_files)
+
+    cfg["sources"] = [str(x) for x in cfg["sources"]]
     cfg = {str(key): val for key, val in cfg.items()}
 
     # Copy over header files from WCSLIB into the installed version of Astropy
     # so that other Python packages can write extensions that link to it. We
-    # do the copying here then include the data in [tools.setuptools.package_data]
-    # in the pyproject.toml file
+    # do the copying here then include the data in [options.package_data] in
+    # the setup.cfg file
 
     wcslib_headers = [
         "cel.h",
@@ -347,13 +338,13 @@ def get_extensions():
     ]
 
     if not (
-        int(os.environ.get("ASTROPY_USE_SYSTEM_WCSLIB", "0"))
-        or int(os.environ.get("ASTROPY_USE_SYSTEM_ALL", "0"))
+        int(os.environ.get("ASTROPY_USE_SYSTEM_WCSLIB", 0))
+        or int(os.environ.get("ASTROPY_USE_SYSTEM_ALL", 0))
     ):
         for header in wcslib_headers:
-            source = Path("cextern", "wcslib", "C", header)
-            dest = Path("astropy", "wcs", "include", "wcslib", header)
-            if not dest.is_file() or source.stat().st_mtime > dest.stat().st_mtime:
+            source = join("cextern", "wcslib", "C", header)
+            dest = join("astropy", "wcs", "include", "wcslib", header)
+            if newer_group([source], dest, "newer"):
                 shutil.copy(source, dest)
 
     return [Extension("astropy.wcs._wcs", **cfg)]
