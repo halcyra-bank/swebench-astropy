@@ -9,6 +9,7 @@ basic.py:
 :Author: Tom Aldcroft (aldcroft@head.cfa.harvard.edu)
 """
 
+
 import re
 
 from . import core
@@ -16,28 +17,26 @@ from . import core
 
 class BasicHeader(core.BaseHeader):
     """
-    Basic table Header Reader.
+    Basic table Header Reader
 
     Set a few defaults for common ascii table formats
     (start at line 0, comments begin with ``#`` and possibly white space)
     """
-
     start_line = 0
-    comment = r"\s*#"
-    write_comment = "# "
+    comment = r'\s*#'
+    write_comment = '# '
 
 
 class BasicData(core.BaseData):
     """
-    Basic table Data Reader.
+    Basic table Data Reader
 
     Set a few defaults for common ascii table formats
     (start at line 1, comments begin with ``#`` and possibly white space)
     """
-
     start_line = 1
-    comment = r"\s*#"
-    write_comment = "# "
+    comment = r'\s*#'
+    write_comment = '# '
 
 
 class Basic(core.BaseReader):
@@ -56,10 +55,9 @@ class Basic(core.BaseReader):
       1 2 3
       4 5 6
     """
-
-    _format_name = "basic"
-    _description = "Basic table with custom delimiters"
-    _io_registry_format_aliases = ["ascii"]
+    _format_name = 'basic'
+    _description = 'Basic table with custom delimiters'
+    _io_registry_format_aliases = ['ascii']
 
     header_class = BasicHeader
     data_class = BasicData
@@ -67,22 +65,20 @@ class Basic(core.BaseReader):
 
 class NoHeaderHeader(BasicHeader):
     """
-    Reader for table header without a header.
+    Reader for table header without a header
 
     Set the start of header line number to `None`, which tells the basic
     reader there is no header line.
     """
-
     start_line = None
 
 
 class NoHeaderData(BasicData):
     """
-    Reader for table data without a header.
+    Reader for table data without a header
 
     Data starts at first uncommented line since there is no header line.
     """
-
     start_line = 0
 
 
@@ -98,9 +94,8 @@ class NoHeader(Basic):
       3 4 world
 
     """
-
-    _format_name = "no_header"
-    _description = "Basic table with no headers"
+    _format_name = 'no_header'
+    _description = 'Basic table with no headers'
     header_class = NoHeaderHeader
     data_class = NoHeaderData
 
@@ -120,7 +115,7 @@ class CommentedHeaderHeader(BasicHeader):
         for line in lines:
             match = re_comment.match(line)
             if match:
-                yield line[match.end() :]
+                yield line[match.end():]
 
     def write(self, lines):
         lines.append(self.write_comment + self.splitter.join(self.colnames))
@@ -145,9 +140,8 @@ class CommentedHeader(Basic):
       4 5 6
 
     """
-
-    _format_name = "commented_header"
-    _description = "Column names in a commented line"
+    _format_name = 'commented_header'
+    _description = 'Column names in a commented line'
 
     header_class = CommentedHeaderHeader
     data_class = NoHeaderData
@@ -161,15 +155,13 @@ class CommentedHeader(Basic):
 
         # Strip off the comment line set as the header line for
         # commented_header format (first by default).
-        if "comments" in out.meta:
+        if 'comments' in out.meta:
             idx = self.header.start_line
             if idx < 0:
-                idx = len(out.meta["comments"]) + idx
-            out.meta["comments"] = (
-                out.meta["comments"][:idx] + out.meta["comments"][idx + 1 :]
-            )
-            if not out.meta["comments"]:
-                del out.meta["comments"]
+                idx = len(out.meta['comments']) + idx
+            out.meta['comments'] = out.meta['comments'][:idx] + out.meta['comments'][idx + 1:]
+            if not out.meta['comments']:
+                del out.meta['comments']
 
         return out
 
@@ -182,36 +174,32 @@ class CommentedHeader(Basic):
 
 
 class TabHeaderSplitter(core.DefaultSplitter):
-    """Split lines on tab and do not remove whitespace."""
-
-    delimiter = "\t"
+    """Split lines on tab and do not remove whitespace"""
+    delimiter = '\t'
 
     def process_line(self, line):
-        return line + "\n"
+        return line + '\n'
 
 
 class TabDataSplitter(TabHeaderSplitter):
     """
-    Don't strip data value whitespace since that is significant in TSV tables.
+    Don't strip data value whitespace since that is significant in TSV tables
     """
-
     process_val = None
     skipinitialspace = False
 
 
 class TabHeader(BasicHeader):
     """
-    Reader for header of tables with tab separated header.
+    Reader for header of tables with tab separated header
     """
-
     splitter_class = TabHeaderSplitter
 
 
 class TabData(BasicData):
     """
-    Reader for data of tables with tab separated data.
+    Reader for data of tables with tab separated data
     """
-
     splitter_class = TabDataSplitter
 
 
@@ -228,26 +216,23 @@ class Tab(Basic):
       1 <tab> 2 <tab> 5
 
     """
-
-    _format_name = "tab"
-    _description = "Basic table with tab-separated values"
+    _format_name = 'tab'
+    _description = 'Basic table with tab-separated values'
     header_class = TabHeader
     data_class = TabData
 
 
 class CsvSplitter(core.DefaultSplitter):
     """
-    Split on comma for CSV (comma-separated-value) tables.
+    Split on comma for CSV (comma-separated-value) tables
     """
-
-    delimiter = ","
+    delimiter = ','
 
 
 class CsvHeader(BasicHeader):
     """
-    Header that uses the :class:`astropy.io.ascii.basic.CsvSplitter`.
+    Header that uses the :class:`astropy.io.ascii.basic.CsvSplitter`
     """
-
     splitter_class = CsvSplitter
     comment = None
     write_comment = None
@@ -255,11 +240,10 @@ class CsvHeader(BasicHeader):
 
 class CsvData(BasicData):
     """
-    Data that uses the :class:`astropy.io.ascii.basic.CsvSplitter`.
+    Data that uses the :class:`astropy.io.ascii.basic.CsvSplitter`
     """
-
     splitter_class = CsvSplitter
-    fill_values = [(core.masked, "")]
+    fill_values = [(core.masked, '')]
     comment = None
     write_comment = None
 
@@ -276,9 +260,6 @@ class Csv(Basic):
     from the typical default for `astropy.io.ascii` in which missing values are
     indicated by ``--``.
 
-    By default leading or trailing whitespace in column names is stripped. If
-    you pass ``strip_column_names=False`` then this is disabled.
-
     Since the `CSV format <https://tools.ietf.org/html/rfc4180>`_ does not
     formally support comments, any comments defined for the table via
     ``tbl.meta['comments']`` are ignored by default. If you would still like to
@@ -292,20 +273,14 @@ class Csv(Basic):
       2,38.12321,-88.1321,2.2,17.0
 
     """
-
-    _format_name = "csv"
-    _io_registry_format_aliases = ["csv"]
+    _format_name = 'csv'
+    _io_registry_format_aliases = ['csv']
     _io_registry_can_write = True
-    _io_registry_suffix = ".csv"
-    _description = "Comma-separated-values"
+    _io_registry_suffix = '.csv'
+    _description = 'Comma-separated-values'
 
     header_class = CsvHeader
     data_class = CsvData
-
-    def __init__(self, *, strip_column_names=True):
-        super().__init__()
-        if not strip_column_names:
-            self.header.splitter.process_val = None
 
     def inconsistent_handler(self, str_vals, ncols):
         """
@@ -328,17 +303,17 @@ class Csv(Basic):
             List of strings to be parsed into data entries in the output table.
         """
         if len(str_vals) < ncols:
-            str_vals.extend((ncols - len(str_vals)) * [""])
+            str_vals.extend((ncols - len(str_vals)) * [''])
 
         return str_vals
 
 
 class RdbHeader(TabHeader):
     """
-    Header for RDB tables.
+    Header for RDB tables
     """
-
-    col_type_map = {"n": core.NumType, "s": core.StrType}
+    col_type_map = {'n': core.NumType,
+                    's': core.StrType}
 
     def get_type_map_key(self, col):
         return col.raw_type[-1]
@@ -362,21 +337,19 @@ class RdbHeader(TabHeader):
         None
 
         """
-        header_lines = self.process_lines(lines)  # this is a generator
+        header_lines = self.process_lines(lines)   # this is a generator
         header_vals_list = [hl for _, hl in zip(range(2), self.splitter(header_lines))]
         if len(header_vals_list) != 2:
-            raise ValueError("RDB header requires 2 lines")
+            raise ValueError('RDB header requires 2 lines')
         self.names, raw_types = header_vals_list
 
         if len(self.names) != len(raw_types):
             raise core.InconsistentTableError(
-                "RDB header mismatch between number of column names and column types."
-            )
+                'RDB header mismatch between number of column names and column types.')
 
-        if any(not re.match(r"\d*(N|S)$", x, re.IGNORECASE) for x in raw_types):
+        if any(not re.match(r'\d*(N|S)$', x, re.IGNORECASE) for x in raw_types):
             raise core.InconsistentTableError(
-                f"RDB types definitions do not all match [num](N|S): {raw_types}"
-            )
+                f'RDB types definitions do not all match [num](N|S): {raw_types}')
 
         self._set_cols_from_names()
         for col, raw_type in zip(self.cols, raw_types):
@@ -388,7 +361,7 @@ class RdbHeader(TabHeader):
         rdb_types = []
         for col in self.cols:
             # Check if dtype.kind is string or unicode.  See help(np.core.numerictypes)
-            rdb_type = "S" if col.info.dtype.kind in ("S", "U") else "N"
+            rdb_type = 'S' if col.info.dtype.kind in ('S', 'U') else 'N'
             rdb_types.append(rdb_type)
 
         lines.append(self.splitter.join(rdb_types))
@@ -398,44 +371,26 @@ class RdbData(TabData):
     """
     Data reader for RDB data. Starts reading at line 2.
     """
-
     start_line = 2
 
 
 class Rdb(Tab):
-    """Tab-delimited table with a column name row and a type definition row.
+    """Tab-separated file with an extra line after the column definition line that
+    specifies either numeric (N) or string (S) data.
 
-    The ``rdb`` format is a legacy format that was originally created in 1991 as the
-    basis for a suite of Unix command-line relational database utilities.
+    See: https://www.drdobbs.com/rdb-a-unix-command-line-database/199101326
 
-    The ``rdb`` format is defined as follows:
+    Example::
 
-    - The table text starts with zero or more comment lines that begin with ``#``.
-    - Comments are allowed only at the beginning of the table.
-    - First row after the (optional) comments specifies the column names.
-    - Second row after the comments specifies the data types:
+      col1 <tab> col2 <tab> col3
+      N <tab> S <tab> N
+      1 <tab> 2 <tab> 5
 
-      - Data type can be either ``S`` for string or ``N`` for numeric (case-insensitive).
-      - Data type specifier can optionally be preceded with an integer to indicate the
-        width when printing the table, but the ``astropy`` reader ignores it.
-    - Subsequent rows contain the data values.
-    - All row entries in the header and data are separated by a tab character.
-
-    Example (where the added spaces are for visual clarity)::
-
-        # Comment line
-        # -----------------
-        name <tab> age <tab> eye-color
-        6S <tab> 5N <tab> S
-        Bob  <tab> 45 <tab> blue
-        Mary <tab> 32 <tab> brown
-        Jill <tab> 80 <tab> hazel
     """
-
-    _format_name = "rdb"
-    _io_registry_format_aliases = ["rdb"]
-    _io_registry_suffix = ".rdb"
-    _description = "Tab-separated with a type definition header line"
+    _format_name = 'rdb'
+    _io_registry_format_aliases = ['rdb']
+    _io_registry_suffix = '.rdb'
+    _description = 'Tab-separated with a type definition header line'
 
     header_class = RdbHeader
     data_class = RdbData

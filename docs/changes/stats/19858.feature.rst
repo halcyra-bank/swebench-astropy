@@ -1,1 +1,0 @@
-``Masked`` instances can now be used in sigma clipping.

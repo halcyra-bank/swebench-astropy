@@ -4,11 +4,12 @@ import copy
 
 import pytest
 
-import astropy.units as u
 from astropy.constants import Constant
+from astropy.units import Quantity as Q
 
 
 def test_c():
+
     from astropy.constants import c
 
     # c is an exactly defined constant, so it shouldn't be changing
@@ -24,6 +25,7 @@ def test_c():
 
 
 def test_h():
+
     from astropy.constants import h
 
     # check that the value is fairly close to what it should be (not exactly
@@ -45,28 +47,25 @@ def test_e():
     from astropy.constants import e
 
     # A test quantity
-    E = u.Quantity(100, "V/m")
+    E = Q(100, 'V/m')
 
     # Without specifying a system e should not combine with other quantities
-    with pytest.raises(TypeError):
-        e * E
+    pytest.raises(TypeError, lambda: e * E)
     # Try it again (as regression test on a minor issue mentioned in #745 where
     # repeated attempts to use e in an expression resulted in UnboundLocalError
     # instead of TypeError)
-    with pytest.raises(TypeError):
-        e * E
+    pytest.raises(TypeError, lambda: e * E)
 
     # e.cgs is too ambiguous and should not work at all
-    with pytest.raises(TypeError):
-        e.cgs * E
+    pytest.raises(TypeError, lambda: e.cgs * E)
 
-    assert isinstance(e.si, u.Quantity)
-    assert isinstance(e.gauss, u.Quantity)
-    assert isinstance(e.esu, u.Quantity)
+    assert isinstance(e.si, Q)
+    assert isinstance(e.gauss, Q)
+    assert isinstance(e.esu, Q)
 
-    assert e.si * E == u.Quantity(100, "eV/m")
-    assert e.gauss * E == u.Quantity(e.gauss.value * E.value, "Fr V/m")
-    assert e.esu * E == u.Quantity(e.esu.value * E.value, "Fr V/m")
+    assert e.si * E == Q(100, 'eV/m')
+    assert e.gauss * E == Q(e.gauss.value * E.value, 'Fr V/m')
+    assert e.esu * E == Q(e.esu.value * E.value, 'Fr V/m')
 
 
 def test_g0():
@@ -85,7 +84,7 @@ def test_g0():
     assert g0.unit
 
     # Check that its unit have the correct physical type
-    assert g0.unit.physical_type == "acceleration"
+    assert g0.unit.physical_type == 'acceleration'
 
 
 def test_b_wien():
@@ -95,17 +94,17 @@ def test_b_wien():
     """
     from astropy import units as u
     from astropy.constants import b_wien
-
     t = 5778 * u.K
     w = (b_wien / t).to(u.nm)
     assert round(w.value) == 502
 
 
 def test_unit():
+
     from astropy import constants as const
     from astropy import units as u
 
-    for val in vars(const).values():
+    for key, val in vars(const).items():
         if isinstance(val, Constant):
             # Getting the unit forces the unit parser to run.  Confirm
             # that none of the constants defined in astropy have
@@ -115,7 +114,6 @@ def test_unit():
 
 def test_copy():
     from astropy import constants as const
-
     cc = copy.deepcopy(const.c)
     assert cc == const.c
 
@@ -126,7 +124,6 @@ def test_copy():
 def test_view():
     """Check that Constant and Quantity views can be taken (#3537, #3538)."""
     from astropy.constants import c
-
     c2 = c.view(Constant)
     assert c2 == c
     assert c2.value == c.value
@@ -136,19 +133,19 @@ def test_view():
     assert c2.reference == c.reference
     assert c2.unit == c.unit
 
-    q1 = c.view(u.Quantity)
+    q1 = c.view(Q)
     assert q1 == c
     assert q1.value == c.value
-    assert type(q1) is u.Quantity
-    assert not hasattr(q1, "reference")
+    assert type(q1) is Q
+    assert not hasattr(q1, 'reference')
 
-    q2 = u.Quantity(c)
+    q2 = Q(c)
     assert q2 == c
     assert q2.value == c.value
-    assert type(q2) is u.Quantity
-    assert not hasattr(q2, "reference")
+    assert type(q2) is Q
+    assert not hasattr(q2, 'reference')
 
-    c3 = u.Quantity(c, subok=True)
+    c3 = Q(c, subok=True)
     assert c3 == c
     assert c3.value == c.value
     # make sure it has the necessary attributes and they're not blank
@@ -157,5 +154,5 @@ def test_view():
     assert c3.reference == c.reference
     assert c3.unit == c.unit
 
-    c4 = u.Quantity(c, subok=True, copy=False)
+    c4 = Q(c, subok=True, copy=False)
     assert c4 is c

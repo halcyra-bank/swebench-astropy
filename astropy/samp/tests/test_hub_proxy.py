@@ -1,26 +1,25 @@
-import platform
-
-import pytest
+from astropy.samp.hub_proxy import SAMPHubProxy
+from astropy.samp.hub import SAMPHubServer
 
 from astropy.samp import conf
-from astropy.samp.hub import SAMPHubServer
-from astropy.samp.hub_proxy import SAMPHubProxy
 
 
 def setup_module(module):
     conf.use_internet = False
 
 
-@pytest.mark.skipif(platform.system() == "Darwin", reason="Takes too long on OSX")
 class TestHubProxy:
+
     def setup_method(self, method):
-        self.hub = SAMPHubServer(web_profile=False, mode="multiple", pool_size=1)
+
+        self.hub = SAMPHubServer(web_profile=False, mode='multiple', pool_size=1)
         self.hub.start()
 
         self.proxy = SAMPHubProxy()
         self.proxy.connect(hub=self.hub, pool_size=1)
 
     def teardown_method(self, method):
+
         if self.proxy.is_connected:
             self.proxy.disconnect()
 
@@ -37,12 +36,12 @@ class TestHubProxy:
 
     def test_registration(self):
         result = self.proxy.register(self.proxy.lockfile["samp.secret"])
-        self.proxy.unregister(result["samp.private-key"])
+        self.proxy.unregister(result['samp.private-key'])
 
 
-@pytest.mark.skipif(platform.system() == "Darwin", reason="Takes too long on OSX")
-def test_custom_lockfile(tmp_path):
-    lockfile = str(tmp_path / ".samptest")
+def test_custom_lockfile(tmpdir):
+
+    lockfile = tmpdir.join('.samptest').realpath().strpath
 
     hub = SAMPHubServer(web_profile=False, lockfile=lockfile, pool_size=1)
     hub.start()

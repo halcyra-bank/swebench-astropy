@@ -5,14 +5,14 @@
 Optimization algorithms used in `~astropy.modeling.fitting`.
 """
 
+import abc
 import warnings
-from abc import ABC, abstractmethod
 
 import numpy as np
 
 from astropy.utils.exceptions import AstropyUserWarning
 
-__all__ = ["SLSQP", "Optimization", "Simplex"]
+__all__ = ["Optimization", "SLSQP", "Simplex"]
 
 # Maximum number of iterations
 DEFAULT_MAXITER = 100
@@ -23,10 +23,10 @@ DEFAULT_EPS = np.sqrt(np.finfo(float).eps)
 # Default requested accuracy
 DEFAULT_ACC = 1e-07
 
-DEFAULT_BOUNDS = (-(10**12), 10**12)
+DEFAULT_BOUNDS = (-10 ** 12, 10 ** 12)
 
 
-class Optimization(ABC):
+class Optimization(metaclass=abc.ABCMeta):
     """
     Base class for optimizers.
 
@@ -45,10 +45,7 @@ class Optimization(ABC):
 
     supported_constraints = []
 
-    @abstractmethod
-    def __init__(self) -> None: ...
-
-    def _init_opt_method(self, opt_method):
+    def __init__(self, opt_method):
         self._opt_method = opt_method
         self._maxiter = DEFAULT_MAXITER
         self._eps = DEFAULT_EPS
@@ -56,32 +53,32 @@ class Optimization(ABC):
 
     @property
     def maxiter(self):
-        """Maximum number of iterations."""
+        """Maximum number of iterations"""
         return self._maxiter
 
     @maxiter.setter
     def maxiter(self, val):
-        """Set maxiter."""
+        """Set maxiter"""
         self._maxiter = val
 
     @property
     def eps(self):
-        """Step for the forward difference approximation of the Jacobian."""
+        """Step for the forward difference approximation of the Jacobian"""
         return self._eps
 
     @eps.setter
     def eps(self, val):
-        """Set eps value."""
+        """Set eps value"""
         self._eps = val
 
     @property
     def acc(self):
-        """Requested accuracy."""
+        """Requested accuracy"""
         return self._acc
 
     @acc.setter
     def acc(self, val):
-        """Set accuracy."""
+        """Set accuracy"""
         self._acc = val
 
     def __repr__(self):
@@ -90,10 +87,10 @@ class Optimization(ABC):
 
     @property
     def opt_method(self):
-        """Return the optimization method."""
+        """ Return the optimization method."""
         return self._opt_method
 
-    @abstractmethod
+    @abc.abstractmethod
     def __call__(self):
         raise NotImplementedError("Subclasses should implement this method")
 
@@ -110,18 +107,16 @@ class SLSQP(Optimization):
     ----------
     .. [1] http://www.netlib.org/toms/733
     """
-
-    supported_constraints = ["bounds", "eqcons", "ineqcons", "fixed", "tied"]
+    supported_constraints = ['bounds', 'eqcons', 'ineqcons', 'fixed', 'tied']
 
     def __init__(self):
         from scipy.optimize import fmin_slsqp
-
-        self._init_opt_method(fmin_slsqp)
+        super().__init__(fmin_slsqp)
         self.fit_info = {
-            "final_func_val": None,
-            "numiter": None,
-            "exit_mode": None,
-            "message": None,
+            'final_func_val': None,
+            'numiter': None,
+            'exit_mode': None,
+            'message': None
         }
 
     def __call__(self, objfunc, initval, fargs, **kwargs):
@@ -140,14 +135,14 @@ class SLSQP(Optimization):
             other keyword arguments to be passed to the solver
 
         """
-        kwargs["iter"] = kwargs.pop("maxiter", self._maxiter)
+        kwargs['iter'] = kwargs.pop('maxiter', self._maxiter)
 
-        if "epsilon" not in kwargs:
-            kwargs["epsilon"] = self._eps
-        if "acc" not in kwargs:
-            kwargs["acc"] = self._acc
+        if 'epsilon' not in kwargs:
+            kwargs['epsilon'] = self._eps
+        if 'acc' not in kwargs:
+            kwargs['acc'] = self._acc
         # Get the verbosity level
-        disp = kwargs.pop("verblevel", None)
+        disp = kwargs.pop('verblevel', None)
 
         # set the values of constraints to match the requirements of fmin_slsqp
         model = fargs[0]
@@ -164,28 +159,19 @@ class SLSQP(Optimization):
         eqcons = np.array(model.eqcons)
         ineqcons = np.array(model.ineqcons)
         fitparams, final_func_val, numiter, exit_mode, mess = self.opt_method(
-            objfunc,
-            initval,
-            args=fargs,
-            full_output=True,
-            disp=disp,
-            bounds=bounds,
-            eqcons=eqcons,
-            ieqcons=ineqcons,
-            **kwargs,
-        )
+            objfunc, initval, args=fargs, full_output=True, disp=disp,
+            bounds=bounds, eqcons=eqcons, ieqcons=ineqcons,
+            **kwargs)
 
-        self.fit_info["final_func_val"] = final_func_val
-        self.fit_info["numiter"] = numiter
-        self.fit_info["exit_mode"] = exit_mode
-        self.fit_info["message"] = mess
+        self.fit_info['final_func_val'] = final_func_val
+        self.fit_info['numiter'] = numiter
+        self.fit_info['exit_mode'] = exit_mode
+        self.fit_info['message'] = mess
 
         if exit_mode != 0:
-            warnings.warn(
-                "The fit may be unsuccessful; check "
-                "fit_info['message'] for more information.",
-                AstropyUserWarning,
-            )
+            warnings.warn("The fit may be unsuccessful; check "
+                          "fit_info['message'] for more information.",
+                          AstropyUserWarning)
 
         return fitparams, self.fit_info
 
@@ -203,17 +189,16 @@ class Simplex(Optimization):
        minimization", The Computer Journal, 7, pp. 308-313
     """
 
-    supported_constraints = ["bounds", "fixed", "tied"]
+    supported_constraints = ['bounds', 'fixed', 'tied']
 
     def __init__(self):
         from scipy.optimize import fmin as simplex
-
-        self._init_opt_method(simplex)
+        super().__init__(simplex)
         self.fit_info = {
-            "final_func_val": None,
-            "numiter": None,
-            "exit_mode": None,
-            "num_function_calls": None,
+            'final_func_val': None,
+            'numiter': None,
+            'exit_mode': None,
+            'num_function_calls': None
         }
 
     def __call__(self, objfunc, initval, fargs, **kwargs):
@@ -232,39 +217,30 @@ class Simplex(Optimization):
             other keyword arguments to be passed to the solver
 
         """
-        if "maxiter" not in kwargs:
-            kwargs["maxiter"] = self._maxiter
-        if "acc" in kwargs:
-            self._acc = kwargs["acc"]
-            kwargs.pop("acc")
-        if "xtol" in kwargs:
-            self._acc = kwargs["xtol"]
-            kwargs.pop("xtol")
+        if 'maxiter' not in kwargs:
+            kwargs['maxiter'] = self._maxiter
+        if 'acc' in kwargs:
+            self._acc = kwargs['acc']
+            kwargs.pop('acc')
+        if 'xtol' in kwargs:
+            self._acc = kwargs['xtol']
+            kwargs.pop('xtol')
         # Get the verbosity level
-        disp = kwargs.pop("verblevel", None)
+        disp = kwargs.pop('verblevel', None)
 
         fitparams, final_func_val, numiter, funcalls, exit_mode = self.opt_method(
-            objfunc,
-            initval,
-            args=fargs,
-            xtol=self._acc,
-            disp=disp,
-            full_output=True,
-            **kwargs,
-        )
-        self.fit_info["final_func_val"] = final_func_val
-        self.fit_info["numiter"] = numiter
-        self.fit_info["exit_mode"] = exit_mode
-        self.fit_info["num_function_calls"] = funcalls
-        if self.fit_info["exit_mode"] == 1:
-            warnings.warn(
-                "The fit may be unsuccessful; "
-                "Maximum number of function evaluations reached.",
-                AstropyUserWarning,
-            )
-        elif self.fit_info["exit_mode"] == 2:
-            warnings.warn(
-                "The fit may be unsuccessful; Maximum number of iterations reached.",
-                AstropyUserWarning,
-            )
+            objfunc, initval, args=fargs, xtol=self._acc, disp=disp,
+            full_output=True, **kwargs)
+        self.fit_info['final_func_val'] = final_func_val
+        self.fit_info['numiter'] = numiter
+        self.fit_info['exit_mode'] = exit_mode
+        self.fit_info['num_function_calls'] = funcalls
+        if self.fit_info['exit_mode'] == 1:
+            warnings.warn("The fit may be unsuccessful; "
+                          "Maximum number of function evaluations reached.",
+                          AstropyUserWarning)
+        if self.fit_info['exit_mode'] == 2:
+            warnings.warn("The fit may be unsuccessful; "
+                          "Maximum number of iterations reached.",
+                          AstropyUserWarning)
         return fitparams, self.fit_info

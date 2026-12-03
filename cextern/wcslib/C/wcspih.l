@@ -1,6 +1,6 @@
 /*============================================================================
-  WCSLIB 8.10 - an implementation of the FITS WCS standard.
-  Copyright (C) 1995-2026, Mark Calabretta
+  WCSLIB 7.11 - an implementation of the FITS WCS standard.
+  Copyright (C) 1995-2022, Mark Calabretta
 
   This file is part of WCSLIB.
 
@@ -18,8 +18,8 @@
   along with WCSLIB.  If not, see http://www.gnu.org/licenses.
 
   Author: Mark Calabretta, Australia Telescope National Facility, CSIRO.
-  http://www.atnf.csiro.au/computing/software/wcs
-  $Id: wcspih.l,v 8.10 2026/09/27 05:44:33 mcalabre Exp $
+  http://www.atnf.csiro.au/people/Mark.Calabretta
+  $Id: wcspih.l,v 7.11 2022/04/26 06:13:52 mcalabre Exp $
 *=============================================================================
 *
 * wcspih.l is a Flex description file containing the definition of a lexical
@@ -1091,60 +1091,6 @@ static int wcspih_timepixr(double timepixr);
 	  BEGIN(CCCCCCCC);
 	}
 
-^A_RADIUS {
-	  valtype = FLOAT;
-	  auxprm  = 1;
-	  vptr    = &(auxtem.a_radius);
-	
-	  keyname = "A_RADIUS";
-	  BEGIN(CCCCCCCC);
-	}
-
-^B_RADIUS {
-	  valtype = FLOAT;
-	  auxprm  = 1;
-	  vptr    = &(auxtem.b_radius);
-	
-	  keyname = "B_RADIUS";
-	  BEGIN(CCCCCCCC);
-	}
-
-^C_RADIUS {
-	  valtype = FLOAT;
-	  auxprm  = 1;
-	  vptr    = &(auxtem.c_radius);
-	
-	  keyname = "C_RADIUS";
-	  BEGIN(CCCCCCCC);
-	}
-
-^BLON_OBS {
-	  valtype = FLOAT;
-	  auxprm  = 1;
-	  vptr    = &(auxtem.blon_obs);
-	
-	  keyname = "BLON_OBS";
-	  BEGIN(CCCCCCCC);
-	}
-
-^BLAT_OBS {
-	  valtype = FLOAT;
-	  auxprm  = 1;
-	  vptr    = &(auxtem.blat_obs);
-	
-	  keyname = "BLAT_OBS";
-	  BEGIN(CCCCCCCC);
-	}
-
-^BDIS_OBS {
-	  valtype = FLOAT;
-	  auxprm  = 1;
-	  vptr    = &(auxtem.bdis_obs);
-	
-	  keyname = "BDIS_OBS";
-	  BEGIN(CCCCCCCC);
-	}
-
 ^CPDIS	{
 	  valtype = STRING;
 	  distype = PRIOR;
@@ -1592,7 +1538,7 @@ static int wcspih_timepixr(double timepixr);
 	  if (relax & WCSHDR_reject) {
 	    // Looks too much like a FITS WCS keyword not to flag it.
 	    errmsg = errtxt;
-	    snprintf(errmsg, 80, "keyword looks very much like %s but isn't",
+	    sprintf(errmsg, "keyword looks very much like %s but isn't",
 	      keyname);
 	    BEGIN(ERROR);
 	
@@ -1675,8 +1621,8 @@ static int wcspih_timepixr(double timepixr);
 <CCi_ja>{Z2}-{Z3} |
 <CCi_ja>{Z1}-{Z4} {
 	  errmsg = errtxt;
-	  snprintf(errmsg, 80,
-	    "%s keyword must use an underscore, not a dash", keyname);
+	  sprintf(errmsg, "%s keyword must use an underscore, not a dash",
+	    keyname);
 	  BEGIN(ERROR);
 	}
 
@@ -1690,7 +1636,7 @@ static int wcspih_timepixr(double timepixr);
 	
 	  } else if (relax & WCSHDR_reject) {
 	    errmsg = errtxt;
-	    snprintf(errmsg, 80,
+	    sprintf(errmsg,
 	      "this form of the %s keyword is deprecated, use %s",
 	      keyname, keyname);
 	    BEGIN(ERROR);
@@ -1721,8 +1667,8 @@ static int wcspih_timepixr(double timepixr);
 	  if (relax & WCSHDR_reject) {
 	    // Looks too much like a FITS WCS keyword not to flag it.
 	    errmsg = errtxt;
-	    snprintf(errmsg, 80, "invalid alternate code, keyword resembles "
-	      "%s but isn't", keyname);
+	    sprintf(errmsg, "invalid alternate code, keyword resembles %s "
+	      "but isn't", keyname);
 	    BEGIN(ERROR);
 	
 	  } else {
@@ -1803,8 +1749,8 @@ static int wcspih_timepixr(double timepixr);
 <CCi_ma>{Z2}-{Z3} |
 <CCi_ma>{Z1}-{Z4} {
 	  errmsg = errtxt;
-	  snprintf(errmsg, 80,
-	    "%s keyword must use an underscore, not a dash", keyname);
+	  sprintf(errmsg, "%s keyword must use an underscore, not a dash",
+	    keyname);
 	  BEGIN(ERROR);
 	}
 
@@ -1955,7 +1901,7 @@ static int wcspih_timepixr(double timepixr);
 	      BEGIN(RECORD_VAL);
 	    } else {
 	      errmsg = errtxt;
-	      snprintf(errmsg, 80, "internal parser ERROR, bad data type: %d",
+	      sprintf(errmsg, "internal parser ERROR, bad data type: %d",
 	        valtype);
 	      BEGIN(ERROR);
 	    }
@@ -2028,21 +1974,8 @@ static int wcspih_timepixr(double timepixr);
 	    BEGIN(COMMENT);
 	
 	  } else {
-	    strtmp[0] = '\0';
-	    int nch = yyleng - 2;
-	    if (0 < nch && nch < 80) {
-	      // Copy the keyvalue minus the quotes.
-	      strncpy(strtmp, yytext+1, nch);
-	      strtmp[nch] = '\0';
-	
-	      // Strip off trailing blanks.
-	      for (int jx = nch-1; jx >= 0; jx--) {
-	        if (strtmp[jx] != ' ') {
-	          break;
-	        }
-	        strtmp[jx] = '\0';
-	      }
-	    }
+	    // Read the keyvalue.
+	    strcpy(strtmp, yytext+1);
 	
 	    // Squeeze out repeated quotes.
 	    int ix = 0;
@@ -2052,6 +1985,7 @@ static int wcspih_timepixr(double timepixr);
 	      }
 	
 	      if (strtmp[jx] == '\0') {
+	        if (ix) strtmp[ix-1] = '\0';
 	        break;
 	      } else if (strtmp[jx] == '\'' && strtmp[jx+1] == '\'') {
 	        jx++;
@@ -2086,8 +2020,7 @@ static int wcspih_timepixr(double timepixr);
 	}
 
 <RECFIELD>{FIELD} {
-	  strncpy(strtmp, yytext, 72);
-	  strtmp[72] = '\0';
+	  strcpy(strtmp, yytext);
 	  BEGIN(RECCOLON);
 	}
 
@@ -2152,9 +2085,9 @@ static int wcspih_timepixr(double timepixr);
 	
 	          // SIP doesn't have alternates.
 		  char keyword[16];
-	          snprintf(keyword, 16, "DP%d", i);
-	          snprintf(strtmp, 80, "SIP.%s.%d_%d",
-	                  (sipflag==2)?"FWD":"REV", p, q);
+	          sprintf(keyword, "DP%d", i);
+	          sprintf(strtmp, "SIP.%s.%d_%d", (sipflag==2)?"FWD":"REV",
+	                  p, q);
 	          if (valtype == INTEGER) {
 	            dpfill(disp->dp+ipx, keyword, strtmp, i, 0, inttmp, 0.0);
 	          } else {
@@ -2169,7 +2102,7 @@ static int wcspih_timepixr(double timepixr);
 	
 	          } else if (dssflag == 2) {
 	            // Temporary parameter for DSS used by wcspih_final().
-	            strncpy((char *)vptr, strtmp, 8);
+	            strcpy((char *)vptr, strtmp);
 	
 	          } else {
 	            // Translate a DSS keyword into DQia.
@@ -2179,8 +2112,8 @@ static int wcspih_timepixr(double timepixr);
 	
 	              // DSS doesn't have alternates.
 		      char keyword[16];
-	              snprintf(keyword, 16, "DQ%d", i);
-	              snprintf(strtmp, 80, "DSS.AMD.%d", m);
+	              sprintf(keyword, "DQ%d", i);
+	              sprintf(strtmp, "DSS.AMD.%d", m);
 	              dpfill(disp->dp+ipx, keyword, strtmp, i, 1, 0, dbltmp);
 	
 	              // Also required by wcspih_final().
@@ -2192,7 +2125,7 @@ static int wcspih_timepixr(double timepixr);
 	
 	        } else if (watflag) {
 	          // String array for TNX and ZPX used by wcspih_final().
-	          strncpy((char *)vptr, strtmp, 68);
+	          strcpy((char *)vptr, strtmp);
 	
 	        } else {
 	          // An "ordinary" keyword.
@@ -2281,16 +2214,16 @@ static int wcspih_timepixr(double timepixr);
 	            }
 	
 	            char *cptr = (char *)wptr;
-	            strncpy(cptr, strtmp, 72);
+	            strcpy(cptr, strtmp);
 	
 	          } else if (valtype == RECORD) {
 	            int ipx = (disp->ndp)++;
 	
 		    char keyword[16];
 	            if (a == ' ') {
-	              snprintf(keyword, 16, "%.2s%d", keyname, i);
+	              sprintf(keyword, "%.2s%d", keyname, i);
 	            } else {
-	              snprintf(keyword, 16, "%.2s%d%c", keyname, i, a);
+	              sprintf(keyword, "%.2s%d%c", keyname, i, a);
 	            }
 	
 	            dpfill(disp->dp+ipx, keyword, strtmp, i, rectype, inttmp,
@@ -2642,7 +2575,7 @@ int wcspih_init1(
 
         // Record in wcsname whether this is a default description.
         if (defaults) {
-          strncpy(wcsp->wcsname, "DEFAULTS", 72);
+          strcpy(wcsp->wcsname, "DEFAULTS");
         }
 
         // Any additional auxiliary keywords present?
@@ -2694,8 +2627,8 @@ int wcspih_init1(
     // presence of keywords for either (not both together), as flagged by
     // distran, necessarily refers to the primary representation.
     if (distran == SIP) {
-      strncpy((*wcs)->lin.dispre->dtype[0], "SIP", 72);
-      strncpy((*wcs)->lin.dispre->dtype[1], "SIP", 72);
+      strcpy((*wcs)->lin.dispre->dtype[0], "SIP");
+      strcpy((*wcs)->lin.dispre->dtype[1], "SIP");
 
       // SIP doesn't have axis mapping.
       (*wcs)->lin.dispre->ndp = 6;
@@ -2703,8 +2636,8 @@ int wcspih_init1(
       dpfill((*wcs)->lin.dispre->dp+3, "DP2", "NAXES",  0, 0, 2, 0.0);
 
     } else if (distran == DSS) {
-      strncpy((*wcs)->lin.disseq->dtype[0], "DSS", 72);
-      strncpy((*wcs)->lin.disseq->dtype[1], "DSS", 72);
+      strcpy((*wcs)->lin.disseq->dtype[0], "DSS");
+      strcpy((*wcs)->lin.disseq->dtype[1], "DSS");
 
       // The Paper IV translation of DSS doesn't require an axis mapping.
       (*wcs)->lin.disseq->ndp = 2;
@@ -2887,10 +2820,10 @@ int wcspih_final(
     crval[1] =  dsstmp[10] + (dsstmp[11] + dsstmp[12]/60.0)/60.0;
     if (dsstmp[9] == -1.0) crval[1] *= -1.0;
 
-    strncpy(wcsp->ctype[0], "RA---TAN", 72);
-    strncpy(wcsp->ctype[1], "DEC--TAN", 72);
+    strcpy(wcsp->ctype[0], "RA---TAN");
+    strcpy(wcsp->ctype[1], "DEC--TAN");
 
-    snprintf(wcsp->wcsname, 72, "DSS PLATEID %.4s", (char *)(dsstmp+13));
+    sprintf(wcsp->wcsname, "DSS PLATEID %.4s", (char *)(dsstmp+13));
 
     // Erase the approximate WCS provided in modern DSS headers.
     wcsp->cd[0] = 0.0;
@@ -2912,9 +2845,9 @@ int wcspih_final(
       sscanf(wat[i], "wtype=%s", wtype);
 
       if (strcmp(wtype, "tnx") == 0) {
-        strncpy(disp->dtype[i], "WAT-TNX", 72);
+        strcpy(disp->dtype[i], "WAT-TNX");
       } else if (strcmp(wtype, "zpx") == 0) {
-        strncpy(disp->dtype[i], "WAT-ZPX", 72);
+        strcpy(disp->dtype[i], "WAT-ZPX");
       } else {
         // Could contain "tan" or something else to be ignored.
         lindist(2, &(wcsp->lin), 0x0, 0);
@@ -3027,23 +2960,23 @@ int wcspih_final(
       dpfill(disp->dp+(idp++), "DQ", "WAT.POLY", i+1, 0, wctrl[0], 0.0);
       if (wctrl[0] == 1) {
         // Chebyshev polynomial.
-        strncpy(wpoly, "CHBY", 12);
+        strcpy(wpoly, "CHBY");
       } else if (wctrl[0] == 2) {
         // Legendre polynomial.
-        strncpy(wpoly, "LEGR", 12);
+        strcpy(wpoly, "LEGR");
       } else if (wctrl[0] == 3) {
         // Polynomial is the sum of monomials.
-        strncpy(wpoly, "MONO", 12);
+        strcpy(wpoly, "MONO");
       } else {
         // Unknown code.
-        strncpy(wpoly, "UNKN", 12);
+        strcpy(wpoly, "UNKN");
       }
 
       // Read the scaling parameters.
       char field[40];
       for (int m = 0; m < 4; m++) {
         sscanf(wp, "%lf", &wval);
-        snprintf(field, 40, "WAT.%c%s", (m<2)?'X':'Y', (m%2)?"MAX":"MIN");
+        sprintf(field, "WAT.%c%s", (m<2)?'X':'Y', (m%2)?"MAX":"MIN");
         dpfill(disp->dp+(idp++), "DQ", field, i+1, 1, 0, wval);
 
         if ((wp = strchr(wp, ' ')) == 0x0) {
@@ -3064,7 +2997,7 @@ int wcspih_final(
           sscanf(wp, "%lf", &wval);
           if (wval == 0.0) continue;
 
-          snprintf(field, 40, "WAT.%s.%d_%d", wpoly, m, n);
+          sprintf(field, "WAT.%s.%d_%d", wpoly, m, n);
           dpfill(disp->dp+(idp++), "DQ", field, i+1, 1, 0, wval);
 
           if ((wp = strchr(wp, ' ')) == 0x0) {

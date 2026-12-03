@@ -1,8 +1,9 @@
+
 import numpy as np
 
 
 def design_matrix(t, frequency, dy=None, bias=True, nterms=1):
-    """Compute the Lomb-Scargle design matrix at the given frequency.
+    """Compute the Lomb-Scargle design matrix at the given frequency
 
     This is the matrix X such that the periodic model at the given frequency
     can be expressed :math:`\\hat{y} = X \\theta`.
@@ -10,15 +11,15 @@ def design_matrix(t, frequency, dy=None, bias=True, nterms=1):
     Parameters
     ----------
     t : array-like, shape=(n_times,)
-        Times at which to compute the design matrix.
+        times at which to compute the design matrix
     frequency : float
-        Frequency for the design matrix.
+        frequency for the design matrix
     dy : float or array-like, optional
-        Data uncertainties: should be broadcastable with `t`.
+        data uncertainties: should be broadcastable with `t`
     bias : bool (default=True)
-        If true, include a bias column in the matrix.
+        If true, include a bias column in the matrix
     nterms : int (default=1)
-        Number of Fourier terms to include in the model.
+        Number of Fourier terms to include in the model
 
     Returns
     -------
@@ -52,23 +53,24 @@ def design_matrix(t, frequency, dy=None, bias=True, nterms=1):
     return np.transpose(XT)
 
 
-def periodic_fit(t, y, dy, frequency, t_fit, center_data=True, fit_mean=True, nterms=1):  # ruff: ignore[PLR0917]
-    """Compute the Lomb-Scargle model fit at a given frequency.
+def periodic_fit(t, y, dy, frequency, t_fit,
+                 center_data=True, fit_mean=True, nterms=1):
+    """Compute the Lomb-Scargle model fit at a given frequency
 
     Parameters
     ----------
     t, y, dy : float or array-like
-        The times, observations, and uncertainties to fit.
+        The times, observations, and uncertainties to fit
     frequency : float
-        The frequency at which to compute the model.
+        The frequency at which to compute the model
     t_fit : float or array-like
-        The times at which the fit should be computed.
+        The times at which the fit should be computed
     center_data : bool (default=True)
-        If True, center the input data before applying the fit.
+        If True, center the input data before applying the fit
     fit_mean : bool (default=True)
-        If True, include the bias as part of the model.
+        If True, include the bias as part of the model
     nterms : int (default=1)
-        The number of Fourier terms to include in the fit.
+        The number of Fourier terms to include in the fit
 
     Returns
     -------
@@ -91,14 +93,15 @@ def periodic_fit(t, y, dy, frequency, t_fit, center_data=True, fit_mean=True, nt
         raise ValueError("frequency should be a scalar")
 
     if center_data:
-        w = dy**-2.0
+        w = dy ** -2.0
         y_mean = np.dot(y, w) / w.sum()
-        y = y - y_mean
+        y = (y - y_mean)
     else:
         y_mean = 0
 
     X = design_matrix(t, frequency, dy=dy, bias=fit_mean, nterms=nterms)
-    theta_MLE = np.linalg.solve(np.dot(X.T, X), np.dot(X.T, y / dy))
+    theta_MLE = np.linalg.solve(np.dot(X.T, X),
+                                np.dot(X.T, y / dy))
 
     X_fit = design_matrix(t_fit, frequency, bias=fit_mean, nterms=nterms)
 

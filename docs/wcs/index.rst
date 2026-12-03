@@ -22,7 +22,7 @@ For historical reasons and to support legacy software, `astropy.wcs` maintains
 two separate application interfaces. The ``High-Level API`` should be used by
 most applications. It abstracts out the underlying object and works transparently
 with other packages which support the
-`Common Python Interface for WCS <https://zenodo.org/records/11566733>`_,
+`Common Python Interface for WCS <https://zenodo.org/record/1188875#.XnpOtJNKjyI>`_,
 allowing for a more flexible approach to the problem and avoiding the `limitations
 of the FITS WCS standard <https://ui.adsabs.harvard.edu/abs/2015A%26C....12..133T/abstract>`_.
 
@@ -112,9 +112,11 @@ Examples creating a WCS programmatically
 
    Example of Imaging WCS <example_create_imaging.rst>
    Example of Cube WCS <example_cube_wcs.rst>
-   Example of a Planetary WCS <creating_planetary_wcs.rst>
    Loading From a FITS File <loading_from_fits.rst>
-   Creating a celestial WCS from a coordinate <skycoord_to_celestial_wcs.rst>
+
+.. _wcslint:
+
+
 
 WCS Tools
 =========
@@ -153,7 +155,7 @@ Reference/API
 =============
 
 .. toctree::
-   :maxdepth: 2
+   :maxdepth: 1
 
    reference_api
 
@@ -167,4 +169,5 @@ See Also
 Acknowledgments and Licenses
 ============================
 
-`wcslib`_ is licenced under the GNU Lesser General Public License.
+`wcslib`_ is licenced under the `GNU Lesser General Public License
+<http://www.gnu.org/licenses/lgpl.html>`_.

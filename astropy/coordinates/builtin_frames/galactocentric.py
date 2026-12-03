@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
 import copy
@@ -7,34 +8,30 @@ from types import MappingProxyType
 import numpy as np
 
 from astropy import units as u
-from astropy.coordinates import representation as r
-from astropy.coordinates.angles import Angle
-from astropy.coordinates.attributes import (
-    CartesianRepresentationAttribute,
-    CoordinateAttribute,
-    QuantityAttribute,
-)
-from astropy.coordinates.baseframe import (
-    BaseCoordinateFrame,
-    base_doc,
-    frame_transform_graph,
-)
-from astropy.coordinates.errors import ConvertError
-from astropy.coordinates.matrix_utilities import matrix_transpose, rotation_matrix
-from astropy.coordinates.transformations import AffineTransform
-from astropy.utils.decorators import classproperty, format_doc
 from astropy.utils.state import ScienceState
+from astropy.utils.decorators import format_doc, classproperty, deprecated
+from astropy.coordinates.angles import Angle
+from astropy.coordinates.matrix_utilities import rotation_matrix, matrix_product, matrix_transpose
+from astropy.coordinates import representation as r
+from astropy.coordinates.baseframe import (BaseCoordinateFrame,
+                                           frame_transform_graph,
+                                           base_doc)
+from astropy.coordinates.attributes import (CoordinateAttribute,
+                                            QuantityAttribute,
+                                            DifferentialAttribute)
+from astropy.coordinates.transformations import AffineTransform
+from astropy.coordinates.errors import ConvertError
 
 from .icrs import ICRS
 
-__all__ = ["Galactocentric"]
+__all__ = ['Galactocentric']
 
 
 # Measured by minimizing the difference between a plane of coordinates along
 #   l=0, b=[-90,90] and the Galactocentric x-z plane
 # This is not used directly, but accessed via `get_roll0`.  We define it here to
 # prevent having to create new Angle objects every time `get_roll0` is called.
-_ROLL0 = Angle(58.5986320306 * u.degree)
+_ROLL0 = Angle(58.5986320306*u.degree)
 
 
 class _StateProxy(MappingView):
@@ -57,15 +54,14 @@ class _StateProxy(MappingView):
 
 
 class galactocentric_frame_defaults(ScienceState):
-    """Global setting of default values for the frame attributes in the `~astropy.coordinates.Galactocentric` frame.
-
-    These constants may be updated in future versions of ``astropy``. Note
-    that when using `~astropy.coordinates.Galactocentric`, changing values
-    here will not affect any attributes that are set explicitly by passing
-    values in to the `~astropy.coordinates.Galactocentric`
-    initializer. Modifying these defaults will only affect the frame attribute
-    values when using the frame as, e.g., ``Galactocentric`` or
-    ``Galactocentric()`` with no explicit arguments.
+    """This class controls the global setting of default values for the frame
+    attributes in the `~astropy.coordinates.Galactocentric` frame, which may be
+    updated in future versions of ``astropy``. Note that when using
+    `~astropy.coordinates.Galactocentric`, changing values here will not affect
+    any attributes that are set explicitly by passing values in to the
+    `~astropy.coordinates.Galactocentric` initializer. Modifying these defaults
+    will only affect the frame attribute values when using the frame as, e.g.,
+    ``Galactocentric`` or ``Galactocentric()`` with no explicit arguments.
 
     This class controls the parameter settings by specifying a string name,
     with the following pre-specified options:
@@ -89,8 +85,8 @@ class galactocentric_frame_defaults(ScienceState):
     parameter uncertainties.
 
     The preferred method for getting a parameter set and metadata, by name, is
-    :meth:`~astropy.coordinates.galactocentric_frame_defaults.get_from_registry`
-    since it ensures the immutability of the registry.
+    :meth:`~galactocentric_frame_defaults.get_from_registry` since
+    it ensures the immutability of the registry.
 
     See :ref:`astropy:astropy-coordinates-galactocentric-defaults` for more
     information.
@@ -147,10 +143,10 @@ class galactocentric_frame_defaults(ScienceState):
 
     """
 
-    _latest_value = "v4.0"
+    _latest_value = 'v4.0'
     _value = None
     _references = None
-    _state = {}  # all other data
+    _state = dict()  # all other data
 
     # Note: _StateProxy() produces read-only view of enclosed mapping.
     _registry = {
@@ -161,7 +157,7 @@ class galactocentric_frame_defaults(ScienceState):
                         ra=266.4051 * u.degree, dec=-28.936175 * u.degree
                     ),
                     "galcen_distance": 8.122 * u.kpc,
-                    "galcen_v_sun": r.CartesianRepresentation(
+                    "galcen_v_sun": r.CartesianDifferential(
                         [12.9, 245.6, 7.78] * (u.km / u.s)
                     ),
                     "z_sun": 20.8 * u.pc,
@@ -170,12 +166,8 @@ class galactocentric_frame_defaults(ScienceState):
             ),
             "references": _StateProxy(
                 {
-                    "galcen_coord": (
-                        "https://ui.adsabs.harvard.edu/abs/2004ApJ...616..872R"
-                    ),
-                    "galcen_distance": (
-                        "https://ui.adsabs.harvard.edu/abs/2018A%26A...615L..15G"
-                    ),
+                    "galcen_coord": "https://ui.adsabs.harvard.edu/abs/2004ApJ...616..872R",
+                    "galcen_distance": "https://ui.adsabs.harvard.edu/abs/2018A%26A...615L..15G",
                     "galcen_v_sun": [
                         "https://ui.adsabs.harvard.edu/abs/2018RNAAS...2..210D",
                         "https://ui.adsabs.harvard.edu/abs/2018A%26A...615L..15G",
@@ -193,7 +185,7 @@ class galactocentric_frame_defaults(ScienceState):
                         ra=266.4051 * u.degree, dec=-28.936175 * u.degree
                     ),
                     "galcen_distance": 8.3 * u.kpc,
-                    "galcen_v_sun": r.CartesianRepresentation(
+                    "galcen_v_sun": r.CartesianDifferential(
                         [11.1, 220 + 12.24, 7.25] * (u.km / u.s)
                     ),
                     "z_sun": 27.0 * u.pc,
@@ -202,12 +194,8 @@ class galactocentric_frame_defaults(ScienceState):
             ),
             "references": _StateProxy(
                 {
-                    "galcen_coord": (
-                        "https://ui.adsabs.harvard.edu/abs/2004ApJ...616..872R"
-                    ),
-                    "galcen_distance": (
-                        "https://ui.adsabs.harvard.edu/#abs/2009ApJ...692.1075G"
-                    ),
+                    "galcen_coord": "https://ui.adsabs.harvard.edu/abs/2004ApJ...616..872R",
+                    "galcen_distance": "https://ui.adsabs.harvard.edu/#abs/2009ApJ...692.1075G",
                     "galcen_v_sun": [
                         "https://ui.adsabs.harvard.edu/#abs/2010MNRAS.403.1829S",
                         "https://ui.adsabs.harvard.edu/#abs/2015ApJS..216...29B",
@@ -228,7 +216,7 @@ class galactocentric_frame_defaults(ScienceState):
         return cls._references
 
     @classmethod
-    def get_from_registry(cls, name: str) -> dict[str, dict]:
+    def get_from_registry(cls, name: str):
         """
         Return Galactocentric solar parameters and metadata given string names
         for the parameter sets. This method ensures the returned state is a
@@ -255,14 +243,37 @@ class galactocentric_frame_defaults(ScienceState):
         """
         # Resolve the meaning of 'latest': latest parameter set is from v4.0
         # - update this as newer parameter choices are added
-        if name == "latest":
+        if name == 'latest':
             name = cls._latest_value
 
         # Get the state from the registry.
         # Copy to ensure registry is immutable to modifications of "_value".
         # Raises KeyError if `name` is invalid string input to registry
         # to retrieve solar parameters for Galactocentric frame.
-        return copy.deepcopy(cls._registry[name])  # ensure mutable
+        state = copy.deepcopy(cls._registry[name])  # ensure mutable
+
+        return state
+
+    @deprecated("v4.2", alternative="`get_from_registry`")
+    @classmethod
+    def get_solar_params_from_string(cls, arg):
+        """
+        Return Galactocentric solar parameters given string names
+        for the parameter sets.
+
+        Returns
+        -------
+        parameters : dict
+            Copy of Galactocentric solar parameters from registry
+
+        Raises
+        ------
+        KeyError
+            If invalid string input to registry
+            to retrieve solar parameters for Galactocentric frame.
+
+        """
+        return cls.get_from_registry(arg)["parameters"]
 
     @classmethod
     def validate(cls, value):
@@ -280,24 +291,23 @@ class galactocentric_frame_defaults(ScienceState):
 
         elif isinstance(value, Galactocentric):
             # turn the frame instance into a dict of frame attributes
-            parameters = {}
+            parameters = dict()
             for k in value.frame_attributes:
                 parameters[k] = getattr(value, k)
             cls._references = value.frame_attribute_references.copy()
-            cls._state = {"parameters": parameters, "references": cls._references}
+            cls._state = dict(parameters=parameters,
+                              references=cls._references)
 
         else:
-            raise ValueError(
-                "Invalid input to retrieve solar parameters for Galactocentric frame:"
-                " input must be a string, dict, or Galactocentric instance"
-            )
+            raise ValueError("Invalid input to retrieve solar parameters for "
+                             "Galactocentric frame: input must be a string, "
+                             "dict, or Galactocentric instance")
 
         return parameters
 
     @classmethod
-    def register(
-        cls, name: str, parameters: dict, references=None, **meta: dict
-    ) -> None:
+    def register(cls, name: str, parameters: dict, references=None,
+                 **meta: dict):
         """Register a set of parameters.
 
         Parameters
@@ -314,14 +324,15 @@ class galactocentric_frame_defaults(ScienceState):
 
         """
         # check on contents of `parameters`
-        must_have = {"galcen_coord", "galcen_distance", "galcen_v_sun", "z_sun", "roll"}
+        must_have = {"galcen_coord", "galcen_distance", "galcen_v_sun",
+                     "z_sun", "roll"}
         missing = must_have.difference(parameters)
         if missing:
             raise ValueError(f"Missing parameters: {missing}")
 
         references = references or {}  # None -> {}
 
-        state = {"parameters": parameters, "references": references}
+        state = dict(parameters=parameters, references=references)
         state.update(meta)  # meta never has keys "parameters" or "references"
 
         cls._registry[name] = state
@@ -346,11 +357,11 @@ doc_components = """
 doc_footer = """
     Other parameters
     ----------------
-    galcen_coord : `~astropy.coordinates.ICRS`, optional, keyword-only
+    galcen_coord : `ICRS`, optional, keyword-only
         The ICRS coordinates of the Galactic center.
     galcen_distance : `~astropy.units.Quantity`, optional, keyword-only
         The distance from the sun to the Galactic center.
-    galcen_v_sun : `~astropy.coordinates.CartesianRepresentation`, `~astropy.units.Quantity` ['speed'], optional, keyword-only
+    galcen_v_sun : `~astropy.coordinates.representation.CartesianDifferential`, `~astropy.units.Quantity` ['speed'], optional, keyword-only
         The velocity of the sun *in the Galactocentric frame* as Cartesian
         velocity components.
     z_sun : `~astropy.units.Quantity` ['length'], optional, keyword-only
@@ -361,10 +372,6 @@ doc_footer = """
         the final x-z plane will align with the Galactic coordinates x-z
         plane. Unless you really know what this means, you probably should
         not change this!
-
-    .. versionchanged:: 8.0
-       ``galcen_v_sun`` is now a `~astropy.coordinates.CartesianRepresentation`
-       rather than a `~astropy.coordinates.CartesianDifferential`.
 
     Examples
     --------
@@ -464,32 +471,21 @@ class Galactocentric(BaseCoordinateFrame):
     default_differential = r.CartesianDifferential
 
     # frame attributes
-    galcen_coord = CoordinateAttribute(
-        frame=ICRS, doc="The coordinates of the Galactic center"
-    )
-    galcen_distance = QuantityAttribute(
-        unit=u.kpc, doc="The distance from the Sun to the Galactic center"
-    )
+    galcen_coord = CoordinateAttribute(frame=ICRS)
+    galcen_distance = QuantityAttribute(unit=u.kpc)
 
-    galcen_v_sun = CartesianRepresentationAttribute(
-        unit=u.km / u.s,
-        doc="The velocity of the Sun in the Galactocentric frame",
-    )
+    galcen_v_sun = DifferentialAttribute(
+        allowed_classes=[r.CartesianDifferential])
 
-    z_sun = QuantityAttribute(
-        unit=u.pc, doc="The distance from the Sun to the Galactic midplane"
-    )
-    roll = QuantityAttribute(
-        unit=u.deg, doc="The rotation angle relative to the orientation for Galactic"
-    )
+    z_sun = QuantityAttribute(unit=u.pc)
+    roll = QuantityAttribute(unit=u.deg)
 
     def __init__(self, *args, **kwargs):
         # Set default frame attribute values based on the ScienceState instance
         # for the solar parameters defined above
         default_params = galactocentric_frame_defaults.get()
-        self.frame_attribute_references = (
+        self.frame_attribute_references = \
             galactocentric_frame_defaults.references.copy()
-        )
 
         for k in default_params:
             if k in kwargs:
@@ -504,18 +500,16 @@ class Galactocentric(BaseCoordinateFrame):
 
     @classmethod
     def get_roll0(cls):
-        """The additional roll angle (about the final x axis) necessary to align the
-        final z axis to match the Galactic yz-plane.  Setting the ``roll``
-        frame attribute to -this method's return value removes this rotation,
-        allowing the use of the `~astropy.coordinates.Galactocentric` frame
-        in more general contexts.
-
+        """
+        The additional roll angle (about the final x axis) necessary to align
+        the final z axis to match the Galactic yz-plane.  Setting the ``roll``
+        frame attribute to  -this method's return value removes this rotation,
+        allowing the use of the `Galactocentric` frame in more general contexts.
         """
         # note that the actual value is defined at the module level.  We make at
         # a property here because this module isn't actually part of the public
         # API, so it's better for it to be accessible from Galactocentric
         return _ROLL0
-
 
 # ICRS to/from Galactocentric ----------------------->
 
@@ -529,58 +523,56 @@ def get_matrix_vectors(galactocentric_frame, inverse=False):
     gcf = galactocentric_frame
 
     # rotation matrix to align x(ICRS) with the vector to the Galactic center
-    mat1 = rotation_matrix(-gcf.galcen_coord.dec, "y")
-    mat2 = rotation_matrix(gcf.galcen_coord.ra, "z")
+    mat1 = rotation_matrix(-gcf.galcen_coord.dec, 'y')
+    mat2 = rotation_matrix(gcf.galcen_coord.ra, 'z')
     # extra roll away from the Galactic x-z plane
-    mat0 = rotation_matrix(gcf.get_roll0() - gcf.roll, "x")
+    mat0 = rotation_matrix(gcf.get_roll0() - gcf.roll, 'x')
 
     # construct transformation matrix and use it
-    R = mat0 @ mat1 @ mat2
+    R = matrix_product(mat0, mat1, mat2)
 
     # Now need to translate by Sun-Galactic center distance around x' and
     # rotate about y' to account for tilt due to Sun's height above the plane
-    translation = r.CartesianRepresentation(gcf.galcen_distance * [1.0, 0.0, 0.0])
+    translation = r.CartesianRepresentation(gcf.galcen_distance * [1., 0., 0.])
     z_d = gcf.z_sun / gcf.galcen_distance
-    H = rotation_matrix(-np.arcsin(z_d), "y")
+    H = rotation_matrix(-np.arcsin(z_d), 'y')
 
     # compute total matrices
-    A = H @ R
+    A = matrix_product(H, R)
 
     # Now we re-align the translation vector to account for the Sun's height
     # above the midplane
     offset = -translation.transform(H)
-    offset_v = gcf.galcen_v_sun
 
     if inverse:
         # the inverse of a rotation matrix is a transpose, which is much faster
         #   and more stable to compute
         A = matrix_transpose(A)
         offset = (-offset).transform(A)
-        offset_v = (-gcf.galcen_v_sun).transform(A)
+        offset_v = r.CartesianDifferential.from_cartesian(
+            (-gcf.galcen_v_sun).to_cartesian().transform(A))
+        offset = offset.with_differentials(offset_v)
 
-    offset = offset.with_differentials(r.CartesianDifferential.from_cartesian(offset_v))
+    else:
+        offset = offset.with_differentials(gcf.galcen_v_sun)
+
     return A, offset
 
 
 def _check_coord_repr_diff_types(c):
     if isinstance(c.data, r.UnitSphericalRepresentation):
-        raise ConvertError(
-            "Transforming to/from a Galactocentric frame requires a 3D coordinate, e.g."
-            " (angle, angle, distance) or (x, y, z)."
-        )
+        raise ConvertError("Transforming to/from a Galactocentric frame "
+                           "requires a 3D coordinate, e.g. (angle, angle, "
+                           "distance) or (x, y, z).")
 
-    if "s" in c.data.differentials and isinstance(
-        c.data.differentials["s"],
-        (
-            r.UnitSphericalDifferential,
-            r.UnitSphericalCosLatDifferential,
-            r.RadialDifferential,
-        ),
-    ):
-        raise ConvertError(
-            "Transforming to/from a Galactocentric frame requires a 3D velocity, e.g.,"
-            " proper motion components and radial velocity."
-        )
+    if ('s' in c.data.differentials and
+            isinstance(c.data.differentials['s'],
+                       (r.UnitSphericalDifferential,
+                        r.UnitSphericalCosLatDifferential,
+                        r.RadialDifferential))):
+        raise ConvertError("Transforming to/from a Galactocentric frame "
+                           "requires a 3D velocity, e.g., proper motion "
+                           "components and radial velocity.")
 
 
 @frame_transform_graph.transform(AffineTransform, ICRS, Galactocentric)

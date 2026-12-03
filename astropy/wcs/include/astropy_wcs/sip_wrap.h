@@ -9,14 +9,12 @@
 #include "pyutil.h"
 #include "sip.h"
 
-extern PyObject* SipType;
+extern PyTypeObject PySipType;
 
 typedef struct {
-#ifndef _Py_OPAQUE_PYOBJECT
   PyObject_HEAD
-#endif
   sip_t x;
-} Sip;
+} PySip;
 
 int
 _setup_sip_type(

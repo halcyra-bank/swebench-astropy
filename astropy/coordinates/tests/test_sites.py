@@ -1,159 +1,182 @@
-import shutil
-from pathlib import Path
-from threading import Lock
 
 import pytest
 
-from astropy import units as u
-from astropy.config import set_temp_cache
-from astropy.coordinates import EarthLocation, Latitude, Longitude, UnknownSiteException
-from astropy.coordinates.sites import SiteRegistry
 from astropy.tests.helper import assert_quantity_allclose
-
-SITE_DATA_LOCK = Lock()
-TEST_SITE_DATA_DIR = Path(__file__).with_name("data") / "sites"
-
-
-@pytest.fixture(scope="function")
-def local_site_data(monkeypatch):
-    with SITE_DATA_LOCK:
-        monkeypatch.setattr(EarthLocation, "_site_registry", None)
-        with set_temp_cache(TEST_SITE_DATA_DIR):
-            yield
+from astropy.units import allclose as quantity_allclose
+from astropy import units as u
+from astropy.coordinates import Longitude, Latitude, EarthLocation
+from astropy.coordinates.sites import get_builtin_sites, get_downloaded_sites, SiteRegistry
 
 
-@pytest.fixture(scope="function")
-def remote_site_data(monkeypatch, tmp_path):
-    with SITE_DATA_LOCK:
-        monkeypatch.setattr(EarthLocation, "_site_registry", None)
-        with set_temp_cache(tmp_path):
-            yield
+def test_builtin_sites():
+    reg = get_builtin_sites()
+
+    greenwich = reg['greenwich']
+    lon, lat, el = greenwich.to_geodetic()
+    assert_quantity_allclose(lon, Longitude('0:0:0', unit=u.deg),
+                             atol=10*u.arcsec)
+    assert_quantity_allclose(lat, Latitude('51:28:40', unit=u.deg),
+                             atol=1*u.arcsec)
+    assert_quantity_allclose(el, 46*u.m, atol=1*u.m)
+
+    names = reg.names
+    assert 'greenwich' in names
+    assert 'example_site' in names
+
+    with pytest.raises(KeyError) as exc:
+        reg['nonexistent site']
+    assert exc.value.args[0] == "Site 'nonexistent site' not in database. Use the 'names' attribute to see available sites."
 
 
-@pytest.fixture(scope="function")
-def refreshable_site_data(monkeypatch, tmp_path):
-    with SITE_DATA_LOCK:
-        monkeypatch.setattr(EarthLocation, "_site_registry", None)
-        shutil.copytree(TEST_SITE_DATA_DIR, tmp_path, dirs_exist_ok=True)
-        with set_temp_cache(tmp_path):
-            yield
+@pytest.mark.remote_data(source='astropy')
+def test_online_sites():
+    reg = get_downloaded_sites()
+
+    keck = reg['keck']
+    lon, lat, el = keck.to_geodetic()
+    assert_quantity_allclose(lon, -Longitude('155:28.7', unit=u.deg),
+                             atol=0.001*u.deg)
+    assert_quantity_allclose(lat, Latitude('19:49.7', unit=u.deg),
+                             atol=0.001*u.deg)
+    assert_quantity_allclose(el, 4160*u.m, atol=1*u.m)
+
+    names = reg.names
+    assert 'keck' in names
+    assert 'ctio' in names
+
+    # The JSON file contains `name` and `aliases` for each site, and astropy
+    # should use names from both, but not empty strings [#12721].
+    assert '' not in names
+    assert 'Royal Observatory Greenwich' in names
+
+    with pytest.raises(KeyError) as exc:
+        reg['nonexistent site']
+    assert exc.value.args[0] == "Site 'nonexistent site' not in database. Use the 'names' attribute to see available sites."
+
+    with pytest.raises(KeyError) as exc:
+        reg['kec']
+    assert exc.value.args[0] == "Site 'kec' not in database. Use the 'names' attribute to see available sites. Did you mean one of: 'keck'?'"
 
 
-@pytest.mark.usefixtures("local_site_data")
+@pytest.mark.remote_data(source='astropy')
+# this will *try* the online so we have to make it remote_data, even though it
+# could fall back on the non-remote version
 def test_EarthLocation_basic():
-    greenwichel = EarthLocation.of_site("greenwich")
+    greenwichel = EarthLocation.of_site('greenwich')
     lon, lat, el = greenwichel.to_geodetic()
-    assert_quantity_allclose(lon, Longitude("0:0:0", unit=u.deg), atol=10 * u.arcsec)
-    assert_quantity_allclose(lat, Latitude("51:28:40", unit=u.deg), atol=1 * u.arcsec)
-    assert_quantity_allclose(el, 46 * u.m, atol=1 * u.m)
+    assert_quantity_allclose(lon, Longitude('0:0:0', unit=u.deg),
+                             atol=10*u.arcsec)
+    assert_quantity_allclose(lat, Latitude('51:28:40', unit=u.deg),
+                             atol=1*u.arcsec)
+    assert_quantity_allclose(el, 46*u.m, atol=1*u.m)
 
     names = EarthLocation.get_site_names()
-    assert "greenwich" in names
-    assert "example_site" in names
+    assert 'greenwich' in names
+    assert 'example_site' in names
 
-    with pytest.raises(
-        KeyError,
-        match="Site 'nonexistent' not in database. Use EarthLocation.get_site_names",
-    ):
-        EarthLocation.of_site("nonexistent")
-
-    with pytest.raises(TypeError, match="^site name None is not a 'str'$"):
-        EarthLocation.of_site(None)
+    with pytest.raises(KeyError) as exc:
+        EarthLocation.of_site('nonexistent site')
+    assert exc.value.args[0] == "Site 'nonexistent site' not in database. Use EarthLocation.get_site_names to see available sites."
 
 
-@pytest.mark.parametrize(
-    "class_method,args",
-    [(EarthLocation.get_site_names, []), (EarthLocation.of_site, ["greenwich"])],
-)
-def test_Earthlocation_refresh_cache_is_mandatory_kwarg(class_method, args):
-    with pytest.raises(
-        TypeError,
-        match=(
-            rf".*{class_method.__name__}\(\) takes [12] positional "
-            "arguments? but [23] were given$"
-        ),
-    ):
-        class_method(*args, False)
+def test_EarthLocation_state_offline():
+    EarthLocation._site_registry = None
+    EarthLocation._get_site_registry(force_builtin=True)
+    assert EarthLocation._site_registry is not None
+
+    oldreg = EarthLocation._site_registry
+    newreg = EarthLocation._get_site_registry()
+    assert oldreg is newreg
+    newreg = EarthLocation._get_site_registry(force_builtin=True)
+    assert oldreg is not newreg
 
 
-@pytest.mark.remote_data(source="astropy")
-@pytest.mark.usefixtures("remote_site_data")
-def test_Earthlocation_get_site_names_empty_cache():
-    assert len(EarthLocation.get_site_names()) > 3
+@pytest.mark.remote_data(source='astropy')
+def test_EarthLocation_state_online():
+    EarthLocation._site_registry = None
+    EarthLocation._get_site_registry(force_download=True)
+    assert EarthLocation._site_registry is not None
 
-
-@pytest.mark.usefixtures("local_site_data")
-def test_Earthlocation_get_site_names_no_refresh_cache():
-    assert EarthLocation.get_site_names() == [
-        "Royal Observatory Greenwich",
-        "example_site",
-        "greenwich",
-    ]
-
-
-@pytest.mark.remote_data(source="astropy")
-@pytest.mark.usefixtures("refreshable_site_data")
-def test_Earthlocation_get_site_names_refresh_cache():
-    assert len(EarthLocation.get_site_names()) == 3
-    # Regression test for #18572 - refresh_cache=True had no effect
-    assert len(EarthLocation.get_site_names(refresh_cache=True)) > 3
-
-
-KECK_LON = -155.4744763 * u.deg
-
-
-@pytest.mark.remote_data(source="astropy")
-@pytest.mark.usefixtures("remote_site_data")
-def test_Earthlocation_of_site_empty_cache():
-    keck = EarthLocation.of_site("keck")
-    assert_quantity_allclose(keck.lon, KECK_LON)
-
-
-@pytest.mark.usefixtures("local_site_data")
-def test_Earthlocation_of_site_no_refresh_cache():
-    with pytest.raises(UnknownSiteException, match="^Site 'keck' not in database"):
-        EarthLocation.of_site("keck")
-
-
-@pytest.mark.remote_data(source="astropy")
-@pytest.mark.usefixtures("refreshable_site_data")
-def test_Earthlocation_of_site_refresh_cache():
-    with pytest.raises(UnknownSiteException, match="^Site 'keck' not in database"):
-        EarthLocation.of_site("keck")
-    # Regression test for #18572 - refresh_cache=True had no effect
-    keck = EarthLocation.of_site("keck", refresh_cache=True)
-    assert_quantity_allclose(keck.lon, KECK_LON)
+    oldreg = EarthLocation._site_registry
+    newreg = EarthLocation._get_site_registry()
+    assert oldreg is newreg
+    newreg = EarthLocation._get_site_registry(force_download=True)
+    assert oldreg is not newreg
 
 
 def test_registry():
     reg = SiteRegistry()
+
     assert len(reg.names) == 0
 
-    loc = EarthLocation.from_geodetic(lat=1 * u.deg, lon=2 * u.deg, height=3 * u.km)
-    reg.add_site(["sitea", "site A"], loc)
+    names = ['sitea', 'site A']
+    loc = EarthLocation.from_geodetic(lat=1*u.deg, lon=2*u.deg, height=3*u.km)
+    reg.add_site(names, loc)
+
     assert len(reg.names) == 2
-    assert reg["SIteA"] is loc
-    assert reg["sIte a"] is loc
+
+    loc1 = reg['SIteA']
+    assert loc1 is loc
+
+    loc2 = reg['sIte a']
+    assert loc2 is loc
 
 
-@pytest.mark.usefixtures("local_site_data")
 def test_non_EarthLocation():
     """
     A regression test for a typo bug pointed out at the bottom of
     https://github.com/astropy/astropy/pull/4042
     """
-
     class EarthLocation2(EarthLocation):
         pass
 
-    el2 = EarthLocation2.of_site("greenwich")
+    # This lets keeps us from needing to do remote_data
+    # note that this does *not* mess up the registry for EarthLocation because
+    # registry is cached on a per-class basis
+    EarthLocation2._get_site_registry(force_builtin=True)
+
+    el2 = EarthLocation2.of_site('greenwich')
     assert type(el2) is EarthLocation2
-    assert el2.info.name == "Royal Observatory Greenwich"
+    assert el2.info.name == 'Royal Observatory Greenwich'
 
 
-@pytest.mark.usefixtures("local_site_data")
+def check_builtin_matches_remote(download_url=True):
+    """
+    This function checks that the builtin sites registry is consistent with the
+    remote registry (or a registry at some other location).
+
+    Note that current this is *not* run by the testing suite (because it
+    doesn't start with "test", and is instead meant to be used as a check
+    before merging changes in astropy-data)
+    """
+    builtin_registry = EarthLocation._get_site_registry(force_builtin=True)
+    dl_registry = EarthLocation._get_site_registry(force_download=download_url)
+
+    in_dl = {}
+    matches = {}
+    for name in builtin_registry.names:
+        in_dl[name] = name in dl_registry
+        if in_dl[name]:
+            matches[name] = quantity_allclose(builtin_registry[name].geocentric, dl_registry[name].geocentric)
+        else:
+            matches[name] = False
+
+    if not all(matches.values()):
+        # this makes sure we actually see which don't match
+        print("In builtin registry but not in download:")
+        for name in in_dl:
+            if not in_dl[name]:
+                print('    ', name)
+        print("In both but not the same value:")
+        for name in matches:
+            if not matches[name] and in_dl[name]:
+                print('    ', name, 'builtin:', builtin_registry[name], 'download:', dl_registry[name])
+        assert False, "Builtin and download registry aren't consistent - failures printed to stdout"
+
+
 def test_meta_present():
-    assert (
-        EarthLocation.of_site("greenwich").info.meta["source"]
-        == "Ordnance Survey via http://gpsinformation.net/main/greenwich.htm and UNESCO"
-    )
+    reg = get_builtin_sites()
+
+    greenwich = reg['greenwich']
+    assert greenwich.info.meta['source'] == ('Ordnance Survey via '
+           'http://gpsinformation.net/main/greenwich.htm and UNESCO')

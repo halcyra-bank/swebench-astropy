@@ -10,44 +10,23 @@ should be used for access.
 """
 
 import math
-from collections.abc import Callable
-from typing import Literal, SupportsFloat, TypeVar
 
 import numpy as np
-from numpy.typing import ArrayLike, NDArray
 
-from astropy.utils.compat.optional_deps import HAS_BOTTLENECK, HAS_MPMATH, HAS_SCIPY
-from astropy.utils.masked import Masked
-
+import astropy.units as u
 from . import _stats
 
-__all__ = [
-    "binned_binom_proportion",
-    "binom_conf_interval",
-    "bootstrap",
-    "cdf_from_intervals",
-    "fold_intervals",
-    "gaussian_fwhm_to_sigma",
-    "gaussian_sigma_to_fwhm",
-    "histogram_intervals",
-    "interval_overlap_length",
-    "kuiper",
-    "kuiper_false_positive_probability",
-    "kuiper_two",
-    "mad_std",
-    "median_absolute_deviation",
-    "poisson_conf_interval",
-    "signal_to_noise_oir_ccd",
-]
+__all__ = ['gaussian_fwhm_to_sigma', 'gaussian_sigma_to_fwhm',
+           'binom_conf_interval', 'binned_binom_proportion',
+           'poisson_conf_interval', 'median_absolute_deviation', 'mad_std',
+           'signal_to_noise_oir_ccd', 'bootstrap', 'kuiper', 'kuiper_two',
+           'kuiper_false_positive_probability', 'cdf_from_intervals',
+           'interval_overlap_length', 'histogram_intervals', 'fold_intervals']
 
-__doctest_skip__ = ["binned_binom_proportion"]
-__doctest_requires__ = {
-    "binom_conf_interval": ["scipy"],
-    "poisson_conf_interval": ["scipy"],
-}
+__doctest_skip__ = ['binned_binom_proportion']
+__doctest_requires__ = {'binom_conf_interval': ['scipy'],
+                        'poisson_conf_interval': ['scipy']}
 
-# type for variables generated with the mpmath library
-FloatLike = TypeVar("FloatLike", bound=SupportsFloat)
 
 gaussian_sigma_to_fwhm = 2.0 * math.sqrt(2.0 * math.log(2.0))
 """
@@ -55,19 +34,60 @@ Factor with which to multiply Gaussian 1-sigma standard deviation to
 convert it to full width at half maximum (FWHM).
 """
 
-gaussian_fwhm_to_sigma = 1.0 / gaussian_sigma_to_fwhm
+gaussian_fwhm_to_sigma = 1. / gaussian_sigma_to_fwhm
 """
 Factor with which to multiply Gaussian full width at half maximum (FWHM)
 to convert it to 1-sigma standard deviation.
 """
 
 
-def binom_conf_interval(
-    k: int | NDArray,
-    n: int | NDArray,
-    confidence_level: float = 0.68269,
-    interval: Literal["wilson", "jeffreys", "flat", "wald"] = "wilson",
-) -> NDArray:
+# NUMPY_LT_1_18
+def _expand_dims(data, axis):
+    """
+    Expand the shape of an array.
+
+    Insert a new axis that will appear at the `axis` position in the
+    expanded array shape.
+
+    This function allows for tuple axis arguments.
+    ``numpy.expand_dims`` currently does not allow that, but it will in
+    numpy v1.18 (https://github.com/numpy/numpy/pull/14051).
+    ``_expand_dims`` can be replaced with ``numpy.expand_dims`` when the
+    minimum support numpy version is v1.18.
+
+    Parameters
+    ----------
+    data : array-like
+        Input array.
+    axis : int or tuple of int
+        Position in the expanded axes where the new axis (or axes) is
+        placed.  A tuple of axes is now supported.  Out of range axes as
+        described above are now forbidden and raise an `AxisError`.
+
+    Returns
+    -------
+    result : ndarray
+        View of ``data`` with the number of dimensions increased.
+    """
+
+    if isinstance(data, np.matrix):
+        data = np.asarray(data)
+    else:
+        data = np.asanyarray(data)
+
+    if not isinstance(axis, (tuple, list)):
+        axis = (axis,)
+
+    out_ndim = len(axis) + data.ndim
+    axis = np.core.numeric.normalize_axis_tuple(axis, out_ndim)
+
+    shape_it = iter(data.shape)
+    shape = [1 if ax in axis else next(shape_it) for ax in range(out_ndim)]
+
+    return data.reshape(shape)
+
+
+def binom_conf_interval(k, n, confidence_level=0.68269, interval='wilson'):
     r"""Binomial proportion confidence interval given k successes,
     n trials.
 
@@ -229,81 +249,73 @@ def binom_conf_interval(
     array([[-0.26077835, -0.16433593],
            [ 0.66077835,  0.96433593]])
 
-    """
-    if confidence_level < 0.0 or confidence_level > 1.0:
-        raise ValueError("confidence_level must be between 0. and 1.")
-    alpha = 1.0 - confidence_level
+    """  # noqa
+    if confidence_level < 0. or confidence_level > 1.:
+        raise ValueError('confidence_level must be between 0. and 1.')
+    alpha = 1. - confidence_level
 
     k = np.asarray(k).astype(int)
     n = np.asarray(n).astype(int)
 
     if (n <= 0).any():
-        raise ValueError("n must be positive")
+        raise ValueError('n must be positive')
     if (k < 0).any() or (k > n).any():
-        raise ValueError("k must be in {0, 1, .., n}")
+        raise ValueError('k must be in {0, 1, .., n}')
 
-    if interval == "wilson" or interval == "wald":
+    if interval == 'wilson' or interval == 'wald':
         from scipy.special import erfinv
-
-        kappa = np.sqrt(2.0) * min(erfinv(confidence_level), 1.0e10)  # Avoid overflows.
+        kappa = np.sqrt(2.) * min(erfinv(confidence_level), 1.e10)  # Avoid overflows.
         k = k.astype(float)
         n = n.astype(float)
         p = k / n
 
-        if interval == "wilson":
-            midpoint = (k + kappa**2 / 2.0) / (n + kappa**2)
-            halflength = (
-                (kappa * np.sqrt(n))
-                / (n + kappa**2)
-                * np.sqrt(p * (1 - p) + kappa**2 / (4 * n))
-            )
-            conf_interval = np.array([midpoint - halflength, midpoint + halflength])
+        if interval == 'wilson':
+            midpoint = (k + kappa ** 2 / 2.) / (n + kappa ** 2)
+            halflength = (kappa * np.sqrt(n)) / (n + kappa ** 2) * \
+                np.sqrt(p * (1 - p) + kappa ** 2 / (4 * n))
+            conf_interval = np.array([midpoint - halflength,
+                                      midpoint + halflength])
 
             # Correct intervals out of range due to floating point errors.
-            conf_interval[conf_interval < 0.0] = 0.0
-            conf_interval[conf_interval > 1.0] = 1.0
+            conf_interval[conf_interval < 0.] = 0.
+            conf_interval[conf_interval > 1.] = 1.
         else:
             midpoint = p
-            halflength = kappa * np.sqrt(p * (1.0 - p) / n)
-            conf_interval = np.array([midpoint - halflength, midpoint + halflength])
+            halflength = kappa * np.sqrt(p * (1. - p) / n)
+            conf_interval = np.array([midpoint - halflength,
+                                      midpoint + halflength])
 
-    elif interval == "jeffreys" or interval == "flat":
+    elif interval == 'jeffreys' or interval == 'flat':
         from scipy.special import betaincinv
 
-        if interval == "jeffreys":
+        if interval == 'jeffreys':
             lowerbound = betaincinv(k + 0.5, n - k + 0.5, 0.5 * alpha)
-            upperbound = betaincinv(k + 0.5, n - k + 0.5, 1.0 - 0.5 * alpha)
+            upperbound = betaincinv(k + 0.5, n - k + 0.5, 1. - 0.5 * alpha)
         else:
             lowerbound = betaincinv(k + 1, n - k + 1, 0.5 * alpha)
-            upperbound = betaincinv(k + 1, n - k + 1, 1.0 - 0.5 * alpha)
+            upperbound = betaincinv(k + 1, n - k + 1, 1. - 0.5 * alpha)
 
         # Set lower or upper bound to k/n when k/n = 0 or 1
         #  We have to treat the special case of k/n being scalars,
         #  which is an ugly kludge
         if lowerbound.ndim == 0:
             if k == 0:
-                lowerbound = 0.0
+                lowerbound = 0.
             elif k == n:
-                upperbound = 1.0
+                upperbound = 1.
         else:
             lowerbound[k == 0] = 0
             upperbound[k == n] = 1
 
         conf_interval = np.array([lowerbound, upperbound])
     else:
-        raise ValueError(f"Unrecognized interval: {interval:s}")
+        raise ValueError(f'Unrecognized interval: {interval:s}')
 
     return conf_interval
 
 
-def binned_binom_proportion(  # ruff: ignore[PLR0917]
-    x: ArrayLike,
-    success: ArrayLike,
-    bins: int | ArrayLike = 10,
-    range: tuple[float, float] | None = None,
-    confidence_level: float = 0.68269,
-    interval: Literal["wilson", "jeffreys", "flat", "wald"] = "wilson",
-) -> tuple[NDArray, NDArray, NDArray, NDArray]:
+def binned_binom_proportion(x, success, bins=10, range=None,
+                            confidence_level=0.68269, interval='wilson'):
     """Binomial proportion and confidence interval in bins of a continuous
     variable ``x``.
 
@@ -459,13 +471,13 @@ def binned_binom_proportion(  # ruff: ignore[PLR0917]
     x = np.ravel(x)
     success = np.ravel(success).astype(bool)
     if x.shape != success.shape:
-        raise ValueError("sizes of x and success must match")
+        raise ValueError('sizes of x and success must match')
 
     # Put values into a histogram (`n`). Put "successful" values
     # into a second histogram (`k`) with identical binning.
     n, bin_edges = np.histogram(x, bins=bins, range=range)
     k, bin_edges = np.histogram(x[success], bins=bin_edges)
-    bin_ctr = (bin_edges[:-1] + bin_edges[1:]) / 2.0
+    bin_ctr = (bin_edges[:-1] + bin_edges[1:]) / 2.
     bin_halfwidth = bin_ctr - bin_edges[:-1]
 
     # Remove bins with zero entries.
@@ -476,27 +488,13 @@ def binned_binom_proportion(  # ruff: ignore[PLR0917]
     k = k[valid]
 
     p = k / n
-    bounds = binom_conf_interval(
-        k, n, confidence_level=confidence_level, interval=interval
-    )
+    bounds = binom_conf_interval(k, n, confidence_level=confidence_level, interval=interval)
     perr = np.abs(bounds - p)
 
     return bin_ctr, bin_halfwidth, p, perr
 
 
-def _check_poisson_conf_inputs(
-    sigma: float,
-    background: float,
-    confidence_level: float,
-    name: Literal[
-        "root-n",
-        "root-n-0",
-        "pearson",
-        "sherpagehrels",
-        "frequentist-confidence",
-        "kraft-burrows-nousek",
-    ],
-) -> None:
+def _check_poisson_conf_inputs(sigma, background, confidence_level, name):
     if sigma != 1:
         raise ValueError(f"Only sigma=1 supported for interval {name}")
     if background != 0:
@@ -505,21 +503,9 @@ def _check_poisson_conf_inputs(
         raise ValueError(f"confidence_level not supported for interval {name}")
 
 
-def poisson_conf_interval(
-    n: int | NDArray,
-    interval: Literal[
-        "root-n",
-        "root-n-0",
-        "pearson",
-        "sherpagehrels",
-        "frequentist-confidence",
-        "kraft-burrows-nousek",
-    ] = "root-n",
-    sigma: float = 1.0,
-    background: float = 0.0,
-    confidence_level: float | None = None,
-) -> NDArray:
-    r"""Poisson parameter confidence interval given observed counts.
+def poisson_conf_interval(n, interval='root-n', sigma=1, background=0,
+                          confidence_level=None):
+    r"""Poisson parameter confidence interval given observed counts
 
     Parameters
     ----------
@@ -547,6 +533,7 @@ def poisson_conf_interval(
 
     Notes
     -----
+
     The "right" confidence interval to use for Poisson data is a
     matter of debate. The CDF working group `recommends
     <https://web.archive.org/web/20210222093249/https://www-cdf.fnal.gov/physics/statistics/notes/pois_eb.txt>`_
@@ -589,7 +576,7 @@ def poisson_conf_interval(
 
     **4. 'sherpagehrels'** This rule is used by default in the fitting
     package 'sherpa'. The `documentation
-    <https://cxc.cfa.harvard.edu/sherpa/statistics/#chigehrels>`_ claims
+    <https://cxc.harvard.edu/sherpa4.4/statistics/#chigehrels>`_ claims
     it is based on a numerical approximation published in `Gehrels
     (1986) <https://ui.adsabs.harvard.edu/abs/1986ApJ...303..336G>`_ but it
     does not actually appear there.  It is symmetrical, and while the
@@ -651,8 +638,8 @@ def poisson_conf_interval(
     insensitive to the choice of prior.
 
     This function has an optional dependency: Either `Scipy
-    <https://www.scipy.org/>`_ or `mpmath <https://mpmath.org/>`_  need
-    to be available.
+    <https://www.scipy.org/>`_ or `mpmath <http://mpmath.org/>`_  need
+    to be available (Scipy works only for N < 100).
     This code is very intense numerically, which makes it much slower than
     the other methods, in particular for large count numbers (above 1000
     even with ``mpmath``). Fortunately, some of the other methods or a
@@ -718,79 +705,70 @@ def poisson_conf_interval(
     ...     interval='kraft-burrows-nousek').T  # doctest: +FLOAT_CMP
     array([[ 3.47894005, 16.113329533]])
 
-    """
+    """  # noqa
+
     if not np.isscalar(n):
         n = np.asanyarray(n)
 
-    if interval == "root-n":
+    if interval == 'root-n':
         _check_poisson_conf_inputs(sigma, background, confidence_level, interval)
-        conf_interval = np.array([n - np.sqrt(n), n + np.sqrt(n)])
-    elif interval == "root-n-0":
+        conf_interval = np.array([n - np.sqrt(n),
+                                  n + np.sqrt(n)])
+    elif interval == 'root-n-0':
         _check_poisson_conf_inputs(sigma, background, confidence_level, interval)
-        conf_interval = np.array([n - np.sqrt(n), n + np.sqrt(n)])
+        conf_interval = np.array([n - np.sqrt(n),
+                                  n + np.sqrt(n)])
         if np.isscalar(n):
             if n == 0:
                 conf_interval[1] = 1
         else:
             conf_interval[1, n == 0] = 1
-    elif interval == "pearson":
+    elif interval == 'pearson':
         _check_poisson_conf_inputs(sigma, background, confidence_level, interval)
-        conf_interval = np.array(
-            [n + 0.5 - np.sqrt(n + 0.25), n + 0.5 + np.sqrt(n + 0.25)]
-        )
-    elif interval == "sherpagehrels":
+        conf_interval = np.array([n + 0.5 - np.sqrt(n + 0.25),
+                                  n + 0.5 + np.sqrt(n + 0.25)])
+    elif interval == 'sherpagehrels':
         _check_poisson_conf_inputs(sigma, background, confidence_level, interval)
-        conf_interval = np.array([n - 1 - np.sqrt(n + 0.75), n + 1 + np.sqrt(n + 0.75)])
-    elif interval == "frequentist-confidence":
-        _check_poisson_conf_inputs(1.0, background, confidence_level, interval)
+        conf_interval = np.array([n - 1 - np.sqrt(n + 0.75),
+                                  n + 1 + np.sqrt(n + 0.75)])
+    elif interval == 'frequentist-confidence':
+        _check_poisson_conf_inputs(1., background, confidence_level, interval)
         import scipy.stats
-
         alpha = scipy.stats.norm.sf(sigma)
-        conf_interval = np.array(
-            [
-                0.5 * scipy.stats.chi2(2 * n).ppf(alpha),
-                0.5 * scipy.stats.chi2(2 * n + 2).isf(alpha),
-            ]
-        )
+        conf_interval = np.array([0.5 * scipy.stats.chi2(2 * n).ppf(alpha),
+                                  0.5 * scipy.stats.chi2(2 * n + 2).isf(alpha)])
         if np.isscalar(n):
             if n == 0:
                 conf_interval[0] = 0
         else:
             conf_interval[0, n == 0] = 0
-    elif interval == "kraft-burrows-nousek":
-        # Deprecation warning when N is float, so we force int,
+    elif interval == 'kraft-burrows-nousek':
+        # Deprecation warning in Python 3.9 when N is float, so we force int,
         # see https://github.com/astropy/astropy/issues/10832
         if np.isscalar(n):
             if not isinstance(n, int):
-                raise TypeError("Number of counts must be integer.")
+                raise TypeError('Number of counts must be integer.')
         elif not issubclass(n.dtype.type, np.integer):
-            raise TypeError("Number of counts must be integer.")
+            raise TypeError('Number of counts must be integer.')
 
         if confidence_level is None:
-            raise ValueError(
-                f"Set confidence_level for method {interval}. (sigma is ignored.)"
-            )
+            raise ValueError('Set confidence_level for method {}. (sigma is '
+                             'ignored.)'.format(interval))
         confidence_level = np.asanyarray(confidence_level)
         if np.any(confidence_level <= 0) or np.any(confidence_level >= 1):
-            raise ValueError("confidence_level must be a number between 0 and 1.")
+            raise ValueError('confidence_level must be a number between 0 and 1.')
         background = np.asanyarray(background)
         if np.any(background < 0):
-            raise ValueError("Background must be >= 0.")
-        conf_interval = np.vectorize(_kraft_burrows_nousek, cache=True)(
-            n, background, confidence_level
-        )
+            raise ValueError('Background must be >= 0.')
+        conf_interval = np.vectorize(_kraft_burrows_nousek,
+                                     cache=True)(n, background, confidence_level)
         conf_interval = np.vstack(conf_interval)
     else:
         raise ValueError(f"Invalid method for Poisson confidence intervals: {interval}")
     return conf_interval
 
 
-def median_absolute_deviation(
-    data: ArrayLike,
-    axis: int | tuple[int, ...] | None = None,
-    func: Callable | None = None,
-    ignore_nan: bool | None = False,
-) -> float | NDArray:
+def median_absolute_deviation(data, axis=None, func=None, ignore_nan=False):
     """
     Calculate the median absolute deviation (MAD).
 
@@ -806,7 +784,7 @@ def median_absolute_deviation(
     func : callable, optional
         The function used to compute the median. Defaults to `numpy.ma.median`
         for masked arrays, otherwise to `numpy.median`.
-    ignore_nan : bool, optional
+    ignore_nan : bool
         Ignore NaN values (treat them as if they are not in the array) when
         computing the median.  This will use `numpy.ma.median` if ``axis`` is
         specified, or `numpy.nanmedian` if ``axis==None`` and numpy's version
@@ -836,53 +814,59 @@ def median_absolute_deviation(
     --------
     mad_std
     """
-    is_ma_maskedarray = isinstance(data, np.ma.MaskedArray)
+
     if func is None:
         # Check if the array has a mask and if so use np.ma.median
         # See https://github.com/numpy/numpy/issues/7330 why using np.ma.median
         # for normal arrays should not be done (summary: np.ma.median always
         # returns an masked array even if the result should be scalar). (#4658)
-        if is_ma_maskedarray:
+        if isinstance(data, np.ma.MaskedArray):
+            is_masked = True
             func = np.ma.median
             if ignore_nan:
                 data = np.ma.masked_where(np.isnan(data), data, copy=True)
-        elif isinstance(data, Masked):
-            func = np.nanmedian if ignore_nan else np.median
         elif ignore_nan:
-            # prevent circular import
-            from astropy.stats.nanfunctions import nanmedian as func
-
+            is_masked = False
+            func = np.nanmedian
         else:
+            is_masked = False
             func = np.median  # drops units if result is NaN
+    else:
+        is_masked = None
 
     data = np.asanyarray(data)
     # np.nanmedian has `keepdims`, which is a good option if we're not allowing
     # user-passed functions here
     data_median = func(data, axis=axis)
+    # this conditional can be removed after this PR is merged:
+    # https://github.com/astropy/astropy/issues/12165
+    if (isinstance(data, u.Quantity) and func is np.median
+            and data_median.ndim == 0 and np.isnan(data_median)):
+        data_median = data.__array_wrap__(data_median)
 
     # broadcast the median array before subtraction
     if axis is not None:
-        data_median = np.expand_dims(data_median, axis=axis)
+        data_median = _expand_dims(data_median, axis=axis)  # NUMPY_LT_1_18
 
-    if HAS_BOTTLENECK:
-        result = func(np.abs(data - data_median), axis=axis)
-    else:
-        result = func(np.abs(data - data_median), axis=axis, overwrite_input=True)
+    result = func(np.abs(data - data_median), axis=axis, overwrite_input=True)
+    # this conditional can be removed after this PR is merged:
+    # https://github.com/astropy/astropy/issues/12165
+    if (isinstance(data, u.Quantity) and func is np.median
+            and result.ndim == 0 and np.isnan(result)):
+        result = data.__array_wrap__(result)
 
-    if not is_ma_maskedarray and isinstance(result, np.ma.MaskedArray):
-        # If the input array was not a masked array, we don't want to return a
-        # masked array.
-        result = result.data[()]
+    if axis is None and np.ma.isMaskedArray(result):
+        # return scalar version
+        result = result.item()
+    elif np.ma.isMaskedArray(result) and not is_masked:
+        # if the input array was not a masked array, we don't want to return a
+        # masked array
+        result = result.filled(fill_value=np.nan)
 
     return result
 
 
-def mad_std(
-    data: ArrayLike,
-    axis: int | tuple[int, ...] | None = None,
-    func: Callable | None = None,
-    ignore_nan: bool | None = False,
-) -> float | NDArray:
+def mad_std(data, axis=None, func=None, ignore_nan=False):
     r"""
     Calculate a robust standard deviation using the `median absolute
     deviation (MAD)
@@ -909,7 +893,7 @@ def mad_std(
     func : callable, optional
         The function used to compute the median. Defaults to `numpy.ma.median`
         for masked arrays, otherwise to `numpy.median`.
-    ignore_nan : bool, optional
+    ignore_nan : bool
         Ignore NaN values (treat them as if they are not in the array) when
         computing the median.  This will use `numpy.ma.median` if ``axis`` is
         specified, or `numpy.nanmedian` if ``axis=None`` and numpy's version is
@@ -935,20 +919,15 @@ def mad_std(
     --------
     biweight_midvariance, biweight_midcovariance, median_absolute_deviation
     """
+
     # NOTE: 1. / scipy.stats.norm.ppf(0.75) = 1.482602218505602
-    MAD = median_absolute_deviation(data, axis=axis, func=func, ignore_nan=ignore_nan)
+    MAD = median_absolute_deviation(
+        data, axis=axis, func=func, ignore_nan=ignore_nan)
     return MAD * 1.482602218505602
 
 
-def signal_to_noise_oir_ccd(  # ruff: ignore[PLR0917]
-    t: float | NDArray,
-    source_eps: float,
-    sky_eps: float,
-    dark_eps: float,
-    rd: float,
-    npix: float,
-    gain: float = 1.0,
-) -> float | NDArray:
+def signal_to_noise_oir_ccd(t, source_eps, sky_eps, dark_eps, rd, npix,
+                            gain=1.0):
     """Computes the signal to noise ratio for source being observed in the
     optical/IR using a CCD.
 
@@ -985,18 +964,12 @@ def signal_to_noise_oir_ccd(  # ruff: ignore[PLR0917]
         Signal to noise ratio calculated from the inputs
     """
     signal = t * source_eps * gain
-    noise = np.sqrt(
-        t * (source_eps * gain + npix * (sky_eps * gain + dark_eps)) + npix * rd**2
-    )
+    noise = np.sqrt(t * (source_eps * gain + npix *
+                         (sky_eps * gain + dark_eps)) + npix * rd ** 2)
     return signal / noise
 
 
-def bootstrap(
-    data: NDArray,
-    bootnum: int = 100,
-    samples: int | None = None,
-    bootfunc: Callable | None = None,
-) -> NDArray:
+def bootstrap(data, bootnum=100, samples=None, bootfunc=None):
     """Performs bootstrap resampling on numpy arrays.
 
     Bootstrap resampling is used to understand confidence intervals of sample
@@ -1109,8 +1082,8 @@ def bootstrap(
     return boot
 
 
-def _scipy_kraft_burrows_nousek(N: int, B: float, CL: float) -> tuple[float, float]:
-    """Upper limit on a poisson count rate.
+def _scipy_kraft_burrows_nousek(N, B, CL):
+    '''Upper limit on a poisson count rate
 
     The implementation is based on Kraft, Burrows and Nousek
     `ApJ 374, 344 (1991) <https://ui.adsabs.harvard.edu/abs/1991ApJ...374..344K>`_.
@@ -1132,65 +1105,64 @@ def _scipy_kraft_burrows_nousek(N: int, B: float, CL: float) -> tuple[float, flo
 
     Notes
     -----
-    Requires :mod:`~scipy`.
-    """
-    from scipy.integrate import quad
+    Requires :mod:`~scipy`. This implementation will cause Overflow Errors for
+    about N > 100 (the exact limit depends on details of how scipy was
+    compiled). See `~astropy.stats.mpmath_poisson_upper_limit` for an
+    implementation that is slower, but can deal with arbitrarily high numbers
+    since it is based on the `mpmath <http://mpmath.org/>`_ library.
+    '''
+
     from scipy.optimize import brentq
-    from scipy.special import gammaln
+    from scipy.integrate import quad
+    from scipy.special import factorial
 
-    B = float(B)
+    from math import exp
 
-    def eqn8(N: int, B: float) -> float:
+    def eqn8(N, B):
         n = np.arange(N + 1, dtype=np.float64)
-        # version of math.exp(-B) * np.sum(np.power(B, n) / factorial(n))
-        # which is safe for large N
-        return 1.0 / np.sum(np.exp(n * math.log(B) - B - gammaln(n + 1)))
+        return 1. / (exp(-B) * np.sum(np.power(B, n) / factorial(n)))
 
     # The parameters of eqn8 do not vary between calls so we can calculate the
     # result once and reuse it. The same is True for the factorial of N.
     # eqn7 is called hundred times so "caching" these values yields a
     # significant speedup (factor 10).
     eqn8_res = eqn8(N, B)
+    factorial_N = float(math.factorial(N))
 
-    def eqn7(S: float, N: int, B: float) -> float:
+    def eqn7(S, N, B):
         SpB = S + B
-        # We use gammaln to avoid overflow for large N.
-        # It is identical to eqn8_res * (math.exp(-SpB) * SpB**N / factorial_N)
-        # See https://en.wikipedia.org/wiki/Poisson_distribution#Computational_methods
-        return eqn8_res * math.exp(N * math.log(SpB) - SpB - gammaln(N + 1))
+        return eqn8_res * (exp(-SpB) * SpB**N / factorial_N)
 
-    def eqn9_left(S_min: float, S_max: float, N: int, B: float) -> tuple[float, float]:
+    def eqn9_left(S_min, S_max, N, B):
         return quad(eqn7, S_min, S_max, args=(N, B), limit=500)
 
-    def find_s_min(S_max: float, N: int, B: float) -> float:
-        """
+    def find_s_min(S_max, N, B):
+        '''
         Kraft, Burrows and Nousek suggest to integrate from N-B in both
         directions at once, so that S_min and S_max move similarly (see
         the article for details). Here, this is implemented differently:
         Treat S_max as the optimization parameters in func and then
-        calculate the matching s_min that has eqn7(S_max) =
+        calculate the matching s_min that has has eqn7(S_max) =
         eqn7(S_min) here.
-        """
+        '''
         y_S_max = eqn7(S_max, N, B)
         if eqn7(0, N, B) >= y_S_max:
-            return 0.0
+            return 0.
         else:
             return brentq(lambda x: eqn7(x, N, B) - y_S_max, 0, N - B)
 
-    def func(s: float) -> float:
+    def func(s):
         s_min = find_s_min(s, N, B)
         out = eqn9_left(s_min, s, N, B)
         return out[0] - CL
 
-    # max(100, np.sqrt(N) * 10 + N) chosen to represent ~10 sigma over input number
-    # while never being smaller than 100
-    S_max = brentq(func, N - B, max(100, np.sqrt(N) * 10 + N))
+    S_max = brentq(func, N - B, 100)
     S_min = find_s_min(S_max, N, B)
     return S_min, S_max
 
 
-def _mpmath_kraft_burrows_nousek(N: int, B: float, CL: float) -> tuple[float, float]:
-    """Upper limit on a poisson count rate.
+def _mpmath_kraft_burrows_nousek(N, B, CL):
+    '''Upper limit on a poisson count rate
 
     The implementation is based on Kraft, Burrows and Nousek in
     `ApJ 374, 344 (1991) <https://ui.adsabs.harvard.edu/abs/1991ApJ...374..344K>`_.
@@ -1212,12 +1184,12 @@ def _mpmath_kraft_burrows_nousek(N: int, B: float, CL: float) -> tuple[float, fl
 
     Notes
     -----
-    Requires the `mpmath <https://mpmath.org/>`_ library.  See
+    Requires the `mpmath <http://mpmath.org/>`_ library.  See
     `~astropy.stats.scipy_poisson_upper_limit` for an implementation
     that is based on scipy and evaluates faster, but runs only to about
     N = 100.
-    """
-    from mpmath import exp, factorial, findroot, fsum, mpf, power, quad
+    '''
+    from mpmath import mpf, factorial, findroot, fsum, power, exp, quad
 
     # We convert these values to float. Because for some reason,
     # mpmath.mpf cannot convert from numpy.int64
@@ -1226,34 +1198,31 @@ def _mpmath_kraft_burrows_nousek(N: int, B: float, CL: float) -> tuple[float, fl
     CL = mpf(float(CL))
     tol = 1e-4
 
-    def eqn8(N: FloatLike, B: FloatLike) -> FloatLike:
+    def eqn8(N, B):
         sumterms = [power(B, n) / factorial(n) for n in range(int(N) + 1)]
-        return 1.0 / (exp(-B) * fsum(sumterms))
+        return 1. / (exp(-B) * fsum(sumterms))
 
     eqn8_res = eqn8(N, B)
     factorial_N = factorial(N)
 
-    def eqn7(S: FloatLike, N: FloatLike, B: FloatLike) -> FloatLike:
+    def eqn7(S, N, B):
         SpB = S + B
         return eqn8_res * (exp(-SpB) * SpB**N / factorial_N)
 
-    def eqn9_left(
-        S_min: FloatLike, S_max: FloatLike, N: FloatLike, B: FloatLike
-    ) -> FloatLike:
-        def eqn7NB(S: FloatLike) -> FloatLike:
+    def eqn9_left(S_min, S_max, N, B):
+        def eqn7NB(S):
             return eqn7(S, N, B)
-
         return quad(eqn7NB, [S_min, S_max])
 
-    def find_s_min(S_max: FloatLike, N: FloatLike, B: FloatLike) -> FloatLike:
-        """
+    def find_s_min(S_max, N, B):
+        '''
         Kraft, Burrows and Nousek suggest to integrate from N-B in both
         directions at once, so that S_min and S_max move similarly (see
         the article for details). Here, this is implemented differently:
         Treat S_max as the optimization parameters in func and then
-        calculate the matching s_min that has eqn7(S_max) =
+        calculate the matching s_min that has has eqn7(S_max) =
         eqn7(S_min) here.
-        """
+        '''
         y_S_max = eqn7(S_max, N, B)
         # If B > N, then N-B, the "most probable" values is < 0
         # and thus s_min is certainly 0.
@@ -1261,15 +1230,14 @@ def _mpmath_kraft_burrows_nousek(N: int, B: float, CL: float) -> tuple[float, fl
         # might find the wrong root, thus it is important to handle this
         # case here and return the analytical answer (s_min = 0).
         if (B >= N) or (eqn7(0, N, B) >= y_S_max):
-            return 0.0
+            return 0.
         else:
-
-            def eqn7ysmax(x: FloatLike) -> FloatLike:
+            def eqn7ysmax(x):
                 return eqn7(x, N, B) - y_S_max
+            return findroot(eqn7ysmax, [0., N - B], solver='ridder',
+                            tol=tol)
 
-            return findroot(eqn7ysmax, [0.0, N - B], solver="ridder", tol=tol)
-
-    def func(s: FloatLike) -> FloatLike:
+    def func(s):
         s_min = find_s_min(s, N, B)
         out = eqn9_left(s_min, s, N, B)
         return out - CL
@@ -1278,16 +1246,17 @@ def _mpmath_kraft_burrows_nousek(N: int, B: float, CL: float) -> tuple[float, fl
     # the roots unless the starting values are very close to the final values.
     # Thus, this primitive, time-wasting, brute-force stepping here to get
     # an interval that can be fed into the ridder solver.
-    s_max_guess = max(N - B, 1.0)
+    s_max_guess = max(N - B, 1.)
     while func(s_max_guess) < 0:
         s_max_guess += 1
-    S_max = findroot(func, [s_max_guess - 1, s_max_guess], solver="ridder", tol=tol)
+    S_max = findroot(func, [s_max_guess - 1, s_max_guess], solver='ridder',
+                     tol=tol)
     S_min = find_s_min(S_max, N, B)
     return float(S_min), float(S_max)
 
 
-def _kraft_burrows_nousek(N: int, B: float, CL: float) -> tuple[float, float]:
-    """Upper limit on a poisson count rate.
+def _kraft_burrows_nousek(N, B, CL):
+    '''Upper limit on a poisson count rate
 
     The implementation is based on Kraft, Burrows and Nousek in
     `ApJ 374, 344 (1991) <https://ui.adsabs.harvard.edu/abs/1991ApJ...374..344K>`_.
@@ -1310,21 +1279,25 @@ def _kraft_burrows_nousek(N: int, B: float, CL: float) -> tuple[float, float]:
     Notes
     -----
     This functions has an optional dependency: Either :mod:`scipy` or `mpmath
-    <https://mpmath.org/>`_  need to be available.
-    """
-    if HAS_SCIPY:
+    <http://mpmath.org/>`_  need to be available. (Scipy only works for
+    N < 100).
+    '''
+    from astropy.utils.compat.optional_deps import HAS_SCIPY, HAS_MPMATH
+
+    if HAS_SCIPY and N <= 100:
         try:
             return _scipy_kraft_burrows_nousek(N, B, CL)
         except OverflowError:
             if not HAS_MPMATH:
-                raise ValueError("Need mpmath package for input numbers this large.")
+                raise ValueError('Need mpmath package for input numbers this '
+                                 'large.')
     if HAS_MPMATH:
         return _mpmath_kraft_burrows_nousek(N, B, CL)
 
-    raise ImportError("Either scipy or mpmath are required.")
+    raise ImportError('Either scipy or mpmath are required.')
 
 
-def kuiper_false_positive_probability(D: float, N: float) -> float:
+def kuiper_false_positive_probability(D, N):
     """Compute the false positive probability for the Kuiper statistic.
 
     Uses the set of four formulas described in Paltani 2004; they report
@@ -1352,6 +1325,7 @@ def kuiper_false_positive_probability(D: float, N: float) -> float:
 
     References
     ----------
+
     .. [1] Paltani, S., "Searching for periods in X-ray observations using
            Kuiper's test. Application to the ROSAT PSPC archive",
            Astronomy and Astrophysics, v.240, p.789-790, 2004.
@@ -1360,43 +1334,38 @@ def kuiper_false_positive_probability(D: float, N: float) -> float:
            and significance points", Biometrika, v.52, p.309, 1965.
 
     """
-    if not HAS_SCIPY:
-        raise ModuleNotFoundError(
-            "scipy is required for kuiper_false_positive_probability"
-        )
-    from scipy.special import comb, factorial
+    try:
+        from scipy.special import factorial, comb
+    except ImportError:
+        # Retained for backwards compatibility with older versions of scipy
+        # (factorial appears to have moved here in 0.14)
+        from scipy.misc import factorial, comb
 
-    if D < 0.0 or D > 2.0:
+    if D < 0. or D > 2.:
         raise ValueError("Must have 0<=D<=2 by definition of the Kuiper test")
 
-    if D < 2.0 / N:
-        return 1.0 - factorial(N) * (D - 1.0 / N) ** (N - 1)
-    elif D < 3.0 / N:
-        k = -(N * D - 1.0) / 2.0
-        r = np.sqrt(k**2 - (N * D - 2.0) ** 2 / 2.0)
+    if D < 2. / N:
+        return 1. - factorial(N) * (D - 1. / N)**(N - 1)
+    elif D < 3. / N:
+        k = -(N * D - 1.) / 2.
+        r = np.sqrt(k**2 - (N * D - 2.)**2 / 2.)
         a, b = -k + r, -k - r
-        return 1 - (
-            factorial(N - 1)
-            * (b ** (N - 1) * (1 - a) - a ** (N - 1) * (1 - b))
-            / N ** (N - 2)
-            / (b - a)
-        )
-    elif (D > 0.5 and N % 2 == 0) or (D > (N - 1.0) / (2.0 * N) and N % 2 == 1):
+        return 1 - (factorial(N - 1) * (b**(N - 1) * (1 - a) - a**(N - 1) * (1 - b))
+                    / N**(N - 2) / (b - a))
+    elif (D > 0.5 and N % 2 == 0) or (D > (N - 1.) / (2. * N) and N % 2 == 1):
         # NOTE: the upper limit of this sum is taken from Stephens 1965
         t = np.arange(np.floor(N * (1 - D)) + 1)
         y = D + t / N
-        Tt = y ** (t - 3) * (
-            y**3 * N
-            - y**2 * t * (3 - 2 / N)
-            + y * t * (t - 1) * (3 - 2 / N) / N
-            - t * (t - 1) * (t - 2) / N**2
-        )
+        Tt = y**(t - 3) * (y**3 * N
+                           - y**2 * t * (3 - 2 / N)
+                           + y * t * (t - 1) * (3 - 2 / N) / N
+                           - t * (t - 1) * (t - 2) / N**2)
         term1 = comb(N, t)
-        term2 = (1 - D - t / N) ** (N - t - 1)
+        term2 = (1 - D - t / N)**(N - t - 1)
         # term1 is formally finite, but is approximated by numpy as np.inf for
         # large values, so we set them to zero manually when they would be
         # multiplied by zero anyway
-        term1[(term1 == np.inf) & (term2 == 0)] = 0.0
+        term1[(term1 == np.inf) & (term2 == 0)] = 0.
         final_term = Tt * term1 * term2
         return final_term.sum()
     else:
@@ -1410,11 +1379,7 @@ def kuiper_false_positive_probability(D: float, N: float) -> float:
         return S1 - 8 * D / 3 * S2
 
 
-def kuiper(
-    data: ArrayLike,
-    cdf: Callable = lambda x: x,
-    args: tuple | list | None = (),
-) -> tuple[float, float]:
+def kuiper(data, cdf=lambda x: x, args=()):
     """Compute the Kuiper statistic.
 
     Use the Kuiper statistic version of the Kolmogorov-Smirnov test to
@@ -1470,6 +1435,7 @@ def kuiper(
 
     References
     ----------
+
     .. [1] Stephens, M. A., "Use of the Kolmogorov-Smirnov, Cramer-Von Mises
            and Related Statistics Without Extensive Tables", Journal of the
            Royal Statistical Society. Series B (Methodological), Vol. 32,
@@ -1477,17 +1443,17 @@ def kuiper(
 
 
     """
+
     data = np.sort(data)
     cdfv = cdf(data, *args)
     N = len(data)
-    D = np.amax(cdfv - np.arange(N) / float(N)) + np.amax(
-        (np.arange(N) + 1) / float(N) - cdfv
-    )
+    D = (np.amax(cdfv - np.arange(N) / float(N)) +
+         np.amax((np.arange(N) + 1) / float(N) - cdfv))
 
     return D, kuiper_false_positive_probability(D, N)
 
 
-def kuiper_two(data1: ArrayLike, data2: ArrayLike) -> tuple[float, float]:
+def kuiper_two(data1, data2):
     """Compute the Kuiper statistic to compare two samples.
 
     Parameters
@@ -1511,25 +1477,22 @@ def kuiper_two(data1: ArrayLike, data2: ArrayLike) -> tuple[float, float]:
     """
     data1 = np.sort(data1)
     data2 = np.sort(data2)
-    (n1,) = data1.shape
-    (n2,) = data2.shape
-    common_type = np.result_type(data1.dtype, data2.dtype)
-    if not (
-        np.issubdtype(common_type, np.number)
-        and not np.issubdtype(common_type, np.complexfloating)
-    ):
-        raise ValueError("kuiper_two only accepts real inputs")
+    n1, = data1.shape
+    n2, = data2.shape
+    common_type = np.find_common_type([], [data1.dtype, data2.dtype])
+    if not (np.issubdtype(common_type, np.number)
+            and not np.issubdtype(common_type, np.complexfloating)):
+        raise ValueError('kuiper_two only accepts real inputs')
     # nans, if any, are at the end after sorting.
     if np.isnan(data1[-1]) or np.isnan(data2[-1]):
-        raise ValueError("kuiper_two only accepts non-nan inputs")
-    D = _stats.ks_2samp(np.asarray(data1, common_type), np.asarray(data2, common_type))
+        raise ValueError('kuiper_two only accepts non-nan inputs')
+    D = _stats.ks_2samp(np.asarray(data1, common_type),
+                        np.asarray(data2, common_type))
     Ne = len(data1) * len(data2) / float(len(data1) + len(data2))
     return D, kuiper_false_positive_probability(D, Ne)
 
 
-def fold_intervals(
-    intervals: list[tuple[float, float, float]],
-) -> tuple[NDArray[float], NDArray[float]]:
+def fold_intervals(intervals):
     """Fold the weighted intervals to the interval (0,1).
 
     Convert a list of intervals (ai, bi, wi) to a list of non-overlapping
@@ -1561,31 +1524,27 @@ def fold_intervals(
     r = []
     breaks = set()
     tot = 0
-    for a, b, wt in intervals:
+    for (a, b, wt) in intervals:
         tot += (np.ceil(b) - np.floor(a)) * wt
         fa = a % 1
         breaks.add(fa)
         r.append((0, fa, -wt))
         fb = b % 1
-        if fb == 0:
-            # b lies on a period boundary, so ceil(b) already counts no
-            # partial final period and nothing should be removed.
-            fb = 1.0
         breaks.add(fb)
         r.append((fb, 1, -wt))
 
-    breaks.add(0.0)
-    breaks.add(1.0)
+    breaks.add(0.)
+    breaks.add(1.)
     breaks = sorted(breaks)
-    breaks_map = {f: i for (i, f) in enumerate(breaks)}
+    breaks_map = dict([(f, i) for (i, f) in enumerate(breaks)])
     totals = np.zeros(len(breaks) - 1)
     totals += tot
-    for a, b, wt in r:
-        totals[breaks_map[a] : breaks_map[b]] += wt
+    for (a, b, wt) in r:
+        totals[breaks_map[a]:breaks_map[b]] += wt
     return np.array(breaks), totals
 
 
-def cdf_from_intervals(breaks: NDArray[float], totals: NDArray[float]) -> Callable:
+def cdf_from_intervals(breaks, totals):
     """Construct a callable piecewise-linear CDF from a pair of arrays.
 
     Take a pair of arrays in the format returned by fold_intervals and
@@ -1611,7 +1570,8 @@ def cdf_from_intervals(breaks: NDArray[float], totals: NDArray[float]) -> Callab
     if np.any(np.diff(breaks) <= 0):
         raise ValueError("Breaks must be strictly increasing")
     if np.any(totals < 0):
-        raise ValueError("Total weights in each subinterval must be nonnegative")
+        raise ValueError(
+            "Total weights in each subinterval must be nonnegative")
     if np.all(totals == 0):
         raise ValueError("At least one interval must have positive exposure")
     b = breaks.copy()
@@ -1620,7 +1580,7 @@ def cdf_from_intervals(breaks: NDArray[float], totals: NDArray[float]) -> Callab
     return lambda x: np.interp(x, b, c, 0, 1)
 
 
-def interval_overlap_length(i1: tuple[float, float], i2: tuple[float, float]) -> float:
+def interval_overlap_length(i1, i2):
     """Compute the length of overlap of two intervals.
 
     Parameters
@@ -1638,7 +1598,7 @@ def interval_overlap_length(i1: tuple[float, float], i2: tuple[float, float]) ->
     (c, d) = i2
     if a < c:
         if b < c:
-            return 0.0
+            return 0.
         elif b < d:
             return b - c
         else:
@@ -1652,9 +1612,7 @@ def interval_overlap_length(i1: tuple[float, float], i2: tuple[float, float]) ->
         return 0
 
 
-def histogram_intervals(
-    n: int, breaks: NDArray[float], totals: NDArray[float]
-) -> NDArray[float]:
+def histogram_intervals(n, breaks, totals):
     """Histogram of a piecewise-constant weight function.
 
     This function takes a piecewise-constant weight function and
@@ -1676,11 +1634,13 @@ def histogram_intervals(
 
     """
     h = np.zeros(n)
-    start = n * breaks[0]
-    for i, total in enumerate(totals):
-        end = n * breaks[i + 1]
-        for j in range(math.floor(start), math.ceil(end)):
-            h[j] += total * interval_overlap_length((j, j + 1), (start, end))
+    start = breaks[0]
+    for i in range(len(totals)):
+        end = breaks[i + 1]
+        for j in range(n):
+            ol = interval_overlap_length((float(j) / n,
+                                          float(j + 1) / n), (start, end))
+            h[j] += ol / (1. / n) * totals[i]
         start = end
 
     return h

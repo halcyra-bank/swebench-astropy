@@ -1,34 +1,19 @@
 """
 Table property for providing information about table.
 """
-
-from __future__ import annotations
-
-import os
-
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 import sys
-from collections.abc import Callable, Iterator
+import os
 from contextlib import contextmanager
-from typing import IO, TYPE_CHECKING, Any, Literal
+from inspect import isclass
 
 import numpy as np
-
 from astropy.utils.data_info import DataInfo
 
-from ._typing import ColumnLike
-
-if TYPE_CHECKING:
-    from .table import Table
-
-__all__ = ["TableInfo", "serialize_method_as", "table_info"]
+__all__ = ['table_info', 'TableInfo', 'serialize_method_as']
 
 
-def table_info(
-    tbl: Table,
-    option: str | Callable[..., Any] | list[str | Callable[..., Any]] = "attributes",
-    out: IO[str] | Literal[""] | None = "",
-) -> Table | None:
+def table_info(tbl, option='attributes', out=''):
     """
     Write summary information about column to the ``out`` filehandle.
     By default this prints to standard output via sys.stdout.
@@ -68,8 +53,6 @@ def table_info(
 
     Parameters
     ----------
-    tbl : `~astropy.table.Table`
-        Table to get information about.
     option : str, callable, list of (str or callable)
         Info option, defaults to 'attributes'.
     out : file-like, None
@@ -82,15 +65,15 @@ def table_info(
     """
     from .table import Table
 
-    if out == "":
+    if out == '':
         out = sys.stdout
 
     descr_vals = [tbl.__class__.__name__]
     if tbl.masked:
-        descr_vals.append("masked=True")
-    descr_vals.append(f"length={len(tbl)}")
+        descr_vals.append('masked=True')
+    descr_vals.append(f'length={len(tbl)}')
 
-    outlines = ["<" + " ".join(descr_vals) + ">"]
+    outlines = ['<' + ' '.join(descr_vals) + '>']
 
     cols = list(tbl.columns.values())
     if tbl.colnames:
@@ -107,55 +90,47 @@ def table_info(
 
     # Since info is going to a filehandle for viewing then remove uninteresting
     # columns.
-    if "class" in info.colnames:
+    if 'class' in info.colnames:
         # Remove 'class' info column if all table columns are the same class
         # and they are the default column class for that table.
-        uniq_types = {type(col) for col in cols}
+        uniq_types = set(type(col) for col in cols)
         if len(uniq_types) == 1 and isinstance(cols[0], tbl.ColumnClass):
-            del info["class"]
+            del info['class']
 
-    if "n_bad" in info.colnames and np.all(info["n_bad"] == 0):
-        del info["n_bad"]
+    if 'n_bad' in info.colnames and np.all(info['n_bad'] == 0):
+        del info['n_bad']
 
     # Standard attributes has 'length' but this is typically redundant
-    if "length" in info.colnames and np.all(info["length"] == len(tbl)):
-        del info["length"]
+    if 'length' in info.colnames and np.all(info['length'] == len(tbl)):
+        del info['length']
 
     for name in info.colnames:
-        if info[name].dtype.kind in "SU" and np.all(info[name] == ""):
+        if info[name].dtype.kind in 'SU' and np.all(info[name] == ''):
             del info[name]
 
     if tbl.colnames:
         outlines.extend(info.pformat(max_width=-1, max_lines=-1, show_unit=False))
     else:
-        outlines.append("<No columns>")
+        outlines.append('<No columns>')
 
     out.writelines(outline + os.linesep for outline in outlines)
 
 
 class TableInfo(DataInfo):
-    def __call__(
-        self,
-        option: str
-        | Callable[..., Any]
-        | list[str | Callable[..., Any]] = "attributes",
-        out: IO[str] | Literal[""] | None = "",
-    ) -> Table | None:
+    def __call__(self, option='attributes', out=''):
         return table_info(self._parent, option, out)
 
     __call__.__doc__ = table_info.__doc__
 
 
 @contextmanager
-def serialize_method_as(
-    tbl: Table, serialize_method: str | dict[str | type, str] | None
-) -> Iterator[None]:
+def serialize_method_as(tbl, serialize_method):
     """Context manager to temporarily override individual
     column info.serialize_method dict values.  The serialize_method
     attribute is an optional dict which might look like ``{'fits':
     'jd1_jd2', 'ecsv': 'formatted_value', ..}``.
 
-    ``serialize_method`` is a str or dict.  If str then it the value
+    ``serialize_method`` is a str or dict.  If str then it the the value
     is the ``serialize_method`` that will be used for all formats.
     If dict then the key values can be either:
 
@@ -178,8 +153,7 @@ def serialize_method_as(
     -------
     None (context manager)
     """
-
-    def get_override_sm(col: ColumnLike) -> str | None:
+    def get_override_sm(col):
         """
         Determine if the ``serialize_method`` str or dict specifies an
         override of column presets for ``col``.  Returns the matching
@@ -195,7 +169,7 @@ def serialize_method_as(
 
         # Otherwise look for subclass matches
         for key in serialize_method:
-            if isinstance(key, type) and isinstance(col, key):
+            if isclass(key) and isinstance(col, key):
                 return serialize_method[key]
 
         return None
@@ -212,7 +186,7 @@ def serialize_method_as(
         # Go through every column and if it has a serialize_method info
         # attribute then potentially update it for the duration of the write.
         for col in tbl.itercols():
-            if hasattr(col.info, "serialize_method"):
+            if hasattr(col.info, 'serialize_method'):
                 override_sm = get_override_sm(col)
                 if override_sm:
                     # Make a reference copy of the column serialize_method
@@ -225,9 +199,8 @@ def serialize_method_as(
                     # is not actually known (this gets determined by the write function
                     # in registry.py).  Note this creates a new temporary dict object
                     # so that the restored version is the same original object.
-                    col.info.serialize_method = dict.fromkeys(
-                        col.info.serialize_method, override_sm
-                    )
+                    col.info.serialize_method = {fmt: override_sm
+                                                 for fmt in col.info.serialize_method}
 
     # Finally yield for the context block
     try:

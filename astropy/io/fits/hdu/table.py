@@ -1,45 +1,34 @@
 # Licensed under a 3-clause BSD style license - see PYFITS.rst
 
 
+import contextlib
 import csv
-import math
 import operator
 import os
 import re
+import sys
 import textwrap
 import warnings
 from contextlib import suppress
 
 import numpy as np
+from numpy import char as chararray
 
+from .base import DELAYED, _ValidHDU, ExtensionHDU
 # This module may have many dependencies on astropy.io.fits.column, but
 # astropy.io.fits.column has fewer dependencies overall, so it's easier to
 # keep table/column-related utilities in astropy.io.fits.column
-from astropy.io.fits.column import (
-    ATTRIBUTE_TO_KEYWORD,
-    FITS2NUMPY,
-    KEYWORD_NAMES,
-    KEYWORD_TO_ATTRIBUTE,
-    TDEF_RE,
-    ColDefs,
-    Column,
-    _AsciiColDefs,
-    _cmp_recformats,
-    _convert_format,
-    _FormatP,
-    _FormatQ,
-    _makep,
-    _parse_tformat,
-    _scalar_to_format,
-)
+from astropy.io.fits.column import (FITS2NUMPY, KEYWORD_NAMES, KEYWORD_TO_ATTRIBUTE,
+                      ATTRIBUTE_TO_KEYWORD, TDEF_RE, Column, ColDefs,
+                      _AsciiColDefs, _FormatP, _FormatQ, _makep,
+                      _parse_tformat, _scalar_to_format, _convert_format,
+                      _cmp_recformats)
 from astropy.io.fits.fitsrec import FITS_rec, _get_recarray_field, _has_unicode_fields
 from astropy.io.fits.header import Header, _pad_length
-from astropy.io.fits.util import _is_int, _str_to_num, path_like
-from astropy.utils import lazyproperty
-from astropy.utils.compat import NUMPY_LT_2_5
-from astropy.utils.exceptions import AstropyUserWarning
+from astropy.io.fits.util import _is_int, _str_to_num
 
-from .base import DELAYED, ExtensionHDU, _ValidHDU
+from astropy.utils import lazyproperty
+from astropy.utils.exceptions import AstropyDeprecationWarning
 
 
 class FITSTableDumpDialect(csv.excel):
@@ -47,8 +36,8 @@ class FITSTableDumpDialect(csv.excel):
     A CSV dialect for the Astropy format of ASCII dumps of FITS tables.
     """
 
-    delimiter = " "
-    lineterminator = "\n"
+    delimiter = ' '
+    lineterminator = '\n'
     quotechar = '"'
     quoting = csv.QUOTE_ALL
     skipinitialspace = True
@@ -68,13 +57,6 @@ class _TableLikeHDU(_ValidHDU):
     # after restructuring to support uints by default on a per-column basis
     _uint = False
 
-    # The following flag can be used by subclasses to determine whether to load
-    # variable length data from the heap automatically or whether the columns
-    # should contain the size and offset in the heap and let the subclass
-    # decide when to load the data from the heap. This can be used for example
-    # in CompImageHDU to only load data tiles that are needed.
-    _load_variable_length_data = True
-
     @classmethod
     def match_header(cls, header):
         """
@@ -82,19 +64,12 @@ class _TableLikeHDU(_ValidHDU):
         This is even more abstract than _TableBaseHDU which is specifically for
         the standard ASCII and Binary Table types.
         """
+
         raise NotImplementedError
 
     @classmethod
-    def from_columns(
-        cls,
-        columns,
-        header=None,
-        nrows=0,
-        fill=False,
-        character_as_bytes=False,
-        logical_as_bytes=False,
-        **kwargs,
-    ):
+    def from_columns(cls, columns, header=None, nrows=0, fill=False,
+                     character_as_bytes=False, **kwargs):
         """
         Given either a `ColDefs` object, a sequence of `Column` objects,
         or another table HDU or table data (a `FITS_rec` or multi-field
@@ -139,34 +114,16 @@ class _TableLikeHDU(_ValidHDU):
             HDU. By default this is `False` and (unicode) strings are returned,
             but for large tables this may use up a lot of memory.
 
-        logical_as_bytes : bool
-            Whether to return raw bytes for logical columns when accessed from
-            the HDU. By default this is `False` and boolean values are returned.
-            When `True`, columns with format ``L`` are returned as single-byte
-            string arrays (dtype ``|S1``) whose elements are ``b'T'`` for True,
-            ``b'F'`` for False, and ``b'\x00'`` for undefined (NULL). This
-            allows distinguishing between False and NULL values.
-
         Notes
         -----
         Any additional keyword arguments accepted by the HDU class's
         ``__init__`` may also be passed in as keyword arguments.
         """
+
         coldefs = cls._columns_type(columns)
-        data = FITS_rec.from_columns(
-            coldefs,
-            nrows=nrows,
-            fill=fill,
-            character_as_bytes=character_as_bytes,
-            logical_as_bytes=logical_as_bytes,
-        )
-        hdu = cls(
-            data=data,
-            header=header,
-            character_as_bytes=character_as_bytes,
-            logical_as_bytes=logical_as_bytes,
-            **kwargs,
-        )
+        data = FITS_rec.from_columns(coldefs, nrows=nrows, fill=fill,
+                                     character_as_bytes=character_as_bytes)
+        hdu = cls(data=data, header=header, character_as_bytes=character_as_bytes, **kwargs)
         coldefs._add_listener(hdu)
         return hdu
 
@@ -175,6 +132,7 @@ class _TableLikeHDU(_ValidHDU):
         """
         The :class:`ColDefs` objects describing the columns in this table.
         """
+
         # The base class doesn't make any assumptions about where the column
         # definitions come from, so just return an empty ColDefs
         return ColDefs([])
@@ -187,27 +145,30 @@ class _TableLikeHDU(_ValidHDU):
 
         For now this is an internal-only attribute.
         """
+
         raise NotImplementedError
 
     def _get_tbdata(self):
         """Get the table data from an input HDU object."""
+
         columns = self.columns
 
         # TODO: Details related to variable length arrays need to be dealt with
         # specifically in the BinTableHDU class, since they're a detail
         # specific to FITS binary tables
-        if (
-            self._load_variable_length_data
-            and any(type(r) in (_FormatP, _FormatQ) for r in columns._recformats)
-            and self._data_size is not None
-            and self._data_size > self._theap
-        ):
+        if (any(type(r) in (_FormatP, _FormatQ)
+                for r in columns._recformats) and
+                self._data_size is not None and
+                self._data_size > self._theap):
             # We have a heap; include it in the raw_data
-            raw_data = self._get_raw_data(self._data_size, np.uint8, self._data_offset)
-            tbsize = self._header["NAXIS1"] * self._header["NAXIS2"]
-            data = raw_data[:tbsize].view(dtype=columns.dtype, type=np.rec.recarray)
+            raw_data = self._get_raw_data(self._data_size, np.uint8,
+                                          self._data_offset)
+            tbsize = self._header['NAXIS1'] * self._header['NAXIS2']
+            data = raw_data[:tbsize].view(dtype=columns.dtype,
+                                          type=np.rec.recarray)
         else:
-            raw_data = self._get_raw_data(self._nrows, columns.dtype, self._data_offset)
+            raw_data = self._get_raw_data(self._nrows, columns.dtype,
+                                          self._data_offset)
             if raw_data is None:
                 # This can happen when a brand new table HDU is being created
                 # and no data has been assigned to the columns, which case just
@@ -216,28 +177,24 @@ class _TableLikeHDU(_ValidHDU):
 
             data = raw_data.view(np.rec.recarray)
 
-        data = self._init_tbdata(data)
+        self._init_tbdata(data)
         data = data.view(self._data_type)
-        data._load_variable_length_data = self._load_variable_length_data
         columns._add_listener(data)
         return data
 
     def _init_tbdata(self, data):
         columns = self.columns
 
-        if NUMPY_LT_2_5:
-            data.dtype = data.dtype.newbyteorder(">")
-        else:
-            data = data.view(data.dtype.newbyteorder(">"))
+        data.dtype = data.dtype.newbyteorder('>')
 
         # hack to enable pseudo-uint support
         data._uint = self._uint
 
         # pass datLoc, for P format
         data._heapoffset = self._theap
-        data._heapsize = self._header["PCOUNT"]
-        data._tbsize = self._header["NAXIS1"] * self._header["NAXIS2"]
-        data._gap = self._theap - data._tbsize
+        data._heapsize = self._header['PCOUNT']
+        tbsize = self._header['NAXIS1'] * self._header['NAXIS2']
+        data._gap = self._theap - tbsize
 
         # pass the attributes
         for idx, col in enumerate(columns):
@@ -247,12 +204,11 @@ class _TableLikeHDU(_ValidHDU):
         # delete the _arrays attribute so that it is recreated to point to the
         # new data placed in the column object above
         del columns._arrays
-        return data
 
     def _update_load_data(self):
         """Load the data if asked to."""
         if not self._data_loaded:
-            self.data  # noqa: B018
+            self.data
 
     def _update_column_added(self, columns, column):
         """
@@ -261,11 +217,8 @@ class _TableLikeHDU(_ValidHDU):
         """
         # recreate data from the columns
         self.data = FITS_rec.from_columns(
-            self.columns,
-            nrows=self._nrows,
-            fill=False,
-            character_as_bytes=self._character_as_bytes,
-            logical_as_bytes=self._logical_as_bytes,
+            self.columns, nrows=self._nrows, fill=False,
+            character_as_bytes=self._character_as_bytes
         )
 
     def _update_column_removed(self, columns, col_idx):
@@ -275,11 +228,8 @@ class _TableLikeHDU(_ValidHDU):
         """
         # recreate data from the columns
         self.data = FITS_rec.from_columns(
-            self.columns,
-            nrows=self._nrows,
-            fill=False,
-            character_as_bytes=self._character_as_bytes,
-            logical_as_bytes=self._logical_as_bytes,
+            self.columns, nrows=self._nrows, fill=False,
+            character_as_bytes=self._character_as_bytes
         )
 
 
@@ -310,13 +260,6 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
         Whether to return bytes for string columns. By default this is `False`
         and (unicode) strings are returned, but this does not respect memory
         mapping and loads the whole column in memory when accessed.
-    logical_as_bytes : bool
-        Whether to return raw bytes for logical columns. By default this is
-        `False` and boolean values are returned. When `True`, columns with
-        format ``L`` are returned as single-byte string arrays (dtype ``|S1``)
-        whose elements are ``b'T'`` for True, ``b'F'`` for False, and
-        ``b'\x00'`` for undefined (NULL). This allows distinguishing between
-        False and NULL values.
     """
 
     _manages_own_heap = False
@@ -329,26 +272,18 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
     which perform their own heap maintenance.
     """
 
-    def __init__(
-        self,
-        data=None,
-        header=None,
-        name=None,
-        uint=False,
-        ver=None,
-        character_as_bytes=False,
-        logical_as_bytes=False,
-    ):
+    def __init__(self, data=None, header=None, name=None, uint=False, ver=None,
+                 character_as_bytes=False):
+
         super().__init__(data=data, header=header, name=name, ver=ver)
 
         self._uint = uint
         self._character_as_bytes = character_as_bytes
-        self._logical_as_bytes = logical_as_bytes
 
         if data is DELAYED:
             # this should never happen
             if header is None:
-                raise ValueError("No header to setup HDU.")
+                raise ValueError('No header to setup HDU.')
 
             # if the file is read the first time, no need to copy, and keep it
             # unchanged
@@ -357,17 +292,17 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
         else:
             # construct a list of cards of minimal header
             cards = [
-                ("XTENSION", self._extension, self._ext_comment),
-                ("BITPIX", 8, "array data type"),
-                ("NAXIS", 2, "number of array dimensions"),
-                ("NAXIS1", 0, "length of dimension 1"),
-                ("NAXIS2", 0, "length of dimension 2"),
-                ("PCOUNT", 0, "number of group parameters"),
-                ("GCOUNT", 1, "number of groups"),
-                ("TFIELDS", 0, "number of table fields"),
-            ]
+                ('XTENSION', self._extension, self._ext_comment),
+                ('BITPIX', 8, 'array data type'),
+                ('NAXIS', 2, 'number of array dimensions'),
+                ('NAXIS1', 0, 'length of dimension 1'),
+                ('NAXIS2', 0, 'length of dimension 2'),
+                ('PCOUNT', 0, 'number of group parameters'),
+                ('GCOUNT', 1, 'number of groups'),
+                ('TFIELDS', 0, 'number of table fields')]
 
             if header is not None:
+
                 # Make a "copy" (not just a view) of the input header, since it
                 # may get modified.  the data is still a "view" (for now)
                 hcopy = header.copy(strip=True)
@@ -381,10 +316,57 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
                     self.data = data
                 else:
                     self.data = self._data_type.from_columns(data)
+
+                # TEMP: Special column keywords are normally overwritten by attributes
+                # from Column objects. In Astropy 3.0, several new keywords are now
+                # recognized as being special column keywords, but we don't
+                # automatically clear them yet, as we need to raise a deprecation
+                # warning for at least one major version.
+                if header is not None:
+                    future_ignore = set()
+                    for keyword in header.keys():
+                        match = TDEF_RE.match(keyword)
+                        try:
+                            base_keyword = match.group('label')
+                        except Exception:
+                            continue                # skip if there is no match
+                        if base_keyword in {'TCTYP', 'TCUNI', 'TCRPX', 'TCRVL', 'TCDLT', 'TRPOS'}:
+                            future_ignore.add(base_keyword)
+                    if future_ignore:
+                        keys = ', '.join(x + 'n' for x in sorted(future_ignore))
+                        warnings.warn("The following keywords are now recognized as special "
+                                      "column-related attributes and should be set via the "
+                                      "Column objects: {}. In future, these values will be "
+                                      "dropped from manually specified headers automatically "
+                                      "and replaced with values generated based on the "
+                                      "Column objects.".format(keys), AstropyDeprecationWarning)
+
+                # TODO: Too much of the code in this class uses header keywords
+                # in making calculations related to the data size.  This is
+                # unreliable, however, in cases when users mess with the header
+                # unintentionally--code that does this should be cleaned up.
+                self._header['NAXIS1'] = self.data._raw_itemsize
+                self._header['NAXIS2'] = self.data.shape[0]
+                self._header['TFIELDS'] = len(self.data._coldefs)
+
+                self.columns = self.data._coldefs
+                self.columns._add_listener(self.data)
+                self.update()
+
+                with suppress(TypeError, AttributeError):
+                    # Make the ndarrays in the Column objects of the ColDefs
+                    # object of the HDU reference the same ndarray as the HDU's
+                    # FITS_rec object.
+                    for idx, col in enumerate(self.columns):
+                        col.array = self.data.field(idx)
+
+                    # Delete the _arrays attribute so that it is recreated to
+                    # point to the new data placed in the column objects above
+                    del self.columns._arrays
             elif data is None:
                 pass
             else:
-                raise TypeError("Table data has incorrect type.")
+                raise TypeError('Table data has incorrect type.')
 
         # Ensure that the correct EXTNAME is set on the new header if one was
         # created, or that it overrides the existing EXTNAME if different
@@ -400,6 +382,7 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
         the ASCII and Binary Table HDU types, which should be used instead of
         this.
         """
+
         raise NotImplementedError
 
     @lazyproperty
@@ -407,7 +390,8 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
         """
         The :class:`ColDefs` objects describing the columns in this table.
         """
-        if self._has_data and hasattr(self.data, "_coldefs"):
+
+        if self._has_data and hasattr(self.data, '_coldefs'):
             return self.data._coldefs
         return self._columns_type(self)
 
@@ -416,15 +400,14 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
         data = self._get_tbdata()
         data._coldefs = self.columns
         data._character_as_bytes = self._character_as_bytes
-        data._logical_as_bytes = self._logical_as_bytes
         # Columns should now just return a reference to the data._coldefs
         del self.columns
         return data
 
     @data.setter
     def data(self, data):
-        if "data" in self.__dict__:
-            if self.__dict__["data"] is data:
+        if 'data' in self.__dict__:
+            if self.__dict__['data'] is data:
                 return
             else:
                 self._data_replaced = True
@@ -435,10 +418,10 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
 
         if data is None and self.columns:
             # Create a new table with the same columns, but empty rows
-            formats = ",".join(self.columns._recformats)
-            data = np.rec.array(
-                None, formats=formats, names=self.columns.names, shape=0
-            )
+            formats = ','.join(self.columns._recformats)
+            data = np.rec.array(None, formats=formats,
+                                names=self.columns.names,
+                                shape=0)
 
         if isinstance(data, np.ndarray) and data.dtype.fields is not None:
             # Go ahead and always make a view, even if the data is already the
@@ -453,31 +436,20 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
                 new_columns = self._columns_type(data.columns)
                 data = FITS_rec.from_columns(new_columns)
 
-            if "data" in self.__dict__:
-                self.columns._remove_listener(self.__dict__["data"])
-            self.__dict__["data"] = data
+            if 'data' in self.__dict__:
+                self.columns._remove_listener(self.__dict__['data'])
+            self.__dict__['data'] = data
 
             self.columns = self.data.columns
             self.columns._add_listener(self.data)
-            self.update_header()
+            self.update()
 
             with suppress(TypeError, AttributeError):
                 # Make the ndarrays in the Column objects of the ColDefs
                 # object of the HDU reference the same ndarray as the HDU's
                 # FITS_rec object.
-                # Suppress the NULL-values warning emitted by
-                # ``_convert_other`` / ``_convert_p`` during this internal
-                # plumbing: a warning here would fire before the user has
-                # explicitly read the column. The user will still see the
-                # warning on their first real access.
-                with warnings.catch_warnings():
-                    warnings.filterwarnings(
-                        "ignore",
-                        message=r".*[Cc]olumn '.*' contains NULL",
-                        category=AstropyUserWarning,
-                    )
-                    for idx, col in enumerate(self.columns):
-                        col.array = self.data.field(idx)
+                for idx, col in enumerate(self.columns):
+                    col.array = self.data.field(idx)
 
                 # Delete the _arrays attribute so that it is recreated to
                 # point to the new data placed in the column objects above
@@ -485,7 +457,7 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
         elif data is None:
             pass
         else:
-            raise TypeError("Table data has incorrect type.")
+            raise TypeError('Table data has incorrect type.')
 
         # returning the data signals to lazyproperty that we've already handled
         # setting self.__dict__['data']
@@ -494,22 +466,26 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
     @property
     def _nrows(self):
         if not self._data_loaded:
-            return self._header.get("NAXIS2", 0)
+            return self._header.get('NAXIS2', 0)
         else:
             return len(self.data)
 
-    @property
+    @lazyproperty
     def _theap(self):
-        size = self._header["NAXIS1"] * self._header["NAXIS2"]
-        return self._header.get("THEAP", size)
+        size = self._header['NAXIS1'] * self._header['NAXIS2']
+        return self._header.get('THEAP', size)
 
-    def update_header(self):
+    # TODO: Need to either rename this to update_header, for symmetry with the
+    # Image HDUs, or just at some point deprecate it and remove it altogether,
+    # since header updates should occur automatically when necessary...
+    def update(self):
         """
         Update header keywords to reflect recent changes of columns.
         """
-        self._header.set("NAXIS1", self.data._raw_itemsize, after="NAXIS")
-        self._header.set("NAXIS2", self.data.shape[0], after="NAXIS1")
-        self._header.set("TFIELDS", len(self.columns), after="GCOUNT")
+
+        self._header.set('NAXIS1', self.data._raw_itemsize, after='NAXIS')
+        self._header.set('NAXIS2', self.data.shape[0], after='NAXIS1')
+        self._header.set('TFIELDS', len(self.columns), after='GCOUNT')
 
         self._clear_table_keywords()
         self._populate_table_keywords()
@@ -518,25 +494,27 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
         """
         Make a copy of the table HDU, both header and data are copied.
         """
+
         # touch the data, so it's defined (in the case of reading from a
         # FITS file)
-        return self.__class__(data=self.data.copy(), header=self._header.copy())
+        return self.__class__(data=self.data.copy(),
+                              header=self._header.copy())
 
-    def _prewriteto(self, inplace=False):
+    def _prewriteto(self, checksum=False, inplace=False):
         if self._has_data:
-            self.data._scale_back(update_heap_pointers=not self._manages_own_heap)
+            self.data._scale_back(
+                update_heap_pointers=not self._manages_own_heap)
             # check TFIELDS and NAXIS2
-            self._header["TFIELDS"] = len(self.data._coldefs)
-            self._header["NAXIS2"] = self.data.shape[0]
+            self._header['TFIELDS'] = len(self.data._coldefs)
+            self._header['NAXIS2'] = self.data.shape[0]
 
             # calculate PCOUNT, for variable length tables
-            tbsize = self._header["NAXIS1"] * self._header["NAXIS2"]
-            heapstart = self._header.get("THEAP", tbsize)
-            self.data._tbsize = tbsize
+            tbsize = self._header['NAXIS1'] * self._header['NAXIS2']
+            heapstart = self._header.get('THEAP', tbsize)
             self.data._gap = heapstart - tbsize
             pcount = self.data._heapsize + self.data._gap
             if pcount > 0:
-                self._header["PCOUNT"] = pcount
+                self._header['PCOUNT'] = pcount
 
             # update the other T****n keywords
             self._populate_table_keywords()
@@ -545,57 +523,49 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
             for idx in range(self.data._nfields):
                 format = self.data._coldefs._recformats[idx]
                 if isinstance(format, _FormatP):
-                    if self.data._load_variable_length_data:
-                        _max = self.data.field(idx).max
-                    else:
-                        _max = self.data.field(idx)[:, 0].max()
+                    _max = self.data.field(idx).max
                     # May be either _FormatP or _FormatQ
                     format_cls = format.__class__
-                    format = format_cls(format.dtype, repeat=format.repeat, max=_max)
-                    self._header["TFORM" + str(idx + 1)] = format.tform
-        return super()._prewriteto(inplace)
+                    format = format_cls(format.dtype, repeat=format.repeat,
+                                        max=_max)
+                    self._header['TFORM' + str(idx + 1)] = format.tform
+        return super()._prewriteto(checksum, inplace)
 
-    def _verify(self, option="warn"):
+    def _verify(self, option='warn'):
         """
         _TableBaseHDU verify method.
         """
+
         errs = super()._verify(option=option)
-        if len(self._header) > 1:
-            if not (
-                isinstance(self._header[0], str)
-                and self._header[0].rstrip() == self._extension
-            ):
-                err_text = "The XTENSION keyword must match the HDU type."
-                fix_text = f"Converted the XTENSION keyword to {self._extension}."
+        if (len(self._header) > 1):
+            if not (isinstance(self._header[0], str) and
+                    self._header[0].rstrip() == self._extension):
+
+                err_text = 'The XTENSION keyword must match the HDU type.'
+                fix_text = f'Converted the XTENSION keyword to {self._extension}.'
 
                 def fix(header=self._header):
                     header[0] = (self._extension, self._ext_comment)
 
-                errs.append(
-                    self.run_option(
-                        option, err_text=err_text, fix_text=fix_text, fix=fix
-                    )
-                )
+                errs.append(self.run_option(option, err_text=err_text,
+                                            fix_text=fix_text, fix=fix))
 
-            self.req_cards("NAXIS", None, lambda v: v == 2, 2, option, errs)
-            self.req_cards("BITPIX", None, lambda v: v == 8, 8, option, errs)
-            self.req_cards(
-                "TFIELDS",
-                7,
-                lambda v: _is_int(v) and v >= 0 and v <= 999,
-                0,
-                option,
-                errs,
-            )
-            tfields = self._header["TFIELDS"]
+            self.req_cards('NAXIS', None, lambda v: (v == 2), 2, option, errs)
+            self.req_cards('BITPIX', None, lambda v: (v == 8), 8, option, errs)
+            self.req_cards('TFIELDS', 7,
+                           lambda v: (_is_int(v) and v >= 0 and v <= 999), 0,
+                           option, errs)
+            tfields = self._header['TFIELDS']
             for idx in range(tfields):
-                self.req_cards("TFORM" + str(idx + 1), None, None, None, option, errs)
+                self.req_cards('TFORM' + str(idx + 1), None, None, None, option,
+                               errs)
         return errs
 
     def _summary(self):
         """
         Summarize the HDU: name, dimensions, and formats.
         """
+
         class_name = self.__class__.__name__
 
         # if data is touched, use data info.
@@ -610,12 +580,11 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
 
         # if data is not touched yet, use header info.
         else:
-            nrows = self._header["NAXIS2"]
-            ncols = self._header["TFIELDS"]
-            format = ", ".join(
-                [self._header["TFORM" + str(j + 1)] for j in range(ncols)]
-            )
-            format = f"[{format}]"
+            nrows = self._header['NAXIS2']
+            ncols = self._header['TFIELDS']
+            format = ', '.join([self._header['TFORM' + str(j + 1)]
+                                for j in range(ncols)])
+            format = f'[{format}]'
         dims = f"{nrows}R x {ncols}C"
         ncards = len(self._header)
 
@@ -627,12 +596,12 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
         # Fix the header to reflect the column removal
         self._clear_table_keywords(index=idx)
 
-    def _update_column_attribute_changed(
-        self, column, col_idx, attr, old_value, new_value
-    ):
+    def _update_column_attribute_changed(self, column, col_idx, attr,
+                                         old_value, new_value):
         """
         Update the header when one of the column objects is updated.
         """
+
         # base_keyword is the keyword without the index such as TDIM
         # while keyword is like TDIM1
         base_keyword = ATTRIBUTE_TO_KEYWORD[attr]
@@ -653,15 +622,15 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
             for before_keyword in reversed(KEYWORD_NAMES[:keyword_idx]):
                 before_keyword += str(col_idx + 1)
                 if before_keyword in self._header:
-                    self._header.insert(
-                        before_keyword, (keyword, new_value), after=True
-                    )
+                    self._header.insert(before_keyword, (keyword, new_value),
+                                        after=True)
                     break
             else:
-                for after_keyword in KEYWORD_NAMES[keyword_idx + 1 :]:
+                for after_keyword in KEYWORD_NAMES[keyword_idx + 1:]:
                     after_keyword += str(col_idx + 1)
                     if after_keyword in self._header:
-                        self._header.insert(after_keyword, (keyword, new_value))
+                        self._header.insert(after_keyword,
+                                            (keyword, new_value))
                         break
                 else:
                     # Just append
@@ -675,6 +644,7 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
         up keywords for any other columns).  The index is zero-based.
         Otherwise keywords for all columns.
         """
+
         # First collect all the table structure related keyword in the header
         # into a single list so we can then sort them by index, which will be
         # useful later for updating the header in a sensible order (since the
@@ -684,18 +654,26 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
         for idx, keyword in enumerate(self._header.keys()):
             match = TDEF_RE.match(keyword)
             try:
-                base_keyword = match.group("label")
+                base_keyword = match.group('label')
             except Exception:
-                continue  # skip if there is no match
+                continue                # skip if there is no match
 
             if base_keyword in KEYWORD_TO_ATTRIBUTE:
-                num = int(match.group("num")) - 1  # convert to zero-base
-                table_keywords.append((idx, match.group(0), base_keyword, num))
+
+                # TEMP: For Astropy 3.0 we don't clear away the following keywords
+                # as we are first raising a deprecation warning that these will be
+                # dropped automatically if they were specified in the header. We
+                # can remove this once we are happy to break backward-compatibility
+                if base_keyword in {'TCTYP', 'TCUNI', 'TCRPX', 'TCRVL', 'TCDLT', 'TRPOS'}:
+                    continue
+
+                num = int(match.group('num')) - 1  # convert to zero-base
+                table_keywords.append((idx, match.group(0), base_keyword,
+                                       num))
 
         # First delete
-        rev_sorted_idx_0 = sorted(
-            table_keywords, key=operator.itemgetter(0), reverse=True
-        )
+        rev_sorted_idx_0 = sorted(table_keywords, key=operator.itemgetter(0),
+                                  reverse=True)
         for idx, keyword, _, num in rev_sorted_idx_0:
             if index is None or index == num:
                 del self._header[idx]
@@ -708,29 +686,24 @@ class _TableBaseHDU(ExtensionHDU, _TableLikeHDU):
                     continue
 
                 old_card = self._header.cards[keyword]
-                new_card = (base_keyword + str(num), old_card.value, old_card.comment)
+                new_card = (base_keyword + str(num), old_card.value,
+                            old_card.comment)
                 self._header.insert(keyword, new_card)
                 del self._header[keyword]
 
             # Also decrement TFIELDS
-            if "TFIELDS" in self._header:
-                self._header["TFIELDS"] -= 1
+            if 'TFIELDS' in self._header:
+                self._header['TFIELDS'] -= 1
 
     def _populate_table_keywords(self):
         """Populate the new table definition keywords from the header."""
-        # Ensure that TFIELDS is written so that we can append the other
-        # keywords after it
-        self._header.set("TFIELDS", len(self.columns), after="GCOUNT")
 
-        # Put the table keywords in order after TFIELDS
-        after = "TFIELDS"
         for idx, column in enumerate(self.columns):
             for keyword, attr in KEYWORD_TO_ATTRIBUTE.items():
                 val = getattr(column, attr)
                 if val is not None:
                     keyword = keyword + str(idx + 1)
-                    self._header.set(keyword, val, after=after)
-                    after = keyword
+                    self._header[keyword] = val
 
 
 class TableHDU(_TableBaseHDU):
@@ -754,41 +727,20 @@ class TableHDU(_TableBaseHDU):
         Whether to return bytes for string columns. By default this is `False`
         and (unicode) strings are returned, but this does not respect memory
         mapping and loads the whole column in memory when accessed.
-    logical_as_bytes : bool
-        Whether to return raw bytes for logical columns. By default this is
-        `False` and boolean values are returned. Note: ASCII tables do not
-        support logical columns, so this parameter has no effect for TableHDU.
 
     """
 
-    _extension = "TABLE"
-    _ext_comment = "ASCII table extension"
+    _extension = 'TABLE'
+    _ext_comment = 'ASCII table extension'
 
-    _padding_byte = " "
+    _padding_byte = ' '
     _columns_type = _AsciiColDefs
 
-    __format_RE = re.compile(r"(?P<code>[ADEFIJ])(?P<width>\d+)(?:\.(?P<prec>\d+))?")
+    __format_RE = re.compile(
+        r'(?P<code>[ADEFIJ])(?P<width>\d+)(?:\.(?P<prec>\d+))?')
 
-    def __init__(
-        self,
-        data=None,
-        header=None,
-        name=None,
-        ver=None,
-        character_as_bytes=False,
-        logical_as_bytes=False,
-    ):
-        super().__init__(
-            data,
-            header,
-            name=name,
-            ver=ver,
-            character_as_bytes=character_as_bytes,
-            logical_as_bytes=logical_as_bytes,
-        )
-        # Note: ASCII tables don't support logical columns, but we accept
-        # this parameter for API consistency with BinTableHDU
-        self._logical_as_bytes = logical_as_bytes
+    def __init__(self, data=None, header=None, name=None, ver=None, character_as_bytes=False):
+        super().__init__(data, header, name=name, ver=ver, character_as_bytes=character_as_bytes)
 
     @classmethod
     def match_header(cls, header):
@@ -796,7 +748,7 @@ class TableHDU(_TableBaseHDU):
         xtension = card.value
         if isinstance(xtension, str):
             xtension = xtension.rstrip()
-        return card.keyword == "XTENSION" and xtension == cls._extension
+        return card.keyword == 'XTENSION' and xtension == cls._extension
 
     def _get_tbdata(self):
         columns = self.columns
@@ -816,14 +768,13 @@ class TableHDU(_TableBaseHDU):
         dtype = {}
 
         for idx in range(len(columns)):
-            data_type = "S" + str(columns.spans[idx])
+            data_type = 'S' + str(columns.spans[idx])
 
             if idx == len(columns) - 1:
                 # The last column is padded out to the value of NAXIS1
-                if self._header["NAXIS1"] > itemsize:
-                    data_type = "S" + str(
-                        columns.spans[idx] + self._header["NAXIS1"] - itemsize
-                    )
+                if self._header['NAXIS1'] > itemsize:
+                    data_type = 'S' + str(columns.spans[idx] +
+                                self._header['NAXIS1'] - itemsize)
             dtype[columns.names[idx]] = (data_type, columns.starts[idx] - 1)
 
         raw_data = self._get_raw_data(self._nrows, dtype, self._data_offset)
@@ -835,16 +786,19 @@ class TableHDU(_TableBaseHDU):
         """
         Calculate the value for the ``DATASUM`` card in the HDU.
         """
+
         if self._has_data:
             # We have the data to be used.
             # We need to pad the data to a block length before calculating
             # the datasum.
             bytes_array = self.data.view(type=np.ndarray, dtype=np.ubyte)
-            padding = np.frombuffer(_pad_length(self.size) * b" ", dtype=np.ubyte)
+            padding = np.frombuffer(_pad_length(self.size) * b' ',
+                                    dtype=np.ubyte)
 
             d = np.append(bytes_array, padding)
 
-            return self._compute_checksum(d)
+            cs = self._compute_checksum(d)
+            return cs
         else:
             # This is the case where the data has not been read from the file
             # yet.  We can handle that in a generic manner so we do it in the
@@ -852,15 +806,17 @@ class TableHDU(_TableBaseHDU):
             # all.  This can also be handled in a generic manner.
             return super()._calculate_datasum()
 
-    def _verify(self, option="warn"):
+    def _verify(self, option='warn'):
         """
         `TableHDU` verify method.
         """
+
         errs = super()._verify(option=option)
-        self.req_cards("PCOUNT", None, lambda v: v == 0, 0, option, errs)
-        tfields = self._header["TFIELDS"]
+        self.req_cards('PCOUNT', None, lambda v: (v == 0), 0, option, errs)
+        tfields = self._header['TFIELDS']
         for idx in range(tfields):
-            self.req_cards("TBCOL" + str(idx + 1), None, _is_int, None, option, errs)
+            self.req_cards('TBCOL' + str(idx + 1), None, _is_int, None, option,
+                           errs)
         return errs
 
 
@@ -887,50 +843,25 @@ class BinTableHDU(_TableBaseHDU):
         Whether to return bytes for string columns. By default this is `False`
         and (unicode) strings are returned, but this does not respect memory
         mapping and loads the whole column in memory when accessed.
-    logical_as_bytes : bool
-        Whether to return raw bytes for logical columns. By default this is
-        `False` and boolean values are returned. When `True`, columns with
-        format ``L`` are returned as single-byte string arrays (dtype ``|S1``)
-        whose elements are ``b'T'`` for True, ``b'F'`` for False, and
-        ``b'\x00'`` for undefined (NULL). This allows distinguishing between
-        False and NULL values.
 
     """
 
-    _extension = "BINTABLE"
-    _ext_comment = "binary table extension"
+    _extension = 'BINTABLE'
+    _ext_comment = 'binary table extension'
 
-    def __init__(
-        self,
-        data=None,
-        header=None,
-        name=None,
-        uint=False,
-        ver=None,
-        character_as_bytes=False,
-        logical_as_bytes=False,
-    ):
-        if data is not None and data is not DELAYED:
-            from astropy.table import Table
+    def __init__(self, data=None, header=None, name=None, uint=False, ver=None,
+                 character_as_bytes=False):
+        from astropy.table import Table
+        if isinstance(data, Table):
+            from astropy.io.fits.convenience import table_to_hdu
+            hdu = table_to_hdu(data)
+            if header is not None:
+                hdu.header.update(header)
+            data = hdu.data
+            header = hdu.header
 
-            if isinstance(data, Table):
-                from astropy.io.fits.convenience import table_to_hdu
-
-                hdu = table_to_hdu(data, character_as_bytes=character_as_bytes)
-                if header is not None:
-                    hdu.header.update(header)
-                data = hdu.data
-                header = hdu.header
-
-        super().__init__(
-            data,
-            header,
-            name=name,
-            uint=uint,
-            ver=ver,
-            character_as_bytes=character_as_bytes,
-            logical_as_bytes=logical_as_bytes,
-        )
+        super().__init__(data, header, name=name, uint=uint, ver=ver,
+                         character_as_bytes=character_as_bytes)
 
     @classmethod
     def match_header(cls, header):
@@ -938,43 +869,46 @@ class BinTableHDU(_TableBaseHDU):
         xtension = card.value
         if isinstance(xtension, str):
             xtension = xtension.rstrip()
-        return card.keyword == "XTENSION" and xtension in (cls._extension, "A3DTABLE")
+        return (card.keyword == 'XTENSION' and
+                xtension in (cls._extension, 'A3DTABLE'))
 
     def _calculate_datasum_with_heap(self):
         """
-        Calculate the value for the ``DATASUM`` card given the input data.
+        Calculate the value for the ``DATASUM`` card given the input data
         """
-        csum = 0
-        for piece in _as_bigendian_pieces(self.data):
-            csum = self._compute_checksum(piece, csum)
 
-        # determine if we can read the heap data from the file on disk
-        try_from_disk = self._manages_own_heap or not self._data_loaded
+        with _binary_table_byte_swap(self.data) as data:
+            dout = data.view(type=np.ndarray, dtype=np.ubyte)
+            csum = self._compute_checksum(dout)
 
-        # Now add in the heap data to the checksum. We can skip any gap
-        # between the table and the heap since it's all zeros and doesn't
-        # contribute to the checksum. However, the heap may not start at a
-        # boundary between the 4-byte blocks used for the checksum (32 bits),
-        # either because there's no THEAP keyword and the main table data
-        # ends in the middle of a 4-byte block, or because the THEAP keyword
-        # exists and it's not a multiple of 4. In those cases, we must pad
-        # the heap data with zeros, such that it is aligned correctly
-        # for the checksum calculation. We do this by padding the first few
-        # bytes of the heap (if necessary), then calculating the checksum for
-        # the rest of the heap data normally.
-        heap_data = self.data._get_heap_data(try_from_disk)
-        if extra := self._theap % 4:
-            first_part = np.zeros(4, dtype=np.ubyte)
-            first_part[extra : extra + len(heap_data)] = heap_data[: 4 - extra]
-            csum = self._compute_checksum(first_part, csum)
-            return self._compute_checksum(heap_data[4 - extra :], csum)
+            # Now add in the heap data to the checksum (we can skip any gap
+            # between the table and the heap since it's all zeros and doesn't
+            # contribute to the checksum
+            if data._get_raw_data() is None:
+                # This block is still needed because
+                # test_variable_length_table_data leads to ._get_raw_data
+                # returning None which means _get_heap_data doesn't work.
+                # Which happens when the data is loaded in memory rather than
+                # being unloaded on disk
+                for idx in range(data._nfields):
+                    if isinstance(data.columns._recformats[idx], _FormatP):
+                        for coldata in data.field(idx):
+                            # coldata should already be byteswapped from the call
+                            # to _binary_table_byte_swap
+                            if not len(coldata):
+                                continue
 
-        return self._compute_checksum(heap_data, csum)
+                            csum = self._compute_checksum(coldata, csum)
+            else:
+                csum = self._compute_checksum(data._get_heap_data(), csum)
+
+            return csum
 
     def _calculate_datasum(self):
         """
         Calculate the value for the ``DATASUM`` card in the HDU.
         """
+
         if self._has_data:
             # This method calculates the datasum while incorporating any
             # heap data, which is obviously not handled from the base
@@ -990,42 +924,81 @@ class BinTableHDU(_TableBaseHDU):
     def _writedata_internal(self, fileobj):
         size = 0
 
-        data = self.data
-        if data is None:
+        if self.data is None:
             return size
 
-        if _has_unicode_fields(data):
-            raise RuntimeError("Found unicode fields. Please report.")
+        with _binary_table_byte_swap(self.data) as data:
+            if _has_unicode_fields(data):
+                # If the raw data was a user-supplied recarray, we can't write
+                # unicode columns directly to the file, so we have to switch
+                # to a slower row-by-row write
+                self._writedata_by_row(fileobj)
+            else:
+                fileobj.writearray(data)
+                # write out the heap of variable length array columns this has
+                # to be done after the "regular" data is written (above)
+                # to avoid a bug in the lustre filesystem client, don't
+                # write 0-byte objects
+                if data._gap > 0:
+                    fileobj.write((data._gap * '\0').encode('ascii'))
 
-        for piece in _as_bigendian_pieces(data):
-            fileobj.writearray(piece)
+            nbytes = data._gap
 
-        # write out the heap of variable length array columns this has
-        # to be done after the "regular" data is written (above)
-        # to avoid a bug in the lustre filesystem client, don't
-        # write 0-byte objects
-        if data._gap > 0:
-            fileobj.write(data._gap * b"\0")
+            if not self._manages_own_heap:
+                # Write the heap data one column at a time, in the order
+                # that the data pointers appear in the column (regardless
+                # if that data pointer has a different, previous heap
+                # offset listed)
+                for idx in range(data._nfields):
+                    if not isinstance(data.columns._recformats[idx],
+                                      _FormatP):
+                        continue
 
-        nbytes = data._gap
+                    field = self.data.field(idx)
+                    for row in field:
+                        if len(row) > 0:
+                            nbytes += row.nbytes
+                            fileobj.writearray(row)
+            else:
+                heap_data = data._get_heap_data()
+                if len(heap_data) > 0:
+                    nbytes += len(heap_data)
+                    fileobj.writearray(heap_data)
 
-        # determine of we can read the heap data from the file on disk
-        try_from_disk = self._manages_own_heap or not self._data_loaded
+            data._heapsize = nbytes - data._gap
+            size += nbytes
 
-        heap_data = data._get_heap_data(try_from_disk)
-        if len(heap_data) > 0:
-            nbytes += len(heap_data)
-            fileobj.writearray(heap_data)
-
-        data._heapsize = nbytes - data._gap
-        size += nbytes
-
-        size += data.size * data._raw_itemsize
+        size += self.data.size * self.data._raw_itemsize
 
         return size
 
-    _tdump_file_format = textwrap.dedent(
-        """
+    def _writedata_by_row(self, fileobj):
+        fields = [self.data.field(idx)
+                  for idx in range(len(self.data.columns))]
+
+        # Creating Record objects is expensive (as in
+        # `for row in self.data:` so instead we just iterate over the row
+        # indices and get one field at a time:
+        for idx in range(len(self.data)):
+            for field in fields:
+                item = field[idx]
+                field_width = None
+
+                if field.dtype.kind == 'U':
+                    # Read the field *width* by reading past the field kind.
+                    i = field.dtype.str.index(field.dtype.kind)
+                    field_width = int(field.dtype.str[i+1:])
+                    item = np.char.encode(item, 'ascii')
+
+                fileobj.writearray(item)
+                if field_width is not None:
+                    j = item.dtype.str.index(item.dtype.kind)
+                    item_length = int(item.dtype.str[j+1:])
+                    # Fix padding problem (see #5296).
+                    padding = '\x00'*(field_width - item_length)
+                    fileobj.write(padding.encode('ascii'))
+
+    _tdump_file_format = textwrap.dedent("""
 
         - **datafile:** Each line of the data file represents one row of table
           data.  The data is output one column at a time in column order.  If
@@ -1076,8 +1049,7 @@ class BinTableHDU(_TableBaseHDU):
         - **hfile:** Each line of the header parameters file provides the
           definition of a single HDU header card as represented by the card
           image.
-      """
-    )
+      """)
 
     def dump(self, datafile=None, cdfile=None, hfile=None, overwrite=False):
         """
@@ -1112,18 +1084,13 @@ class BinTableHDU(_TableBaseHDU):
         The `load` method can be used to create a new table from the three
         plain text (ASCII) files.
         """
-        if isinstance(datafile, path_like):
-            datafile = os.path.expanduser(datafile)
-        if isinstance(cdfile, path_like):
-            cdfile = os.path.expanduser(cdfile)
-        if isinstance(hfile, path_like):
-            hfile = os.path.expanduser(hfile)
+
         # check if the output files already exist
         exist = []
         files = [datafile, cdfile, hfile]
 
         for f in files:
-            if isinstance(f, path_like):
+            if isinstance(f, str):
                 if os.path.exists(f) and os.path.getsize(f) != 0:
                     if overwrite:
                         os.remove(f)
@@ -1131,11 +1098,11 @@ class BinTableHDU(_TableBaseHDU):
                         exist.append(f)
 
         if exist:
-            raise OSError(
-                "  ".join([f"File '{f}' already exists." for f in exist])
-                + "  If you mean to replace the file(s) then use the argument "
-                "'overwrite=True'."
-            )
+            raise OSError('  '.join([f"File '{f}' already exists."
+                                     for f in exist])+"  If you mean to "
+                                                      "replace the file(s) "
+                                                      "then use the argument "
+                                                      "'overwrite=True'.")
 
         # Process the data
         self._dump_data(datafile)
@@ -1146,12 +1113,13 @@ class BinTableHDU(_TableBaseHDU):
 
         # Process the header parameters
         if hfile:
-            self._header.tofile(hfile, sep="\n", endcard=False, padding=False)
+            self._header.tofile(hfile, sep='\n', endcard=False, padding=False)
 
     if isinstance(dump.__doc__, str):
-        dump.__doc__ += _tdump_file_format.replace("\n", "\n        ")
+        dump.__doc__ += _tdump_file_format.replace('\n', '\n        ')
 
-    def load(cls, datafile, cdfile=None, hfile=None, replace=False, header=None):
+    def load(cls, datafile, cdfile=None, hfile=None, replace=False,
+             header=None):
         """
         Create a table from the input ASCII files.  The input is from up to
         three separate files, one containing column definitions, one containing
@@ -1201,6 +1169,7 @@ class BinTableHDU(_TableBaseHDU):
         parameters.  The `dump` method can be used to create the initial ASCII
         files.
         """
+
         # Process the parameter file
         if header is None:
             header = Header()
@@ -1209,9 +1178,8 @@ class BinTableHDU(_TableBaseHDU):
             if replace:
                 header = Header.fromtextfile(hfile)
             else:
-                header.extend(
-                    Header.fromtextfile(hfile), update=True, update_first=True
-                )
+                header.extend(Header.fromtextfile(hfile), update=True,
+                              update_first=True)
 
         coldefs = None
         # Process the column definitions file
@@ -1229,7 +1197,7 @@ class BinTableHDU(_TableBaseHDU):
         return hdu
 
     if isinstance(load.__doc__, str):
-        load.__doc__ += _tdump_file_format.replace("\n", "\n        ")
+        load.__doc__ += _tdump_file_format.replace('\n', '\n        ')
 
     load = classmethod(load)
     # Have to create a classmethod from this here instead of as a decorator;
@@ -1240,34 +1208,35 @@ class BinTableHDU(_TableBaseHDU):
         Write the table data in the ASCII format read by BinTableHDU.load()
         to fileobj.
         """
+
         if not fileobj and self._file:
             root = os.path.splitext(self._file.name)[0]
-            fileobj = root + ".txt"
+            fileobj = root + '.txt'
 
         close_file = False
 
         if isinstance(fileobj, str):
-            fileobj = open(fileobj, "w")
+            fileobj = open(fileobj, 'w')
             close_file = True
 
         linewriter = csv.writer(fileobj, dialect=FITSTableDumpDialect)
 
         # Process each row of the table and output one row at a time
         def format_value(val, format):
-            if format[0] == "S":
+            if format[0] == 'S':
                 itemsize = int(format[1:])
-                return "{:{size}}".format(val, size=itemsize)
-            elif format in np.typecodes["AllInteger"]:
+                return '{:{size}}'.format(val, size=itemsize)
+            elif format in np.typecodes['AllInteger']:
                 # output integer
-                return f"{val:21d}"
-            elif format in np.typecodes["Complex"]:
-                return f"{val.real:21.15g}+{val.imag:.15g}j"
-            elif format in np.typecodes["Float"]:
+                return f'{val:21d}'
+            elif format in np.typecodes['Complex']:
+                return f'{val.real:21.15g}+{val.imag:.15g}j'
+            elif format in np.typecodes['Float']:
                 # output floating point
-                return f"{val:#21.15g}"
+                return f'{val:#21.15g}'
 
         for row in self.data:
-            line = []  # the line for this row of the table
+            line = []   # the line for this row of the table
 
             # Process each column of the row.
             for column in self.columns:
@@ -1280,8 +1249,8 @@ class BinTableHDU(_TableBaseHDU):
                     # P format means this is a variable length array so output
                     # the length of the array for this row and set the format
                     # for the VLA data
-                    line.append("VLA_Length=")
-                    line.append(f"{len(row[column.name]):21d}")
+                    line.append('VLA_Length=')
+                    line.append(f'{len(row[column.name]):21d}')
                     _, dtype, option = _parse_tformat(column.format)
                     vla_format = FITS2NUMPY[option[0]][0]
 
@@ -1293,16 +1262,17 @@ class BinTableHDU(_TableBaseHDU):
                     # The column data is a single element
                     dtype = self.data.dtype.fields[column.name][0]
                     array_format = dtype.char
-                    if array_format == "V":
+                    if array_format == 'V':
                         array_format = dtype.base.char
-                    if array_format == "S":
+                    if array_format == 'S':
                         array_format += str(dtype.itemsize)
 
-                    if dtype.char == "V":
+                    if dtype.char == 'V':
                         for value in row[column.name].flat:
                             line.append(format_value(value, array_format))
                     else:
-                        line.append(format_value(row[column.name], array_format))
+                        line.append(format_value(row[column.name],
+                                    array_format))
             linewriter.writerow(line)
         if close_file:
             fileobj.close()
@@ -1312,23 +1282,22 @@ class BinTableHDU(_TableBaseHDU):
         Write the column definition parameters in the ASCII format read by
         BinTableHDU.load() to fileobj.
         """
+
         close_file = False
 
         if isinstance(fileobj, str):
-            fileobj = open(fileobj, "w")
+            fileobj = open(fileobj, 'w')
             close_file = True
 
         # Process each column of the table and output the result to the
         # file one at a time
         for column in self.columns:
             line = [column.name, column.format]
-            attrs = ["disp", "unit", "dim", "null", "bscale", "bzero"]
-            line += [
-                "{!s:16s}".format(value or '""')
-                for value in (getattr(column, attr) for attr in attrs)
-            ]
-            fileobj.write(" ".join(line))
-            fileobj.write("\n")
+            attrs = ['disp', 'unit', 'dim', 'null', 'bscale', 'bzero']
+            line += ['{!s:16s}'.format(value if value else '""')
+                     for value in (getattr(column, attr) for attr in attrs)]
+            fileobj.write(' '.join(line))
+            fileobj.write('\n')
 
         if close_file:
             fileobj.close()
@@ -1338,11 +1307,11 @@ class BinTableHDU(_TableBaseHDU):
         """
         Read the table data from the ASCII file output by BinTableHDU.dump().
         """
+
         close_file = False
 
-        if isinstance(fileobj, path_like):
-            fileobj = os.path.expanduser(fileobj)
-            fileobj = open(fileobj)
+        if isinstance(fileobj, str):
+            fileobj = open(fileobj, 'r')
             close_file = True
 
         initialpos = fileobj.tell()  # We'll be returning here later
@@ -1377,7 +1346,7 @@ class BinTableHDU(_TableBaseHDU):
             col = 0
             idx = 0
             while idx < len(row):
-                if row[idx] == "VLA_Length=":
+                if row[idx] == 'VLA_Length=':
                     if col < len(vla_lengths):
                         vla_length = vla_lengths[col]
                     else:
@@ -1406,11 +1375,8 @@ class BinTableHDU(_TableBaseHDU):
         # TODO: In the future maybe enable loading a bit at a time so that we
         # can convert from this format to an actual FITS file on disk without
         # needing enough physical memory to hold the entire thing at once
-        hdu = BinTableHDU.from_columns(
-            np.zeros(1, dtype=dtype).view(np.recarray),
-            nrows=nrows,
-            fill=True,
-        )
+        hdu = BinTableHDU.from_columns(np.recarray(shape=1, dtype=dtype),
+                                       nrows=nrows, fill=True)
 
         # TODO: It seems to me a lot of this could/should be handled from
         # within the FITS_rec class rather than here.
@@ -1418,7 +1384,7 @@ class BinTableHDU(_TableBaseHDU):
         for idx, length in enumerate(vla_lengths):
             if length is not None:
                 arr = data.columns._arrays[idx]
-                dt = recformats[idx][len(str(length)) :]
+                dt = recformats[idx][len(str(length)):]
 
                 # NOTE: FormatQ not supported here; it's hard to determine
                 # whether or not it will be necessary to use a wider descriptor
@@ -1431,9 +1397,9 @@ class BinTableHDU(_TableBaseHDU):
 
         def format_value(col, val):
             # Special formatting for a couple particular data types
-            if recformats[col] == FITS2NUMPY["L"]:
+            if recformats[col] == FITS2NUMPY['L']:
                 return bool(int(val))
-            elif recformats[col] == FITS2NUMPY["M"]:
+            elif recformats[col] == FITS2NUMPY['M']:
                 # For some reason, in arrays/fields where numpy expects a
                 # complex it's not happy to take a string representation
                 # (though it's happy to do that in other contexts), so we have
@@ -1449,15 +1415,15 @@ class BinTableHDU(_TableBaseHDU):
             col = 0
             idx = 0
             while idx < len(line):
-                if line[idx] == "VLA_Length=":
+                if line[idx] == 'VLA_Length=':
                     vla_len = vla_lengths[col]
                     idx += 2
                     slice_ = slice(idx, idx + vla_len)
-                    data[row][col][:] = line[idx : idx + vla_len]
+                    data[row][col][:] = line[idx:idx + vla_len]
                     idx += vla_len
                 elif dtype[col].shape:
                     # This is an array column
-                    array_size = math.prod(dtype[col].shape)
+                    array_size = int(np.multiply.reduce(dtype[col].shape))
                     slice_ = slice(idx, idx + array_size)
                     idx += array_size
                 else:
@@ -1468,9 +1434,8 @@ class BinTableHDU(_TableBaseHDU):
                     data[row][col] = format_value(col, line[idx])
                     idx += 1
                 else:
-                    data[row][col].flat[:] = [
-                        format_value(col, val) for val in line[slice_]
-                    ]
+                    data[row][col].flat[:] = [format_value(col, val)
+                                              for val in line[slice_]]
 
                 col += 1
 
@@ -1485,11 +1450,11 @@ class BinTableHDU(_TableBaseHDU):
         Read the table column definitions from the ASCII file output by
         BinTableHDU.dump().
         """
+
         close_file = False
 
-        if isinstance(fileobj, path_like):
-            fileobj = os.path.expanduser(fileobj)
-            fileobj = open(fileobj)
+        if isinstance(fileobj, str):
+            fileobj = open(fileobj, 'r')
             close_file = True
 
         columns = []
@@ -1497,11 +1462,11 @@ class BinTableHDU(_TableBaseHDU):
         for line in fileobj:
             words = line[:-1].split()
             kwargs = {}
-            for key in ["name", "format", "disp", "unit", "dim"]:
-                kwargs[key] = words.pop(0).replace('""', "")
+            for key in ['name', 'format', 'disp', 'unit', 'dim']:
+                kwargs[key] = words.pop(0).replace('""', '')
 
-            for key in ["null", "bscale", "bzero"]:
-                word = words.pop(0).replace('""', "")
+            for key in ['null', 'bscale', 'bzero']:
+                word = words.pop(0).replace('""', '')
                 if word:
                     word = _str_to_num(word)
                 kwargs[key] = word
@@ -1513,55 +1478,70 @@ class BinTableHDU(_TableBaseHDU):
         return ColDefs(columns)
 
 
-def _as_bigendian_pieces(data):
-    """Convert the data to bigendian and view as bytes.
-
-    If any conversion is needed, iterates over 64k blocks of data, to
-    avoid copying possibly very large arrays.
+@contextlib.contextmanager
+def _binary_table_byte_swap(data):
     """
-    dtype = data.dtype
-    dtype_big = dtype.newbyteorder(">")
-    if dtype == dtype_big:
-        yield data.view(type=np.ndarray, dtype=np.ubyte)
-        return
+    Ensures that all the data of a binary FITS table (represented as a FITS_rec
+    object) is in a big-endian byte order.  Columns are swapped in-place one
+    at a time, and then returned to their previous byte order when this context
+    manager exits.
 
-    # Get indices that reorder bytes such that little endian items are
-    # converted to bigendian.
-    indices = np.arange(data.dtype.itemsize)
-    for idx, name in enumerate(dtype.names):
+    Because a new dtype is needed to represent the byte-swapped columns, the
+    new dtype is temporarily applied as well.
+    """
+
+    orig_dtype = data.dtype
+
+    names = []
+    formats = []
+    offsets = []
+
+    to_swap = []
+
+    if sys.byteorder == 'little':
+        swap_types = ('<', '=')
+    else:
+        swap_types = ('<',)
+
+    for idx, name in enumerate(orig_dtype.names):
         field = _get_recarray_field(data, idx)
 
-        field_dtype, field_offset = dtype.fields[name]
-        # swap indices for fields that are not bigendian.
-        # must use field_dtype.base here since for multi-element dtypes,
-        # the .str will be '|V<N>' where <N> is the total bytes per element.
-        if field_dtype != dtype_big.fields[name][0]:
-            offset = field_offset
-            # For complex types, swap each float component independently
-            # rather than reversing all bytes of the complex number
-            # (which would swap real and imaginary parts).
-            if field_dtype.base.kind == "c":
-                swap_itemsize = field_dtype.base.itemsize // 2
-            else:
-                swap_itemsize = field_dtype.base.itemsize
-            # Reorder every element of a possible sub-array,
-            # and every component of complex numbers.
-            n_swaps = field_dtype.itemsize // swap_itemsize
-            for i in range(n_swaps):
-                indices[offset : offset + swap_itemsize] = indices[
-                    offset : offset + swap_itemsize
-                ][::-1]
-                offset += swap_itemsize
+        field_dtype, field_offset = orig_dtype.fields[name]
+        names.append(name)
+        formats.append(field_dtype)
+        offsets.append(field_offset)
 
-    # Reordering the data by indexing makes copies, so work in pieces.
-    # Each piece except the last must span a whole number of 4-byte words:
-    # _calculate_datasum_with_heap feeds the pieces to the 32-bit FITS
-    # checksum one at a time, so a piece ending mid-word would misalign the
-    # running checksum and yield a wrong DATASUM. Rounding the row count down
-    # to a multiple of four keeps every piece length (rows * itemsize) a
-    # multiple of four bytes.
-    data_bytes = data.view(np.ndarray)[..., np.newaxis].view(np.ubyte)
-    step = max(65536 // len(indices) // 4 * 4, 4)
-    for piece in np.split(data_bytes, range(0, len(data), step)):
-        if len(piece):
-            yield piece[..., indices].ravel()
+        if isinstance(field, chararray.chararray):
+            continue
+
+        # only swap unswapped
+        # must use field_dtype.base here since for multi-element dtypes,
+        # the .str with be '|V<N>' where <N> is the total bytes per element
+        if field.itemsize > 1 and field_dtype.base.str[0] in swap_types:
+            to_swap.append(field)
+            # Override the dtype for this field in the new record dtype with
+            # the byteswapped version
+            formats[-1] = field_dtype.newbyteorder()
+
+        # deal with var length table
+        recformat = data.columns._recformats[idx]
+        if isinstance(recformat, _FormatP):
+            coldata = data.field(idx)
+            for c in coldata:
+                if (not isinstance(c, chararray.chararray) and
+                        c.itemsize > 1 and c.dtype.str[0] in swap_types):
+                    to_swap.append(c)
+
+    for arr in reversed(to_swap):
+        arr.byteswap(True)
+
+    data.dtype = np.dtype({'names': names,
+                           'formats': formats,
+                           'offsets': offsets})
+
+    yield data
+
+    for arr in to_swap:
+        arr.byteswap(True)
+
+    data.dtype = orig_dtype

@@ -1,47 +1,29 @@
+# -*- coding: utf-8 -*-
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 """Sundry function and class decorators."""
 
+
 import functools
 import inspect
-import sys
 import textwrap
 import threading
 import types
 import warnings
-from functools import wraps
 from inspect import signature
-from types import FunctionType
 
-from .exceptions import (
-    AstropyDeprecationWarning,
-    AstropyPendingDeprecationWarning,
-    AstropyUserWarning,
-)
+from .exceptions import (AstropyDeprecationWarning, AstropyUserWarning,
+                         AstropyPendingDeprecationWarning)
 
-__all__ = [
-    "classproperty",
-    "deprecated",
-    "deprecated_attribute",
-    "deprecated_renamed_argument",
-    "format_doc",
-    "lazyproperty",
-    "sharedmethod",
-]
+
+__all__ = ['classproperty', 'deprecated', 'deprecated_attribute',
+           'deprecated_renamed_argument', 'format_doc',
+           'lazyproperty', 'sharedmethod']
 
 _NotFound = object()
 
 
-def deprecated(  # ruff: ignore[PLR0917]
-    since,
-    message="",
-    name="",
-    alternative="",
-    pending=False,
-    obj_type=None,
-    warning_type=AstropyDeprecationWarning,
-    *,
-    pending_warning_type=AstropyPendingDeprecationWarning,
-):
+def deprecated(since, message='', name='', alternative='', pending=False,
+               obj_type=None, warning_type=AstropyDeprecationWarning):
     """
     Used to mark a function or class as deprecated.
 
@@ -50,8 +32,8 @@ def deprecated(  # ruff: ignore[PLR0917]
     Parameters
     ----------
     since : str
-        The release at which this API became deprecated.
-        This is required.
+        The release at which this API became deprecated.  This is
+        required.
 
     message : str, optional
         Override the default deprecation message.  The format
@@ -78,7 +60,7 @@ def deprecated(  # ruff: ignore[PLR0917]
         tell the user about this alternative if provided.
 
     pending : bool, optional
-        If True, uses a ``pending_warning_type`` instead of a
+        If True, uses a AstropyPendingDeprecationWarning instead of a
         ``warning_type``.
 
     obj_type : str, optional
@@ -88,12 +70,8 @@ def deprecated(  # ruff: ignore[PLR0917]
     warning_type : Warning
         Warning to be issued.
         Default is `~astropy.utils.exceptions.AstropyDeprecationWarning`.
-
-    pending_warning_type : Warning
-        Pending warning to be issued.
-        This only works if ``pending`` is set to True.
-        Default is `~astropy.utils.exceptions.AstropyPendingDeprecationWarning`.
     """
+
     method_types = (classmethod, staticmethod, types.MethodType)
 
     def deprecate_doc(old_doc, message):
@@ -102,13 +80,15 @@ def deprecated(  # ruff: ignore[PLR0917]
         to it.
         """
         if not old_doc:
-            old_doc = ""
-        old_doc = textwrap.dedent(old_doc).strip("\n")
-        new_doc = f"\n.. deprecated:: {since}\n    {message.strip()}\n\n" + old_doc
+            old_doc = ''
+        old_doc = textwrap.dedent(old_doc).strip('\n')
+        new_doc = (('\n.. deprecated:: {since}'
+                    '\n    {message}\n\n'.format(
+                     **{'since': since, 'message': message.strip()})) + old_doc)
         if not old_doc:
             # This is to prevent a spurious 'unexpected unindent' warning from
             # docutils when the original docstring was blank.
-            new_doc += r"\ "
+            new_doc += r'\ '
         return new_doc
 
     def get_function(func):
@@ -125,16 +105,17 @@ def deprecated(  # ruff: ignore[PLR0917]
         Returns a wrapped function that displays ``warning_type``
         when it is called.
         """
+
         if isinstance(func, method_types):
             func_wrapper = type(func)
         else:
-            func_wrapper = lambda f: f
+            func_wrapper = lambda f: f  # noqa: E731
 
         func = get_function(func)
 
         def deprecated_func(*args, **kwargs):
             if pending:
-                category = pending_warning_type
+                category = AstropyPendingDeprecationWarning
             else:
                 category = warning_type
 
@@ -146,11 +127,11 @@ def deprecated(  # ruff: ignore[PLR0917]
         # functools.wraps on it, but we normally don't care.
         # This crazy way to get the type of a wrapper descriptor is
         # straight out of the Python 3.3 inspect module docs.
-        if type(func) is not type(str.__dict__["__add__"]):
+        if type(func) is not type(str.__dict__['__add__']):  # noqa: E721
             deprecated_func = functools.wraps(func)(deprecated_func)
 
-        deprecated_func.__doc__ = deprecate_doc(deprecated_func.__doc__, message)
-        deprecated_func.__deprecated__ = message
+        deprecated_func.__doc__ = deprecate_doc(
+            deprecated_func.__doc__, message)
 
         return func_wrapper(deprecated_func)
 
@@ -170,62 +151,48 @@ def deprecated(  # ruff: ignore[PLR0917]
           with pickle and will look weird in the Sphinx docs.
         """
         cls.__doc__ = deprecate_doc(cls.__doc__, message)
-        cls.__deprecated__ = message
         if cls.__new__ is object.__new__:
-            cls.__init__ = deprecate_function(
-                get_function(cls.__init__), message, warning_type
-            )
+            cls.__init__ = deprecate_function(get_function(cls.__init__),
+                                              message, warning_type)
         else:
-            cls.__new__ = deprecate_function(
-                get_function(cls.__new__), message, warning_type
-            )
+            cls.__new__ = deprecate_function(get_function(cls.__new__),
+                                             message, warning_type)
         return cls
 
-    def deprecate(  # ruff: ignore[PLR0917]
-        obj,
-        message=message,
-        name=name,
-        alternative=alternative,
-        pending=pending,
-        warning_type=warning_type,
-    ):
+    def deprecate(obj, message=message, name=name, alternative=alternative,
+                  pending=pending, warning_type=warning_type):
         if obj_type is None:
             if isinstance(obj, type):
-                obj_type_name = "class"
+                obj_type_name = 'class'
             elif inspect.isfunction(obj):
-                obj_type_name = "function"
+                obj_type_name = 'function'
             elif inspect.ismethod(obj) or isinstance(obj, method_types):
-                obj_type_name = "method"
+                obj_type_name = 'method'
             else:
-                obj_type_name = "object"
+                obj_type_name = 'object'
         else:
             obj_type_name = obj_type
 
         if not name:
             name = get_function(obj).__name__
 
-        altmessage = ""
+        altmessage = ''
         if not message or type(message) is type(deprecate):
             if pending:
-                message = (
-                    "The {func} {obj_type} will be deprecated in a future version."
-                )
+                message = ('The {func} {obj_type} will be deprecated in a '
+                           'future version.')
             else:
-                message = (
-                    "The {func} {obj_type} is deprecated and may "
-                    "be removed in a future version."
-                )
+                message = ('The {func} {obj_type} is deprecated and may '
+                           'be removed in a future version.')
             if alternative:
-                altmessage = f"\n        Use {alternative} instead."
+                altmessage = f'\n        Use {alternative} instead.'
 
-        message = (
-            message.format(
-                func=name,
-                name=name,
-                alternative=alternative,
-                obj_type=obj_type_name,
-            )
-        ) + altmessage
+        message = ((message.format(**{
+            'func': name,
+            'name': name,
+            'alternative': alternative,
+            'obj_type': obj_type_name})) +
+            altmessage)
 
         if isinstance(obj, type):
             return deprecate_class(obj, message, warning_type)
@@ -238,21 +205,14 @@ def deprecated(  # ruff: ignore[PLR0917]
     return deprecate
 
 
-def deprecated_attribute(  # ruff: ignore[PLR0917]
-    name,
-    since,
-    message=None,
-    alternative=None,
-    pending=False,
-    warning_type=AstropyDeprecationWarning,
-    pending_warning_type=AstropyPendingDeprecationWarning,
-):
+def deprecated_attribute(name, since, message=None, alternative=None,
+                         pending=False, warning_type=AstropyDeprecationWarning):
     """
     Used to mark a public attribute as deprecated.  This creates a
     property that will warn when the given attribute name is accessed.
     To prevent the warning (i.e. for internal code), use the private
     name for the attribute by prepending an underscore
-    (i.e. ``self._name``), or set an alternative explicitly.
+    (i.e. ``self._name``).
 
     Parameters
     ----------
@@ -283,42 +243,24 @@ def deprecated_attribute(  # ruff: ignore[PLR0917]
         Warning to be issued.
         Default is `~astropy.utils.exceptions.AstropyDeprecationWarning`.
 
-    pending_warning_type : Warning
-        Pending warning to be issued.
-        This only works if ``pending`` is set to True.
-        Default is `~astropy.utils.exceptions.AstropyPendingDeprecationWarning`.
-
     Examples
     --------
+
     ::
 
         class MyClass:
             # Mark the old_name as deprecated
-            old_name = deprecated_attribute("old_name", "0.1")
+            old_name = misc.deprecated_attribute('old_name', '0.1')
 
             def method(self):
                 self._old_name = 42
-
-        class MyClass2:
-            old_name = deprecated_attribute(
-                "old_name", "1.2", alternative="new_name"
-            )
-
-            def method(self):
-                self.new_name = 24
     """
-    private_name = alternative or "_" + name
+    private_name = '_' + name
 
-    specific_deprecated = deprecated(
-        since,
-        name=name,
-        obj_type="attribute",
-        message=message,
-        alternative=alternative,
-        pending=pending,
-        warning_type=warning_type,
-        pending_warning_type=pending_warning_type,
-    )
+    specific_deprecated = deprecated(since, name=name, obj_type='attribute',
+                                     message=message, alternative=alternative,
+                                     pending=pending,
+                                     warning_type=warning_type)
 
     @specific_deprecated
     def get(self):
@@ -335,17 +277,11 @@ def deprecated_attribute(  # ruff: ignore[PLR0917]
     return property(get, set, delete)
 
 
-def deprecated_renamed_argument(  # ruff: ignore[PLR0917]
-    old_name,
-    new_name,
-    since,
-    arg_in_kwargs=False,
-    relax=False,
-    pending=False,
-    warning_type=AstropyDeprecationWarning,
-    alternative="",
-    message="",
-):
+def deprecated_renamed_argument(old_name, new_name, since,
+                                arg_in_kwargs=False, relax=False,
+                                pending=False,
+                                warning_type=AstropyDeprecationWarning,
+                                alternative='', message=''):
     """Deprecate a _renamed_ or _removed_ function argument.
 
     The decorator assumes that the argument with the ``old_name`` was removed
@@ -526,9 +462,8 @@ def deprecated_renamed_argument(  # ruff: ignore[PLR0917]
                 else:
                     raise TypeError(
                         f'"{new_name[i]}" was not specified in the function '
-                        "signature. If it was meant to be part of "
-                        '"**kwargs" then set "arg_in_kwargs" to "True"'
-                    )
+                        'signature. If it was meant to be part of '
+                        '"**kwargs" then set "arg_in_kwargs" to "True"')
 
                 # There are several possibilities now:
 
@@ -547,19 +482,15 @@ def deprecated_renamed_argument(  # ruff: ignore[PLR0917]
                 # 3.) positional-only argument, varargs, varkwargs or some
                 #     unknown type:
                 else:
-                    raise TypeError(
-                        f'cannot replace argument "{new_name[i]}" '
-                        f"of kind {repr(param.kind)}."
-                    )
+                    raise TypeError(f'cannot replace argument "{new_name[i]}" '
+                                    f'of kind {repr(param.kind)}.')
 
         @functools.wraps(function)
         def wrapper(*args, **kwargs):
             for i in range(n):
-                msg = message[i] or (
-                    f'"{old_name[i]}" was deprecated in '
-                    f"version {since[i]} and will be removed "
-                    "in a future version. "
-                )
+                msg = message[i] or (f'"{old_name[i]}" was deprecated in '
+                                     f'version {since[i]} and will be removed '
+                                     'in a future version. ')
                 # The only way to have oldkeyword inside the function is
                 # that it is passed as kwarg because the oldkeyword
                 # parameter was renamed to newkeyword.
@@ -572,11 +503,12 @@ def deprecated_renamed_argument(  # ruff: ignore[PLR0917]
                             if new_name[i] is not None:
                                 msg += f'Use argument "{new_name[i]}" instead.'
                             elif alternative:
-                                msg += f"\n        Use {alternative} instead."
+                                msg += f'\n        Use {alternative} instead.'
                         warnings.warn(msg, warning_type, stacklevel=2)
 
                     # Check if the newkeyword was given as well.
-                    newarg_in_args = position[i] is not None and len(args) > position[i]
+                    newarg_in_args = (position[i] is not None and
+                                      len(args) > position[i])
                     newarg_in_kwargs = new_name[i] in kwargs
 
                     if newarg_in_args or newarg_in_kwargs:
@@ -586,15 +518,13 @@ def deprecated_renamed_argument(  # ruff: ignore[PLR0917]
                             if relax[i]:
                                 warnings.warn(
                                     f'"{old_name[i]}" and "{new_name[i]}" '
-                                    "keywords were set. "
+                                    'keywords were set. '
                                     f'Using the value of "{new_name[i]}".',
-                                    AstropyUserWarning,
-                                )
+                                    AstropyUserWarning)
                             else:
                                 raise TypeError(
                                     f'cannot specify both "{old_name[i]}" and '
-                                    f'"{new_name[i]}".'
-                                )
+                                    f'"{new_name[i]}".')
                     else:
                         # Pass the value of the old argument with the
                         # name of the new argument to the function
@@ -607,117 +537,16 @@ def deprecated_renamed_argument(  # ruff: ignore[PLR0917]
 
                 # Deprecated keyword without replacement is given as
                 # positional argument.
-                elif (
-                    not pending[i]
-                    and not new_name[i]
-                    and position[i]
-                    and len(args) > position[i]
-                ):
+                elif (not pending[i] and not new_name[i] and position[i] and
+                      len(args) > position[i]):
                     if alternative and not message[i]:
-                        msg += f"\n        Use {alternative} instead."
+                        msg += f'\n        Use {alternative} instead.'
                     warnings.warn(msg, warning_type, stacklevel=2)
 
             return function(*args, **kwargs)
 
         return wrapper
-
     return decorator
-
-
-def future_keyword_only(names: list[str], *, since=list[str]) -> FunctionType:
-    """Decorator to mark one or more function parameter(s) as future keyword-only.
-
-    Parameters
-    ----------
-    names: list[str]
-        names of parameters to be marked as future keyword-only
-    since: list[str]
-        versions in which each parameter was marked
-
-    Examples
-    --------
-    >>> @future_keyword_only(['spam', 'eggs'], since=['7.1', '7.1'])
-    ... def bacon(spam, eggs):
-    ...     ...
-    """
-
-    def decorate(raw_function):
-        # validate the conditions in which the decorator is used
-        # this adds a small overhead on startup time but not on function call
-
-        future_kwo_names = names
-        if len(future_kwo_names) != len(since):
-            raise ValueError(
-                "Expected names and since values with "
-                "identical length. "
-                f"Got {len(names)=} and {len(since)=}"
-            )
-        params = signature(raw_function).parameters
-        params_names: list[str] = list(params)
-        future_kwo_to_since = dict(zip(future_kwo_names, since))
-
-        # check that all names exist in the current signature
-        if any(n not in params for n in future_kwo_names):
-            unknown = sorted(set(future_kwo_names) - set(params_names))
-            raise ValueError(
-                "The following arguments cannot be marked as future keyword-only "
-                "because they were not found in the decorated function's signature: "
-                f"{', '.join(unknown)}"
-            )
-
-        # check that every future kwo is currently allowed as positional-or-keyword
-        # (otherwise something's wrong with the decorator call itself)
-        pos_or_kw_names = {
-            n for (n, p) in params.items() if p.kind is p.POSITIONAL_OR_KEYWORD
-        }
-        if not pos_or_kw_names.issuperset(future_kwo_names):
-            diff = sorted(set(future_kwo_names) - pos_or_kw_names)
-            raise ValueError(
-                "The following arguments cannot be marked as future keyword-only "
-                "because they are not currently positional-or-keyword: "
-                f"{', '.join(diff)}"
-            )
-
-        # check that there are no other positionally allowed arguments beyond
-        # any future kwo (otherwise these arguments could still break)
-        future_kwo_positions = [params_names.index(n) for n in future_kwo_names]
-        idx_min = min(future_kwo_positions)
-        idx_max = max(future_kwo_positions) + 1
-        while idx_max < len(params):
-            p = params[params_names[idx_max]]
-            if p.kind in (p.KEYWORD_ONLY, p.VAR_KEYWORD):
-                break
-            idx_max += 1
-        if any(n not in future_kwo_names for n in list(params)[idx_min:idx_max]):
-            broken = params_names[max(future_kwo_positions) + 1 : idx_max]
-            raise ValueError(
-                "The following positionally-allowed arguments were not marked as "
-                "future keyword-only and would be broken under future keyword-only "
-                f"requirements: {', '.join(broken)}"
-            )
-
-        @wraps(raw_function)
-        def decorated_function(*args, **kwargs):
-            if len(args) > idx_min:
-                flagged_positions = range(idx_min, len(args))
-                flagged_names = [params_names[pos] for pos in flagged_positions]
-                depr_versions = [future_kwo_to_since[n] for n in flagged_names]
-                if len(set(depr_versions)) == 1:
-                    since_details = depr_versions[0]
-                else:
-                    since_details = ", ".join(depr_versions) + ", respectively"
-                msg = (
-                    "The following arguments were received positionally, which "
-                    f"will be disallowed in a future release: {', '.join(flagged_names)}\n"
-                    "Pass them as keywords to suppress this warning. "
-                    f"(deprecated since {since_details})"
-                )
-                warnings.warn(msg, AstropyDeprecationWarning, stacklevel=2)
-            return raw_function(*args, **kwargs)
-
-        return decorated_function
-
-    return decorate
 
 
 # TODO: This can still be made to work for setters by implementing an
@@ -759,6 +588,7 @@ class classproperty(property):
 
     Examples
     --------
+
     ::
 
         >>> class Foo:
@@ -834,7 +664,7 @@ class classproperty(property):
     def __init__(self, fget, doc=None, lazy=False):
         self._lazy = lazy
         if lazy:
-            self._lock = threading.RLock()  # Protects _cache
+            self._lock = threading.RLock()   # Protects _cache
             self._cache = {}
         fget = self._wrap_fget(fget)
 
@@ -845,7 +675,7 @@ class classproperty(property):
         # the doc argument was used rather than taking the docstring
         # from fget
         # Related Python issue: https://bugs.python.org/issue24766
-        if doc is not None and sys.flags.optimize < 2:
+        if doc is not None:
             self.__doc__ = doc
 
     def __get__(self, obj, objtype):
@@ -871,14 +701,12 @@ class classproperty(property):
     def setter(self, fset):
         raise NotImplementedError(
             "classproperty can only be read-only; use a metaclass to "
-            "implement modifiable class-level properties"
-        )
+            "implement modifiable class-level properties")
 
     def deleter(self, fdel):
         raise NotImplementedError(
             "classproperty can only be read-only; use a metaclass to "
-            "implement modifiable class-level properties"
-        )
+            "implement modifiable class-level properties")
 
     @staticmethod
     def _wrap_fget(orig_fget):
@@ -968,12 +796,12 @@ class lazyproperty(property):
     def __delete__(self, obj):
         if self.fdel:
             self.fdel(obj)
-        obj.__dict__.pop(self._key, None)  # Delete if present
+        obj.__dict__.pop(self._key, None)    # Delete if present
 
 
 class sharedmethod(classmethod):
     """
-    This is a method decorator that allows both an instance method and a
+    This is a method decorator that allows both an instancemethod and a
     `classmethod` to share the same name.
 
     When using `sharedmethod` on a method defined in a class's body, it
@@ -1000,7 +828,7 @@ class sharedmethod(classmethod):
         additional args were (3, 4)
 
     This also supports a more advanced usage, where the `classmethod`
-    implementation can be written separately.  If the class' *metaclass*
+    implementation can be written separately.  If the class's *metaclass*
     has a method of the same name as the `sharedmethod`, the version on
     the metaclass is delegated to::
 
@@ -1082,6 +910,7 @@ def format_doc(docstring, *args, **kwargs):
 
     Examples
     --------
+
     Replacing the current docstring is very easy::
 
         >>> from astropy.utils.decorators import format_doc
@@ -1232,10 +1061,6 @@ def format_doc(docstring, *args, **kwargs):
     on an object to first parse the new docstring and then to parse the
     original docstring or the ``args`` and ``kwargs``.
     """
-    if sys.flags.optimize >= 2:
-        # docstrings are dropped at runtime, so let's return a noop decorator
-        return lambda func: func
-
     def set_docstring(obj):
         if docstring is None:
             # None means: use the objects __doc__
@@ -1252,22 +1077,12 @@ def format_doc(docstring, *args, **kwargs):
 
         if not doc:
             # In case the docstring is empty it's probably not what was wanted.
-            raise ValueError(
-                "docstring must be a string or containing a "
-                "docstring that is not empty."
-            )
-
-        # Dedent both the original and the new docstring to ensure consistent
-        # leading whitespace, because from Python 3.13 the bytecode compiler
-        # strips leading whitespace from docstrings. If the text in ``doc``
-        # has any leading whitespace, this can lead to reST/Sphinx errors.
-        if sys.version_info[:2] >= (3, 13):
-            doc = textwrap.dedent(doc).lstrip("\n")
+            raise ValueError('docstring must be a string or containing a '
+                             'docstring that is not empty.')
 
         # If the original has a not-empty docstring append it to the format
         # kwargs.
-        kwargs["__doc__"] = obj.__doc__ or ""
+        kwargs['__doc__'] = obj.__doc__ or ''
         obj.__doc__ = doc.format(*args, **kwargs)
         return obj
-
     return set_docstring

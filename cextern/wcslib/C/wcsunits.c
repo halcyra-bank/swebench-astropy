@@ -1,6 +1,6 @@
 /*============================================================================
-  WCSLIB 8.10 - an implementation of the FITS WCS standard.
-  Copyright (C) 1995-2026, Mark Calabretta
+  WCSLIB 7.11 - an implementation of the FITS WCS standard.
+  Copyright (C) 1995-2022, Mark Calabretta
 
   This file is part of WCSLIB.
 
@@ -18,8 +18,8 @@
   along with WCSLIB.  If not, see http://www.gnu.org/licenses.
 
   Author: Mark Calabretta, Australia Telescope National Facility, CSIRO.
-  http://www.atnf.csiro.au/computing/software/wcs
-  $Id: wcsunits.c,v 8.10 2026/09/27 05:44:33 mcalabre Exp $
+  http://www.atnf.csiro.au/people/Mark.Calabretta
+  $Id: wcsunits.c,v 7.11 2022/04/26 06:13:52 mcalabre Exp $
 *===========================================================================*/
 
 #include <math.h>
@@ -109,11 +109,6 @@ int wcsunitse(
 
   int status;
 
-  // Compiler balm for premature return on error.
-  *scale  = 0.0;
-  *offset = 0.0;
-  *power  = 1.0;
-
   int    func1;
   double scale1, units1[WCSUNITS_NTYPE];
   if ((status = wcsulexe(have, &func1, &scale1, units1, err))) {
@@ -134,6 +129,10 @@ int wcsunitse(
         wcsunits_types[i], have, want);
     }
   }
+
+  *scale  = 0.0;
+  *offset = 0.0;
+  *power  = 1.0;
 
   switch (func1) {
   case 0:

@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 # The idea for this module (but no code) was borrowed from the
 # quantities (http://pythonhosted.org/quantities/) package.
@@ -10,19 +11,12 @@ units for a given ufunc, given input units.
 from fractions import Fraction
 
 import numpy as np
-from numpy._core import umath as np_umath
 
-from astropy.units.core import dimensionless_unscaled, one, unit_scale_converter
-from astropy.units.errors import UnitConversionError, UnitsError, UnitTypeError
-from astropy.utils.compat.numpycompat import (
-    NUMPY_LT_2_1,
-    NUMPY_LT_2_2,
-    NUMPY_LT_2_3,
-    NUMPY_LT_2_5,
-    NUMPY_LT_2_6,
-)
+from astropy.units.core import (
+    UnitConversionError, UnitsError, UnitTypeError, dimensionless_unscaled,
+    get_current_unit_registry, unit_scale_converter)
 
-from .converters import UFUNC_HELPERS, UNSUPPORTED_UFUNCS
+from . import UFUNC_HELPERS, UNSUPPORTED_UFUNCS
 
 
 def _d(unit):
@@ -33,27 +27,9 @@ def _d(unit):
 
 
 def get_converter(from_unit, to_unit):
-    """Like Unit.get_converter, except returns None if no scaling is needed,
-    i.e., if the inferred scale is unity.
-    """
-    try:
-        converter = from_unit._get_converter(to_unit)
-    except AttributeError as exc:
-        # Check for lack of unit only now, to avoid delay for cases where a unit
-        # was present. Note that cases where dimensionless is expected are
-        # already short-circuited; here, we cover just the case where, e.g., the
-        # user has done u.add_enabled_equivalencies(u.dimensionless_angles()).
-        if from_unit is not None:  # pragma: no cover
-            raise
-        try:
-            converter = dimensionless_unscaled._get_converter(to_unit)
-        except UnitsError:
-            exc.add_note(
-                "Input without a 'unit' attribute? Such input is treated "
-                f"as dimensionless and cannot be converted to {to_unit}."
-            )
-            raise exc
-
+    """Like Unit._get_converter, except returns None if no scaling is needed,
+    i.e., if the inferred scale is unity."""
+    converter = from_unit._get_converter(to_unit)
     return None if converter is unit_scale_converter else converter
 
 
@@ -79,10 +55,11 @@ def get_converters_and_unit(f, unit1, unit2):
     # Try to get a converter from unit2 to unit1.
     if unit1 is None:
         try:
-            converters[changeable] = get_converter(unit2, dimensionless_unscaled)
+            converters[changeable] = get_converter(unit2,
+                                                   dimensionless_unscaled)
         except UnitsError:
             # special case: would be OK if unitless number is zero, inf, nan
-            converters[1 - changeable] = False
+            converters[1-changeable] = False
             return converters, unit2
         else:
             return converters, dimensionless_unscaled
@@ -91,9 +68,9 @@ def get_converters_and_unit(f, unit1, unit2):
             converters[changeable] = get_converter(unit2, unit1)
         except UnitsError:
             raise UnitConversionError(
-                f"Can only apply '{f.__name__}' function to quantities "
+                "Can only apply '{}' function to quantities "
                 "with compatible dimensions"
-            )
+                .format(f.__name__))
 
         return converters, unit1
 
@@ -106,7 +83,6 @@ def get_converters_and_unit(f, unit1, unit2):
 # it is being passed to the ufunc (or None if no conversion is needed), and
 # the unit the output will be in.
 
-
 def helper_onearg_test(f, unit):
     return ([None], None)
 
@@ -115,19 +91,39 @@ def helper_invariant(f, unit):
     return ([None], _d(unit))
 
 
+def helper_square(f, unit):
+    return ([None], unit ** 2 if unit is not None else dimensionless_unscaled)
+
+
+def helper_reciprocal(f, unit):
+    return ([None], unit ** -1 if unit is not None else dimensionless_unscaled)
+
+
+one_half = 0.5  # faster than Fraction(1, 2)
+one_third = Fraction(1, 3)
+
+
+def helper_sqrt(f, unit):
+    return ([None], unit ** one_half if unit is not None
+            else dimensionless_unscaled)
+
+
+def helper_cbrt(f, unit):
+    return ([None], (unit ** one_third if unit is not None
+                     else dimensionless_unscaled))
+
+
 def helper_modf(f, unit):
     if unit is None:
         return [None], (dimensionless_unscaled, dimensionless_unscaled)
 
     try:
-        return (
-            [get_converter(unit, dimensionless_unscaled)],
-            (dimensionless_unscaled, dimensionless_unscaled),
-        )
+        return ([get_converter(unit, dimensionless_unscaled)],
+                (dimensionless_unscaled, dimensionless_unscaled))
     except UnitsError:
-        raise UnitTypeError(
-            f"Can only apply '{f.__name__}' function to dimensionless quantities"
-        )
+        raise UnitTypeError("Can only apply '{}' function to "
+                            "dimensionless quantities"
+                            .format(f.__name__))
 
 
 def helper__ones_like(f, unit):
@@ -139,66 +135,62 @@ def helper_dimensionless_to_dimensionless(f, unit):
         return [None], dimensionless_unscaled
 
     try:
-        return ([get_converter(unit, dimensionless_unscaled)], dimensionless_unscaled)
+        return ([get_converter(unit, dimensionless_unscaled)],
+                dimensionless_unscaled)
     except UnitsError:
-        raise UnitTypeError(
-            f"Can only apply '{f.__name__}' function to dimensionless quantities"
-        )
+        raise UnitTypeError("Can only apply '{}' function to "
+                            "dimensionless quantities"
+                            .format(f.__name__))
 
 
 def helper_dimensionless_to_radian(f, unit):
     from astropy.units.si import radian
-
     if unit is None:
         return [None], radian
 
     try:
         return [get_converter(unit, dimensionless_unscaled)], radian
     except UnitsError:
-        raise UnitTypeError(
-            f"Can only apply '{f.__name__}' function to dimensionless quantities"
-        )
+        raise UnitTypeError("Can only apply '{}' function to "
+                            "dimensionless quantities"
+                            .format(f.__name__))
 
 
 def helper_degree_to_radian(f, unit):
     from astropy.units.si import degree, radian
-
     try:
         return [get_converter(unit, degree)], radian
     except UnitsError:
-        raise UnitTypeError(
-            f"Can only apply '{f.__name__}' function to quantities with angle units"
-        )
+        raise UnitTypeError("Can only apply '{}' function to "
+                            "quantities with angle units"
+                            .format(f.__name__))
 
 
 def helper_radian_to_degree(f, unit):
     from astropy.units.si import degree, radian
-
     try:
         return [get_converter(unit, radian)], degree
     except UnitsError:
-        raise UnitTypeError(
-            f"Can only apply '{f.__name__}' function to quantities with angle units"
-        )
+        raise UnitTypeError("Can only apply '{}' function to "
+                            "quantities with angle units"
+                            .format(f.__name__))
 
 
 def helper_radian_to_dimensionless(f, unit):
     from astropy.units.si import radian
-
     try:
         return [get_converter(unit, radian)], dimensionless_unscaled
     except UnitsError:
-        raise UnitTypeError(
-            f"Can only apply '{f.__name__}' function to quantities with angle units"
-        )
+        raise UnitTypeError("Can only apply '{}' function to "
+                            "quantities with angle units"
+                            .format(f.__name__))
 
 
 def helper_frexp(f, unit):
     if not unit.is_unity():
-        raise UnitTypeError(
-            f"Can only apply '{f.__name__}' function to unscaled dimensionless"
-            " quantities"
-        )
+        raise UnitTypeError("Can only apply '{}' function to "
+                            "unscaled dimensionless quantities"
+                            .format(f.__name__))
     return [None], (None, None)
 
 
@@ -209,27 +201,12 @@ def helper_frexp(f, unit):
 # inputs before being passed to the ufunc (None if no conversion is needed),
 # and the unit the output will be in.
 
-
 def helper_multiplication(f, unit1, unit2):
-    match unit1, unit2:
-        case None, None:
-            return [None, None], dimensionless_unscaled
-        case (unit, None) | (None, unit):
-            return [None, None], unit
-        case _:
-            return [None, None], unit1 * unit2
+    return [None, None], _d(unit1) * _d(unit2)
 
 
 def helper_division(f, unit1, unit2):
-    if unit1 is unit2:
-        unit = dimensionless_unscaled
-    elif unit1 is None:
-        unit = unit2**-1
-    elif unit2 is None:
-        unit = unit1
-    else:
-        unit = unit1 / unit2
-    return [None, None], unit
+    return [None, None], _d(unit1) / _d(unit2)
 
 
 def helper_power(f, unit1, unit2):
@@ -241,12 +218,14 @@ def helper_power(f, unit1, unit2):
     try:
         return [None, get_converter(unit2, dimensionless_unscaled)], False
     except UnitsError:
-        raise UnitTypeError("Can only raise something to a dimensionless quantity")
+        raise UnitTypeError("Can only raise something to a "
+                            "dimensionless quantity")
 
 
 def helper_ldexp(f, unit1, unit2):
     if unit2 is not None:
-        raise TypeError("Cannot use ldexp with a quantity as second argument.")
+        raise TypeError("Cannot use ldexp with a quantity "
+                        "as second argument.")
     else:
         return [None, None], _d(unit1)
 
@@ -261,28 +240,24 @@ def helper_copysign(f, unit1, unit2):
 
 def helper_heaviside(f, unit1, unit2):
     try:
-        converter2 = (
-            get_converter(unit2, dimensionless_unscaled) if unit2 is not None else None
-        )
+        converter2 = (get_converter(unit2, dimensionless_unscaled)
+                      if unit2 is not None else None)
     except UnitsError:
-        raise UnitTypeError(
-            "Can only apply 'heaviside' function with a dimensionless second argument."
-        )
+        raise UnitTypeError("Can only apply 'heaviside' function with a "
+                            "dimensionless second argument.")
     return ([None, converter2], dimensionless_unscaled)
 
 
 def helper_two_arg_dimensionless(f, unit1, unit2):
     try:
-        converter1 = (
-            get_converter(unit1, dimensionless_unscaled) if unit1 is not None else None
-        )
-        converter2 = (
-            get_converter(unit2, dimensionless_unscaled) if unit2 is not None else None
-        )
+        converter1 = (get_converter(unit1, dimensionless_unscaled)
+                      if unit1 is not None else None)
+        converter2 = (get_converter(unit2, dimensionless_unscaled)
+                      if unit2 is not None else None)
     except UnitsError:
-        raise UnitTypeError(
-            f"Can only apply '{f.__name__}' function to dimensionless quantities"
-        )
+        raise UnitTypeError("Can only apply '{}' function to "
+                            "dimensionless quantities"
+                            .format(f.__name__))
     return ([converter1, converter2], dimensionless_unscaled)
 
 
@@ -298,7 +273,6 @@ def helper_twoarg_comparison(f, unit1, unit2):
 
 def helper_twoarg_invtrig(f, unit1, unit2):
     from astropy.units.si import radian
-
     converters, _ = get_converters_and_unit(f, unit1, unit2)
     return converters, radian
 
@@ -319,15 +293,13 @@ def helper_clip(f, unit1, unit2, unit3):
     if unit1 is None:
         result_unit = dimensionless_unscaled
         try:
-            converters += [
-                (None if unit is None else get_converter(unit, dimensionless_unscaled))
-                for unit in (unit2, unit3)
-            ]
+            converters += [(None if unit is None else
+                            get_converter(unit, dimensionless_unscaled))
+                           for unit in (unit2, unit3)]
         except UnitsError:
             raise UnitConversionError(
-                f"Can only apply '{f.__name__}' function to quantities with "
-                "compatible dimensions"
-            )
+                "Can only apply '{}' function to quantities with "
+                "compatible dimensions".format(f.__name__))
 
     else:
         result_unit = unit1
@@ -340,100 +312,21 @@ def helper_clip(f, unit1, unit2, unit3):
                     converters.append(False)
                 else:
                     raise UnitConversionError(
-                        f"Can only apply '{f.__name__}' function to quantities with "
-                        "compatible dimensions"
-                    )
+                        "Can only apply '{}' function to quantities with "
+                        "compatible dimensions".format(f.__name__))
             else:
                 converters.append(converter)
 
     return converters, result_unit
 
 
-def helper_unwrap(f, unit1, unit2, unit3):
-    """Support the private numpy ufunc np._core.umath._unwrap.
-
-    This ufunc is used internally in `~numpy.unwrap`, and like for clip, the
-    first array is the primary one, and discont and period should simply be
-    converted to its unit.
-
-    A tricky part is that `~numpy.unwrap` has dimensionless defaults for
-    discont and period, which are simply passed on.  Rather than deal with
-    these here, we just continue to override `~numpy.unwrap` in
-    ``astropy.units.quantity_helpers.function_helpers``.
-
-    """
-    return helper_clip(f, unit1, unit2, unit3)
-
-
-def helper_minimummaximum(f, unit1, unit2):
-    converters, unit = get_converters_and_unit(f, unit1, unit2)
-    return converters, (unit, unit)
-
-
 # list of ufuncs:
 # https://numpy.org/doc/stable/reference/ufuncs.html#available-ufuncs
 
 UNSUPPORTED_UFUNCS |= {
-    np.bitwise_and,
-    np.bitwise_or,
-    np.bitwise_xor,
-    np.invert,
-    np.left_shift,
-    np.right_shift,
-    np.logical_and,
-    np.logical_or,
-    np.logical_xor,
-    np.logical_not,
-    np.isnat,
-    np.gcd,
-    np.lcm,
-}
-
-# string utilities - make no sense for Quantity.
-UNSUPPORTED_UFUNCS |= {
-    np.bitwise_count,
-    np._core.umath.count,
-    np._core.umath.isalpha,
-    np._core.umath.isdigit,
-    np._core.umath.isspace,
-    np._core.umath.isnumeric,
-    np._core.umath.isdecimal,
-    np._core.umath.isalnum,
-    np._core.umath.istitle,
-    np._core.umath.islower,
-    np._core.umath.isupper,
-    np._core.umath.index,
-    np._core.umath.rindex,
-    np._core.umath.startswith,
-    np._core.umath.endswith,
-    np._core.umath.find,
-    np._core.umath.rfind,
-    np._core.umath.str_len,
-    np._core.umath._strip_chars,
-    np._core.umath._lstrip_chars,
-    np._core.umath._rstrip_chars,
-    np._core.umath._strip_whitespace,
-    np._core.umath._lstrip_whitespace,
-    np._core.umath._rstrip_whitespace,
-    np._core.umath._replace,
-    np._core.umath._expandtabs,
-    np._core.umath._expandtabs_length,
-}
-if not NUMPY_LT_2_1:
-    UNSUPPORTED_UFUNCS |= {
-        np._core.umath._ljust,
-        np._core.umath._rjust,
-        np._core.umath._center,
-        np._core.umath._zfill,
-        np._core.umath._partition_index,
-        np._core.umath._rpartition,
-        np._core.umath._rpartition_index,
-        np._core.umath._partition,
-    }
-if not NUMPY_LT_2_3:
-    UNSUPPORTED_UFUNCS |= {
-        np._core.umath._slice,
-    }
+    np.bitwise_and, np.bitwise_or, np.bitwise_xor, np.invert, np.left_shift,
+    np.right_shift, np.logical_and, np.logical_or, np.logical_xor,
+    np.logical_not, np.isnat, np.gcd, np.lcm}
 
 # SINGLE ARGUMENT UFUNCS
 
@@ -444,53 +337,27 @@ for ufunc in onearg_test_ufuncs:
     UFUNC_HELPERS[ufunc] = helper_onearg_test
 
 # ufuncs that return a value with the same unit as the input
-invariant_ufuncs = (
-    np.absolute,
-    np.fabs,
-    np.conj,
-    np.conjugate,
-    np.negative,
-    np.spacing,
-    np.rint,
-    np.floor,
-    np.ceil,
-    np.trunc,
-    np.positive,
-)
-if not NUMPY_LT_2_5:
-    invariant_ufuncs += (np_umath.imag, np_umath.real)
-
+invariant_ufuncs = (np.absolute, np.fabs, np.conj, np.conjugate, np.negative,
+                    np.spacing, np.rint, np.floor, np.ceil, np.trunc,
+                    np.positive)
 for ufunc in invariant_ufuncs:
     UFUNC_HELPERS[ufunc] = helper_invariant
 
 # ufuncs that require dimensionless input and and give dimensionless output
-dimensionless_to_dimensionless_ufuncs = (
-    np.exp,
-    np.expm1,
-    np.exp2,
-    np.log,
-    np.log10,
-    np.log2,
-    np.log1p,
-)
+dimensionless_to_dimensionless_ufuncs = (np.exp, np.expm1, np.exp2, np.log,
+                                         np.log10, np.log2, np.log1p)
 # Default numpy does not ship an "erf" ufunc, but some versions hacked by
 # intel do.  This is bad, since it means code written for that numpy will
 # not run on non-hacked numpy.  But still, we might as well support it.
-if isinstance(getattr(np_umath, "erf", None), np.ufunc):
-    dimensionless_to_dimensionless_ufuncs += (np_umath.erf,)
+if isinstance(getattr(np.core.umath, 'erf', None), np.ufunc):
+    dimensionless_to_dimensionless_ufuncs += (np.core.umath.erf,)
 
 for ufunc in dimensionless_to_dimensionless_ufuncs:
     UFUNC_HELPERS[ufunc] = helper_dimensionless_to_dimensionless
 
 # ufuncs that require dimensionless input and give output in radians
-dimensionless_to_radian_ufuncs = (
-    np.arccos,
-    np.arcsin,
-    np.arctan,
-    np.arccosh,
-    np.arcsinh,
-    np.arctanh,
-)
+dimensionless_to_radian_ufuncs = (np.arccos, np.arcsin, np.arctan, np.arccosh,
+                                  np.arcsinh, np.arctanh)
 for ufunc in dimensionless_to_radian_ufuncs:
     UFUNC_HELPERS[ufunc] = helper_dimensionless_to_radian
 
@@ -505,16 +372,17 @@ for ufunc in radian_to_degree_ufuncs:
     UFUNC_HELPERS[ufunc] = helper_radian_to_degree
 
 # ufuncs that require input in radians and give dimensionless output
-radian_to_dimensionless_ufuncs = (np.cos, np.sin, np.tan, np.cosh, np.sinh, np.tanh)
+radian_to_dimensionless_ufuncs = (np.cos, np.sin, np.tan, np.cosh, np.sinh,
+                                  np.tanh)
 for ufunc in radian_to_dimensionless_ufuncs:
     UFUNC_HELPERS[ufunc] = helper_radian_to_dimensionless
 
-power_funcs = {np.reciprocal: -1, np.cbrt: Fraction(1, 3), np.sqrt: 0.5, np.square: 2}
-UFUNC_HELPERS |= {
-    f: lambda f, unit, p=power: ([None], one if unit is None else unit**p)
-    for f, power in power_funcs.items()
-}
-UFUNC_HELPERS[np_umath._ones_like] = helper__ones_like
+# ufuncs handled as special cases
+UFUNC_HELPERS[np.sqrt] = helper_sqrt
+UFUNC_HELPERS[np.square] = helper_square
+UFUNC_HELPERS[np.reciprocal] = helper_reciprocal
+UFUNC_HELPERS[np.cbrt] = helper_cbrt
+UFUNC_HELPERS[np.core.umath._ones_like] = helper__ones_like
 UFUNC_HELPERS[np.modf] = helper_modf
 UFUNC_HELPERS[np.frexp] = helper_frexp
 
@@ -528,49 +396,30 @@ for ufunc in two_arg_dimensionless_ufuncs:
     UFUNC_HELPERS[ufunc] = helper_two_arg_dimensionless
 
 # two argument ufuncs that return a value with the same unit as the input
-twoarg_invariant_ufuncs = (
-    np.add,
-    np.subtract,
-    np.hypot,
-    np.maximum,
-    np.minimum,
-    np.fmin,
-    np.fmax,
-    np.nextafter,
-    np.remainder,
-    np.mod,
-    np.fmod,
-)
+twoarg_invariant_ufuncs = (np.add, np.subtract, np.hypot, np.maximum,
+                           np.minimum, np.fmin, np.fmax, np.nextafter,
+                           np.remainder, np.mod, np.fmod)
 for ufunc in twoarg_invariant_ufuncs:
     UFUNC_HELPERS[ufunc] = helper_twoarg_invariant
 
 # two argument ufuncs that need compatible inputs and return a boolean
-twoarg_comparison_ufuncs = (
-    np.greater,
-    np.greater_equal,
-    np.less,
-    np.less_equal,
-    np.not_equal,
-    np.equal,
-)
+twoarg_comparison_ufuncs = (np.greater, np.greater_equal, np.less,
+                            np.less_equal, np.not_equal, np.equal)
 for ufunc in twoarg_comparison_ufuncs:
     UFUNC_HELPERS[ufunc] = helper_twoarg_comparison
 
 # two argument ufuncs that do inverse trigonometry
 twoarg_invtrig_ufuncs = (np.arctan2,)
 # another private function in numpy; use getattr in case it disappears
-if isinstance(getattr(np_umath, "_arg", None), np.ufunc):
-    twoarg_invtrig_ufuncs += (np_umath._arg,)
+if isinstance(getattr(np.core.umath, '_arg', None), np.ufunc):
+    twoarg_invtrig_ufuncs += (np.core.umath._arg,)
 for ufunc in twoarg_invtrig_ufuncs:
     UFUNC_HELPERS[ufunc] = helper_twoarg_invtrig
 
 # ufuncs handled as special cases
 UFUNC_HELPERS[np.multiply] = helper_multiplication
-UFUNC_HELPERS[np.matmul] = helper_multiplication
-UFUNC_HELPERS[np.vecdot] = helper_multiplication
-if not NUMPY_LT_2_2:
-    UFUNC_HELPERS[np.vecmat] = helper_multiplication
-    UFUNC_HELPERS[np.matvec] = helper_multiplication
+if isinstance(getattr(np, 'matmul', None), np.ufunc):
+    UFUNC_HELPERS[np.matmul] = helper_multiplication
 UFUNC_HELPERS[np.divide] = helper_division
 UFUNC_HELPERS[np.true_divide] = helper_division
 UFUNC_HELPERS[np.power] = helper_power
@@ -581,12 +430,7 @@ UFUNC_HELPERS[np.heaviside] = helper_heaviside
 UFUNC_HELPERS[np.float_power] = helper_power
 UFUNC_HELPERS[np.divmod] = helper_divmod
 # Check for clip ufunc; note that np.clip is a wrapper function, not the ufunc.
-if isinstance(getattr(np_umath, "clip", None), np.ufunc):
-    UFUNC_HELPERS[np_umath.clip] = helper_clip
-
-if not NUMPY_LT_2_6:
-    # See docstring of helper_unwrap about this private numpy ufunc.
-    UFUNC_HELPERS[np_umath._unwrap] = helper_unwrap
-    UFUNC_HELPERS[np_umath.minimummaximum] = helper_minimummaximum
+if isinstance(getattr(np.core.umath, 'clip', None), np.ufunc):
+    UFUNC_HELPERS[np.core.umath.clip] = helper_clip
 
 del ufunc

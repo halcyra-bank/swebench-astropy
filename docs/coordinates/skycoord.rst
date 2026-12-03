@@ -161,8 +161,7 @@ describe a user input of that element type. Elements in square brackets are
 optional. For nonspherical inputs, see the `Representations`_ section.
 
 
-LON, LAT
-^^^^^^^^
+**LON**, **LAT**
 
 Longitude and latitude value can be specified as separate positional arguments.
 The following options are available for longitude and latitude:
@@ -196,8 +195,7 @@ The following options are available for longitude and latitude:
         >>> ICRS(0, 0, unit=u.deg) # doctest: +SKIP
         UnitTypeError: Longitude instances require units equivalent to 'rad', but no unit was given.
 
-DISTANCE
-^^^^^^^^
+**DISTANCE**
 
 The distance to the object from the frame center can be optionally specified:
 
@@ -210,11 +208,7 @@ The distance to the object from the frame center can be optionally specified:
 - List, or |Quantity|, or `~astropy.coordinates.Distance` array, or NumPy array
   of angle values
 
-
-.. _coordinates-initialization-coord:
-
-COORD
-^^^^^
+**COORD**
 
 This input form uses a single object to supply coordinate data. For the case
 of spherical coordinate frames, the coordinate can include one or more
@@ -375,7 +369,7 @@ use new views of the data, with the data copied only if that is impossible
 Modifying Coordinate Objects In-place
 -------------------------------------
 
-Coordinate values in an array-valued |SkyCoord| object can be modified in-place
+Coordinate values in a array-valued |SkyCoord| object can be modified in-place
 (added in astropy 4.1). This requires that the new values be set from an
 another |SkyCoord| object that is equivalent in all ways except for the actual
 coordinate data values. In this way, no frame transformations are required and
@@ -487,6 +481,7 @@ documentation::
   sc.gcrs                                sc.separation_3d
   sc.geocentrictrueecliptic              sc.shape
   sc.get_constellation                   sc.size
+  sc.get_frame_attr_names                sc.skyoffset_frame
   sc.guess_from_table                    sc.spherical
   sc.has_data                            sc.spherical_offsets_to
   sc.hcrs                                sc.squeeze
@@ -539,7 +534,7 @@ lies in some less obvious attributes::
   {'l': Unit("deg"), 'b': Unit("deg")}
 
   >>> sc_gal.representation_type
-  <class 'astropy.coordinates...SphericalRepresentation'>
+  <class 'astropy.coordinates.representation.SphericalRepresentation'>
 
 Together these tell the object that ``l`` and ``b`` are the longitude and
 latitude, and that they should both be displayed in units of degrees as
@@ -547,14 +542,15 @@ a spherical-type coordinate (and not, for example, a Cartesian coordinate).
 Furthermore, the frame's ``representation_component_names`` attribute defines
 the coordinate keyword arguments that |SkyCoord| will accept.
 
-Another important attribute is ``frame_attributes``, which defines the
+Another important attribute is ``frame_attr_names``, which defines the
 additional attributes that are required to fully define the frame::
 
   >>> sc_fk4 = SkyCoord(1, 2, frame='fk4', unit='deg')
-  >>> sc_fk4.frame_attributes   # doctest: +ELLIPSIS
-  {'equinox': <...TimeAttribute ...>, 'obstime': <...TimeAttribute ...>}
+  >>> sc_fk4.get_frame_attr_names()
+  {'equinox': <Time object: scale='tt' format='byear_str' value=B1950.000>, 'obstime': None}
 
-This example shows that the `~astropy.coordinates.FK4` frame has two
+The key values correspond to the defaults if no explicit value is provided by
+the user. This example shows that the `~astropy.coordinates.FK4` frame has two
 attributes, ``equinox`` and ``obstime``, that are required to fully define the
 frame.
 
@@ -585,6 +581,7 @@ class), and |SkyCoord| (a.k.a. high-level class; see
   sc.frame.flatten                             sc.frame.reshape
   sc.frame.frame_attributes                    sc.frame.separation
   sc.frame.frame_specific_representation_info  sc.frame.separation_3d
+  sc.frame.get_frame_attr_names                sc.frame.shape
   sc.frame.has_data                            sc.frame.size
   sc.frame.is_equivalent_frame                 sc.frame.spherical
   sc.frame.is_frame_attr_default               sc.frame.squeeze
@@ -765,7 +762,7 @@ can specify one or more coordinate positions as follows:
 **REPRESENTATION**
 
 The representation can be supplied either as a
-`~astropy.coordinates.BaseRepresentation` class (e.g.,
+`~astropy.coordinates.representation.BaseRepresentation` class (e.g.,
 `~astropy.coordinates.CartesianRepresentation`) or as a string name
 that is simply the class name in lowercase without the
 ``'representation'`` suffix (e.g., ``'cartesian'``).
@@ -800,19 +797,19 @@ and how it names all of the components, first make an instance of that frame
 without any data, and then print the ``representation_info`` property::
 
     >>> ICRS().representation_info  # doctest: +SKIP
-    {astropy.coordinates...CartesianRepresentation:
+    {astropy.coordinates.representation.CartesianRepresentation:
       {'names': ('x', 'y', 'z'),
        'units': (None, None, None)},
-     astropy.coordinates...SphericalRepresentation:
+     astropy.coordinates.representation.SphericalRepresentation:
       {'names': ('ra', 'dec', 'distance'),
        'units': (Unit("deg"), Unit("deg"), None)},
-     astropy.coordinates...UnitSphericalRepresentation:
+     astropy.coordinates.representation.UnitSphericalRepresentation:
       {'names': ('ra', 'dec'),
        'units': (Unit("deg"), Unit("deg"))},
-     astropy.coordinates...PhysicsSphericalRepresentation:
+     astropy.coordinates.representation.PhysicsSphericalRepresentation:
       {'names': ('phi', 'theta', 'r'),
        'units': (Unit("deg"), Unit("deg"), None)},
-     astropy.coordinates...CylindricalRepresentation:
+     astropy.coordinates.representation.CylindricalRepresentation:
       {'names': ('rho', 'phi', 'z'),
        'units': (None, Unit("deg"), None)}
     }
@@ -834,7 +831,7 @@ names for that frame to the component name on the representation class::
     >>> import astropy.units as u
     >>> icrs = ICRS(1*u.deg, 2*u.deg)
     >>> icrs.representation_type
-    <class 'astropy.coordinates...SphericalRepresentation'>
+    <class 'astropy.coordinates.representation.SphericalRepresentation'>
     >>> icrs.representation_component_names
     {'ra': 'lon', 'dec': 'lat', 'distance': 'distance'}
 
@@ -878,7 +875,7 @@ To change the representation of a coordinate object by setting the
     >>> c.x
     Traceback (most recent call last):
     ...
-    AttributeError: 'SkyCoord' object has no attribute 'x'...
+    AttributeError: 'SkyCoord' object has no attribute 'x'
 
     >>> c.representation_type = 'spherical'
     >>> c  # doctest: +FLOAT_CMP
@@ -905,7 +902,7 @@ state of the |SkyCoord| object, you should instead use the
     <CartesianRepresentation (x, y, z) in kpc
         (1., 2., 3.)>
     >>> c.representation_type
-    <class 'astropy.coordinates...SphericalRepresentation'>
+    <class 'astropy.coordinates.representation.SphericalRepresentation'>
 
 ..
   EXAMPLE END
@@ -934,9 +931,8 @@ of 0 and 360 degrees (``ra_random``), for DEC between -90 and +90 degrees
 (``dec_random``). Finally, we multiply these values by degrees to get a
 `~astropy.units.Quantity` with units of degrees.
 
-    >>> rng = np.random.default_rng()
-    >>> ra_random = rng.uniform(0, 360, 100) * u.degree
-    >>> dec_random = rng.uniform(-90, 90, 100) * u.degree
+    >>> ra_random = np.random.rand(100)*360.0 * u.degree
+    >>> dec_random = (np.random.rand(100)*180.0-90.0) * u.degree
 
 As the next step, those coordinates are transformed into an
 `astropy.coordinates` |SkyCoord| object.
@@ -960,11 +956,12 @@ its usual position to avoid overlap with the axis labels.
 .. doctest-skip::
 
     >>> import matplotlib.pyplot as plt
-    >>> fig, ax = plt.subplots(figsize=(8, 4.2), subplot_kw=dict(projection="aitoff"))
-    >>> ax.title("Aitoff projection of our random data")
-    >>> ax.grid(True)
-    >>> ax.scatter(ra_rad, dec_rad, marker="o", s=2, alpha=0.3)
-    >>> fig.subplots_adjust(top=0.95, bottom=0.0)
+    >>> plt.figure(figsize=(8,4.2))
+    >>> plt.subplot(111, projection="aitoff")
+    >>> plt.title("Aitoff projection of our random data")
+    >>> plt.grid(True)
+    >>> plt.plot(ra_rad, dec_rad, 'o', markersize=2, alpha=0.3)
+    >>> plt.subplots_adjust(top=0.95,bottom=0.0)
     >>> plt.show()
 
 
@@ -987,9 +984,8 @@ its usual position to avoid overlap with the axis labels.
     # of 0 and 360 degrees (``ra_random``), for DEC between -90 and +90 degrees
     # (``dec_random``). Finally, we multiply these values by degrees to get a
     # `~astropy.units.Quantity` with units of degrees.
-    rng = np.random.default_rng()
-    ra_random = rng.uniform(0, 360, 100) * u.degree
-    dec_random = rng.uniform(-90, 90, 100) * u.degree
+    ra_random = np.random.rand(100)*360.0 * u.degree
+    dec_random = (np.random.rand(100)*180.0-90.0) * u.degree
 
     # As the next step, those coordinates are transformed into an astropy.coordinates
     # astropy.coordinates.SkyCoord object.
@@ -1005,11 +1001,12 @@ its usual position to avoid overlap with the axis labels.
     # As a last step we set up the plotting environment with matplotlib using the
     # Aitoff projection with a specific title, a grid, filled circles as markers with
     # a marker size of 2, and an alpha value of 0.3.
-    fig, ax = plt.subplots(figsize=(8, 4.2), subplot_kw=dict(projection="aitoff"))
-    ax.set_title("Aitoff projection of our random data", y=1.08)
-    ax.grid(True)
-    ax.scatter(ra_rad, dec_rad, marker="o", s=2, alpha=0.3)
-    fig.subplots_adjust(top=0.95, bottom=0.0)
+    plt.figure(figsize=(8,4.2))
+    plt.subplot(111, projection="aitoff")
+    plt.title("Aitoff projection of our random data", y=1.08)
+    plt.grid(True)
+    plt.plot(ra_rad, dec_rad, 'o', markersize=2, alpha=0.3)
+    plt.subplots_adjust(top=0.95, bottom=0.0)
     plt.show()
 
 ..
@@ -1037,9 +1034,8 @@ As in the last example, we first import the required packages.
 We now generate random data for visualization using
 ``numpy.random.Generator.multivariate_normal``.
 
-    >>> rng = np.random.default_rng()
-    >>> disk = rng.multivariate_normal(mean=[0,0,0], cov=np.diag([1,1,0.5]), size=5000)
-    >>> bulge = rng.multivariate_normal(mean=[0,0,0], cov=np.diag([1,1,1]), size=500)
+    >>> disk = np.random.multivariate_normal(mean=[0,0,0], cov=np.diag([1,1,0.5]), size=5000)
+    >>> bulge = np.random.multivariate_normal(mean=[0,0,0], cov=np.diag([1,1,1]), size=500)
     >>> galaxy = np.concatenate([disk, bulge])
 
 As the next step, those coordinates are transformed into an
@@ -1059,11 +1055,12 @@ We use the same plotting setup as in the last example:
 .. doctest-skip::
 
     >>> import matplotlib.pyplot as plt
-    >>> fig, ax = plt.subplots(figsize=(8, 4.2), subplot_kw=dict(projection="aitoff"))
-    >>> ax.set_title("Aitoff projection of our random data")
-    >>> ax.grid(True)
-    >>> ax.scatter(ra_rad, dec_rad, marker="o", s=2, alpha=0.3)
-    >>> fig.subplots_adjust(top=0.95, bottom=0.0)
+    >>> plt.figure(figsize=(8,4.2))
+    >>> plt.subplot(111, projection="aitoff")
+    >>> plt.title("Aitoff projection of our random data")
+    >>> plt.grid(True)
+    >>> plt.plot(ra_rad, dec_rad, 'o', markersize=2, alpha=0.3)
+    >>> plt.subplots_adjust(top=0.95,bottom=0.0)
     >>> plt.show()
 
 
@@ -1083,10 +1080,9 @@ We use the same plotting setup as in the last example:
     import numpy as np
 
     # We now generate random data for visualization with
-    # np.random.Generator.multivariate_normal.
-    rng = np.random.default_rng()
-    disk = rng.multivariate_normal(mean=[0,0,0], cov=np.diag([1,1,0.5]), size=5000)
-    bulge = rng.multivariate_normal(mean=[0,0,0], cov=np.diag([1,1,1]), size=500)
+    # np.random.multivariate_normal.
+    disk = np.random.multivariate_normal(mean=[0,0,0], cov=np.diag([1,1,0.5]), size=5000)
+    bulge = np.random.multivariate_normal(mean=[0,0,0], cov=np.diag([1,1,1]), size=500)
     galaxy = np.concatenate([disk, bulge])
 
     # As the next step, those coordinates are transformed into an astropy.coordinates
@@ -1100,11 +1096,12 @@ We use the same plotting setup as in the last example:
     dec_rad = c_gal_icrs.dec.radian
 
     # We use the same plotting setup as in the last example:
-    fig, ax = plt.subplots(figsize=(8, 4.2), subplot_kw=dict(projection="aitoff"))
-    ax.set_title("Aitoff projection of our random data", y=1.08)
-    ax.grid(True)
-    ax.scatter(ra_rad, dec_rad, marker="o", s=2, alpha=0.3)
-    fig.subplots_adjust(top=0.95, bottom=0.0)
+    plt.figure(figsize=(8,4.2))
+    plt.subplot(111, projection="aitoff")
+    plt.title("Aitoff projection of our random data", y=1.08)
+    plt.grid(True)
+    plt.plot(ra_rad, dec_rad, 'o', markersize=2, alpha=0.3)
+    plt.subplots_adjust(top=0.95,bottom=0.0)
     plt.show()
 
 ..
@@ -1128,18 +1125,18 @@ FK4 => ICRS => FK4 and then compare::
 
   >>> sc1 = SkyCoord(1*u.deg, 2*u.deg, frame='fk4')
   >>> sc1.icrs.fk4 == sc1
-  np.False_
+  False
 
 Matching Within Tolerance
 -------------------------
 
 To test if coordinates are within a certain angular distance of one other, use the
-:meth:`~astropy.coordinates.BaseCoordinateFrame.separation` method::
+`~astropy.coordinates.SkyCoord.separation` method::
 
   >>> sc1.icrs.fk4.separation(sc1).to(u.arcsec)  # doctest: +SKIP
   <Angle 7.98873629e-13 arcsec>
   >>> sc1.icrs.fk4.separation(sc1) < 1e-9 * u.arcsec
-  np.True_
+  True
 
 Exact Equality
 --------------
@@ -1149,18 +1146,15 @@ For example, when comparing, e.g., two |SkyCoord| objects::
 
     >>> left_skycoord == right_skycoord  # doctest: +SKIP
 
-Two |SkyCoord| objects are equal where all of the following are identical:
+the right object must be strictly consistent with the left object for
+comparison:
 
-- Class
-- Frame type
-- Representation type
-- Representation differentials keys
-- Representation component data (which may include velocities)
-- Frame attributes (e.g., ``equinox`` for an FK5 coord)
-- "Extra" frame attributes (e.g., ``obstime`` for an ICRS coord)
-
-All of these are compared element-wise, so array-valued inputs give an
-array-valued result.
+- Identical class
+- Equivalent frames (`~astropy.coordinates.BaseCoordinateFrame.is_equivalent_frame`)
+- Identical representation_types
+- Identical representation differentials keys
+- Identical frame attributes
+- Identical "extra" frame attributes (e.g., ``obstime`` for an ICRS coord)
 
 In the first example we show simple comparisons using array-valued coordinates::
 
@@ -1172,70 +1166,34 @@ In the first example we show simple comparisons using array-valued coordinates::
   >>> sc2 == sc2[1]  # Broadcasting comparison with a scalar
   array([False,  True])
   >>> sc2[0] == sc2[1]  # Scalar to scalar comparison
-  np.False_
+  False
   >>> sc1 != sc2  # Not equal
   array([False,  True])
 
-The frame attributes are compared in the same way as the component data, so a
-difference in ``equinox`` or ``obstime`` makes the coordinates unequal even where
-the components themselves agree::
+In addition to numerically comparing the representation component data (which
+may include velocities), the equality comparison includes strict tests that all
+of the frame attributes like ``equinox`` or ``obstime`` are exactly equal.  Any
+mismatch in attributes will result in an exception being raised.  For example::
 
-  >>> from astropy.time import Time
-  >>> obstime = Time(['2020-01-01', '2021-01-01'])
-  >>> sc3 = SkyCoord([1, 2]*u.deg, [3, 4]*u.deg, frame='fk4', obstime=obstime)
-  >>> sc4 = SkyCoord([1, 2]*u.deg, [3, 4]*u.deg, frame='fk4', obstime='2020-01-01')
-  >>> sc3 == sc4
-  array([ True, False])
+  >>> sc1 = SkyCoord([1, 2]*u.deg, [3, 4]*u.deg)
+  >>> sc2 = SkyCoord([1, 20]*u.deg, [3, 4]*u.deg, obstime='2020-01-01')
+  >>> sc1 == sc2  # doctest: +SKIP
+  ...
+  ValueError: cannot compare: extra frame attribute 'obstime' is not equivalent
+   (perhaps compare the frames directly to avoid this exception)
 
-This applies just the same to an attribute that is not part of the coordinate's
-own frame. Such an "extra" frame attribute is carried along by the |SkyCoord| so
-that it survives a transformation to a frame that does use it, and it counts
-towards equality in exactly the same way::
+In this example the ``obstime`` attribute is a so-called "extra" frame attribute
+that does not apply directly to the ICRS coordinate frame. So we could compare
+with the following, this time using the ``!=`` operator for variety::
 
-  >>> sc5 = SkyCoord([1, 2]*u.deg, [3, 4]*u.deg, obstime=obstime)  # ICRS
-  >>> sc6 = SkyCoord([1, 2]*u.deg, [3, 4]*u.deg, obstime='2020-01-01')
-  >>> sc5 == sc6
-  array([ True, False])
-
-An attribute that is set on one of the two objects but not on the other, or a
-different frame type, means that nothing can be equal::
-
-  >>> sc5 == SkyCoord([1, 2]*u.deg, [3, 4]*u.deg)  # no obstime at all
-  array([False, False])
-  >>> SkyCoord(1*u.deg, 2*u.deg) == SkyCoord(1*u.deg, 2*u.deg, frame='fk5')
-  np.False_
-
-Comparing with a low-level frame (:doc:`frames`) works the same way. Since a
-frame never carries extra frame attributes, a |SkyCoord| that has one is not
-equal to any frame::
-
-  >>> sc2 == ICRS([1, 2]*u.deg, [3, 4]*u.deg)
-  array([ True, False])
-  >>> sc5 == ICRS([1, 2]*u.deg, [3, 4]*u.deg)  # sc5 has an obstime
-  array([False, False])
-
-.. note::
-
-  Comparing two low-level frames directly is stricter than comparing two
-  |SkyCoord| objects. It requires that the frames be *equivalent*
-  (`~astropy.coordinates.BaseCoordinateFrame.is_equivalent_frame`) and raises if
-  they are not, so a frame attribute that differs in even one element makes the
-  whole comparison raise instead of giving an element-wise answer::
-
-    >>> FK4([1, 2]*u.deg, [3, 4]*u.deg, obstime=obstime) == FK4([1, 2]*u.deg, [3, 4]*u.deg, obstime='2020-01-01')
-    Traceback (most recent call last):
-    ...
-    TypeError: cannot compare: objects must have equivalent frames: ...
-
-  ``is_equivalent_frame()`` is also what governs whether operations such as item
-  assignment or :func:`~astropy.coordinates.concatenate` are allowed. Those are
-  all-or-nothing and require that *every* element of *every* frame attribute
-  matches.
+  >>> sc1.frame != sc2.frame
+  array([False, True])
 
 One slightly special case is comparing two frames that both have no data, where
 the return value is the same as ``frame1.is_equivalent_frame(frame2)``. For
 example::
 
+  >>> from astropy.coordinates import FK4
   >>> FK4() == FK4(obstime='2020-01-01')
   False
 
@@ -1278,8 +1236,8 @@ means that attributes such as ``obstime`` can become columns or metadata::
       0.0    20.0
      20.0     0.0
   >>> t.meta
-  {'representation_type': 'spherical', 'frame': 'galactic',
-   'obstime': <Time object: scale='tt' format='jyear' value=2000.0>}
+  {'obstime': <Time object: scale='tt' format='jyear' value=2000.0>,
+   'representation_type': 'spherical', 'frame': 'galactic'}
 
 Convenience Methods
 ===================
@@ -1289,9 +1247,9 @@ the available docstrings below:
 
 - `~astropy.coordinates.SkyCoord.match_to_catalog_sky`,
 - `~astropy.coordinates.SkyCoord.match_to_catalog_3d`,
-- `~astropy.coordinates.BaseCoordinateFrame.position_angle`,
-- `~astropy.coordinates.BaseCoordinateFrame.separation`,
-- `~astropy.coordinates.BaseCoordinateFrame.separation_3d`
+- `~astropy.coordinates.SkyCoord.position_angle`,
+- `~astropy.coordinates.SkyCoord.separation`,
+- `~astropy.coordinates.SkyCoord.separation_3d`
 - `~astropy.coordinates.SkyCoord.apply_space_motion`
 
 Additional information and examples can be found in the section on

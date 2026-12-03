@@ -18,7 +18,7 @@
 typedef int (*str_verify_fn)(const char *);
 
 /*@null@*/ PyObject *
-StrListProxy_New(
+PyStrListProxy_New(
     PyObject* owner,
     Py_ssize_t size,
     Py_ssize_t maxsize,
