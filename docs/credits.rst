@@ -6,113 +6,74 @@ Core Package Contributors
 =========================
 
 * Aaron Meisner
-* aarsh1a
 * Aarya Patil
-* Abdu Zoghbi
 * Abhinuv Nitin Pitale
 * Abigail Stevens
-* Adam Broussard
 * Adam Ginsburg
-* Adam Turner
 * Adele Plunkett
-* Aditya Lohuni
 * Aditya Sharma
 * Adrian Price-Whelan
-* Adrien Thob
 * Akash Deshpande
 * Akeem
 * Akshat Dixit
+* Akshat1Nar
 * Al Niessner
-* Alasdair Wilson
-* Albert Y\. Shih
-* Albert Zhang
+* Albert Y. Shih
 * Aleh Khvalko
 * Alex Conley
 * Alex de la Vega
 * Alex Drlica-Wagner
-* Alex Fox
 * Alex Hagen
 * Alex Rudy
 * Alexander Bakanov
-* Alexander Hu
 * Alexandre Beelen
-* Alexandre R\. Bomfim Junior
-* Alfio Puglisi
-* Alpha-Ursae-Minoris
 * Amit Kumar
-* Ana Clara Galvão
 * Ana Posses
 * Anany Shrey Jain
 * Anchit Jain
 * Andreas Baumbach
-* Andreas Faisst
-* Andreas Michael Hermansen
 * Andrej Rode
-* Andrej Zhilenkov
 * Andrew Hearin
-* Andrii Oriekhov
-* Andy Casey
 * Aniket Kulkarni
 * Aniket Sanghi
 * Anirudh Katipally
 * Anne Archibald
 * Antetokounpo
 * Anthony Horton
-* Antonio Bento Pereira
 * Antony Lee
 * Arfon Smith
 * Arie Kurniawan
 * Arne de Laat
 * Arthur Eigenbrot
-* Arthur Sardella
-* Arthur Xavier Joao Pedro Maia
-* Aryan Shukla
 * Asish Panda
 * Asra Nizami
 * athul
 * Austen Groener
-* awss
 * Axel Donath
 * Azalee Bostroem
 * Bastian Beischer
-* Ben Green
 * Ben Greiner
 * Benjamin Alan Weaver
 * Benjamin Roulston
-* Benjamin Scully
 * Benjamin Winkel
 * Bernardo Sulzbach
 * Bernie Simon
-* Bharath Saiguhan
 * Bhavya Khandelwal
 * Bili Dong
-* Bill Cleveland
-* Bill Wolf
-* Bing Gao
-* Bodhi Silberling
 * Bogdan Nicula
 * Bojan Nikolic
-* Brandie-M
-* Brett Graham
 * Brett Morris
-* Brett Woltz
 * Brian Soto
 * Brigitta Sipőcz
 * britgit
 * Bruce Merry
 * Bruno Oliveira
-* Bruno Sanchez
 * Bryce Kalmbach
 * Bryce Nordgren
-* Caden Gobat
-* CaioCoutinhoP
 * Carl Osterwisch
 * Carl Schaffer
-* Caspar van Leeuwen
-* Charalampos Stratakis
 * Chiara Marmo
 * Chris Beaumont
-* Chris Garling
 * Chris Hanley
 * Chris Osborne
 * Chris Simpson
@@ -128,62 +89,45 @@ Core Package Contributors
 * Conor MacBride
 * Cristian Ardelean
 * Curtis McCully
-* Damien LaRocque
 * Dan Foreman-Mackey
-* Dan P\. Cunningham
+* Dan P. Cunningham
 * Dan Taranu
 * Daniel Bell
 * Daniel D'Avella
 * Daniel Datsev
-* Daniel Giles
 * Daniel Lenz
 * Daniel Ruschel Dutra
 * Daniel Ryan
 * Danny Goldstein
-* Dany Vohl
 * Daria Cara
 * David Kirkby
-* David M\. Palmer
-* David Paz
+* David M. Palmer
 * David Pérez-Suárez
 * David Shiga
 * David Shupe
 * David Stansby
-* David Woods
-* Debajeet Mandal
-* Deen-Dot
 * Demitri Muna
 * Derek Homeier
 * Devin Crichton
-* Dhevenddra K G
-* Dhruv Yadav
 * Diego Alonso
 * Diego Asterio de Zaballa
 * disha
-* Dmitry Rantovov
 * Dominik Klaes
-* dormando
-* Doron Behar
-* Doug Branton
 * Douglas Burke
 * Drew Leonard
 * Duncan Macleod
 * Dylan Gregersen
 * E\. Madison Bray
 * E\. Rykoff
-* E\.C\. Herenz
-* Eduardo Olinto
+* Ed Slavich
 * Edward Betts
 * Edward Slavich
 * Eero Vaher
-* Eesh Saxena
 * Eli Bressert
 * Elijah Bernstein-Cooper
-* Elise Chavez
 * Eloy Salinas
 * Emily Deibert
-* Emily Hu
-* Emir Karamehmetoglu
+* Emir
 * Emma Hogan
 * Eric Depagne
 * Eric Jeschke
@@ -191,23 +135,13 @@ Core Package Contributors
 * Erik Tollerud
 * Erin Allard
 * Esteban Pardo Sánchez
-* Evan Chen
-* Evan Jones
 * Even Rouault
-* Everett Schlawin
 * Evert Rol
-* Fazeel Usmani
-* Felipe Cybis Pereira
-* Felipe Gameleira
 * Felix Yan
-* Finn Womack
-* Florian Bourgey
 * fockez
-* Francesc Vilardell
 * Francesco Biscani
 * Francesco Montanari
 * Francesco Montesano
-* Frazer McLean
 * Frédéric Chapoton
 * Frédéric Grollier
 * Gabriel Brammer
@@ -217,10 +151,7 @@ Core Package Contributors
 * Georgiana Ogrean
 * Gerrit Schellenberger
 * Giang Nguyen
-* Gilles Landais
 * Giorgio Calderone
-* gitpsii
-* Gordon Gibb
 * Graham Kanarek
 * Grant Jenks
 * Gregory Dubois-Felsmann
@@ -230,42 +161,25 @@ Core Package Contributors
 * Gyanendra Shukla
 * Hannes Breytenbach
 * Hans Moritz Günther
-* Harmen Stoppels
 * Harry Ferguson
-* Harshada Raut
-* Heinz-Alexander Fuetterer
 * Helen Sherwood-Taylor
-* Hélvio Peixoto
-* Henrike F\.
-* Henrique Carvalho
-* Henry Schreiner
 * Himanshu Pathak
 * homeboy445
-* Hood Chatham
-* Hsin Fan
 * Hugo Buddelmeijer
 * Humna Awan
 * iamsoto
-* Iason Krommydas
-* Igor Lemos
-* Ikbar Faiz
 * ikkamens
 * Inada Naoki
-* J\. Berg
 * J\. Goutin
 * J\. Xavier Prochaska
-* Jackson Hayward
-* Jake Mitchell
 * Jake VanderPlas
 * Jakob Maljaars
 * James Davies
 * James Dearman
 * James Noss
-* James O'Keeffe
 * James Taylor
 * James Tocknell
 * James Turner
-* Jamie Kennea
 * Jan Skowron
 * Jane Rigby
 * Jani Šumak
@@ -273,13 +187,10 @@ Core Package Contributors
 * Javier Pascual Granado
 * JC Hsu
 * Jean Connelly
-* Jeff Jennings
 * Jeff Taylor
 * Jeffrey McBeth
 * Jero Bado
-* Jett Higgins
 * jimboH
-* Jo Bovy
 * Joanna Power
 * Joe Hunkeler
 * Joe Lyman
@@ -287,105 +198,76 @@ Core Package Contributors
 * John Fisher
 * John Parejko
 * Johnny Greco
-* johnny1up
-* Jon Carifio
 * Jonas Große Sundrup
-* Jonas Kemmer
 * Jonathan Eisenhamer
 * Jonathan Foster
 * Jonathan Sick
 * Jonathan Whitmore
-* Joren Hammudoglu
 * Jörg Dietrich
 * Jose Sabater
-* José Sabater Montes
 * Joseph Jon Booker
 * Joseph Long
 * Joseph Ryan
 * Joseph Schlitz
-* Jost Migenda
-* JP Maia
-* Juan Escudero Pedrosa
+* José Sabater Montes
 * Juan Luis Cano Rodríguez
 * Juanjo Bazán
-* Julian Harbeck
 * Julien Woillez
 * Jurien Huisman
 * Kacper Kowalik
-* Kacper Rutkowski
-* Kang Wang
 * Karan Grover
 * Karl Gordon
 * Karl Vyhmeister
 * Karl Wessel
-* Kartavay Verma
 * Katrin Leinweber
 * Kelle Cruz
 * Kevin Gullikson
 * Kevin Sooley
 * Kewei Li
 * Kieran Leschinski
-* Kim Searle
 * Kirill Tchernyshyov
-* Kris Cooper
 * Kris Stern
 * Kristin Berry
-* Kunam Balaram Reddy
 * Kyle Barbary
-* Kyle Conroy
 * Kyle Oman
-* Kyle Westfall
 * Larry Bradley
 * Laura Hayes
 * Laura Watkins
 * Lauren Glattly
-* Laurent Michel
 * Laurie Stephey
 * Leah Fulmer
-* Lee Kelvin
 * Lee Spitler
 * Lehman Garrison
-* Léni Gauffier
 * Lennard Kiehl
 * Leo Singer
 * Leonardo Ferreira
 * Lia Corrales
-* Lily Fahey
 * Lingyi Hu
 * Lisa Martin
 * Lisa Walter
-* Lu Xu
 * Ludwig Schwardt
 * Luigi Paioro
-* Luke G\. Bouma
+* Luke G. Bouma
 * Luke Kelley
-* Luvya Rana
-* Luz Paz
-* M Bussonnier
-* M\. Atakan Gürkan
-* M\. S\. R\. Dinesh
+* luz paz
+* Léni Gauffier
+* M Atakan Gürkan
+* M S R Dinesh
 * Mabry Cervin
-* Macdara Ó Murchú
 * Madhura Parikh
 * Magali Mebsout
 * maggiesam
 * Maik Nijhuis
-* Malynda Chizek Frouard
 * Manas Satish Bedmutha
 * Maneesh Yadav
 * Mangala Gowri Krishnamoorthy
 * Manish Biswas
 * Manodeep Sinha
-* Manon Marchand
-* Marcello Nascif
-* Marcin Juszkiewicz
 * Mark Fardal
 * Mark Taylor
 * Markus Demleitner
 * Marten van Kerkwijk
-* Martin Dyer
 * Martin Glatzle
-* MatCat776
 * Matej Stuchlik
 * Mathieu Servillat
 * Matt Davis
@@ -394,27 +276,18 @@ Core Package Contributors
 * Matthew Brett
 * Matthew Craig
 * Matthew Petroff
-* Matthew Pitkin
 * Matthew Turk
-* Matthias Stein
-* Matthieu Bec
+* Matthias Bussonnier
 * Mavani Bhautik
-* Max Mahlke
 * Max Silbiger
 * Max Voronkov
-* Maximilian Linhoff
-* Maximillian Weber
-* Mayank Singh
+* Maximilian Nöthe
 * Médéric Boquien
 * Megan Sosey
-* Melissa Weber Mendonça
-* Mengjia Shang
-* Michael Belfrage
 * Michael Brewer
 * Michael Droettboom
 * Michael Hirsch
 * Michael Hoenig
-* Michael Kelley
 * Michael Lindner-D'Addario
 * Michael Mueller
 * Michael Seifert
@@ -422,8 +295,6 @@ Core Package Contributors
 * Michael Zhang
 * Michele Costa
 * Michele Mastropietro
-* Michele Peresano
-* Michiel De Wilde
 * Miguel de Val-Borro
 * Mihai Cara
 * Mike Alexandersen
@@ -433,26 +304,16 @@ Core Package Contributors
 * Miruna Oprescu
 * Moataz Hisham
 * Mohan Agrawal
-* Mohit Arvind Khakharia
-* Mohsin Mehmood
 * Molly Peeples
-* Mridul Seth
-* Mubin Manasia
-* myanm
-* mzhengxi
 * Nabil Freij
 * Nadia Dencheva
-* Naksh Yadav
-* Nallela Siddartha
-* Nathan Goldbaum
 * Nathanial Hendler
 * Nathaniel Starkman
-* Naveen Selvadurai
 * Neal McBurnett
 * Neil Crighton
 * Neil Parley
 * Nicholas Earl
-* Nicholas S\. Kern
+* Nicholas S. Kern
 * Nicholas Saunders
 * Nick Lloyd
 * Nick Murphy
@@ -464,15 +325,10 @@ Core Package Contributors
 * Nora Luetzgendorf
 * odidev
 * Ole Streicher
-* Om S Habib
-* omahs
-* Onkar_Raskar
 * Orion Poplawski
 * orionlee
-* P\. L\. Lim
 * Param Patidar
 * Parikshit Sakurikar
-* Parkerwise
 * Patricio Rojo
 * Patti Carroll
 * Paul Barrett
@@ -483,48 +339,32 @@ Core Package Contributors
 * Pauline Barmby
 * Perry Greenfield
 * Peter Cock
-* Peter Scicluna
 * Peter Teuben
 * Peter Yoachim
-* Pierre Sassoulas
-* Pieter Eendebak
-* Piyush Sharma
-* Porter Averett
-* Prajwel Joseph
+* Pey Lian Lim
 * Prasanth Nair
 * Pratik Patel
-* Preshanth Jagannathan
 * Pritish Chakraborty
 * Pushkar Kopparla
-* R\. Virinchi
-* Rachel Guo
-* Raghuram Devarakonda
 * Ralf Gommers
-* Raphael Erik Hviding
 * Rashid Khan
 * Rasmus Handberg
-* Ravi Kumar
 * Ray Plante
-* Reem Hamraz
 * Régis Terrier
 * Ricardo Fonseca
 * Ricardo Ogando
-* Richard R\.
+* Richard R
 * Ricky O'Steen
 * Rik van Lieshout
-* RinZ27
 * Ritiek Malhotra
 * Ritwick DSouza
 * Roban Hultman Kramer
 * Robel Geda
 * Robert Cross
-* Robert Queenin
 * Rocio Kiman
 * Rohan Rajpal
 * Rohit Kapoor
 * Rohit Patil
-* Roland Weber
-* Romain Thomas
 * Roman Tolesnikov
 * Roy Smart
 * Rui Xue
@@ -532,62 +372,38 @@ Core Package Contributors
 * Ryan Cooke
 * Ryan Fox
 * Sadie Bartholomew
-* Sam Bianco
-* Sam Holt
-* Sam Lee
 * Sam Van Kooten
 * Sam Verstocken
-* Samarth D N
-* Samruddhi Khandale
 * Samuel Brice
-* Sandeep Desai
-* Sanjay Santhanam
 * Sanjeev Dubey
 * Sara Ogaz
 * Sarah Graves
 * Sarah Kendrew
-* Sarah Weissman
-* Saransh Chopra
 * Sashank Mishra
+* sashmish
 * Saurav Sachidanand
 * Scott Thomas
-* Sebastian Meßlinger
-* Sébastien Maret
-* Sedona Price
 * Semyeong Oh
 * Serge Montagnac
 * Sergio Pascual
-* Shaheer Ahmad
 * Shailesh Ahuja
-* Shane Maloney
 * Shankar Kulumani
 * Shantanu Srivastava
-* Sharath Ramkumar
 * Shilpi Jain
 * Shivan Sornarajah
 * Shivansh Mishra
-* Shreeharsh Shinde
 * Shresth Verma
-* Shreya Vernekar
 * Shreyas Bapat
-* Shridhar Panigrahi
-* Shubham Shinde
 * Sigurd Næss
-* Simon Aguilera
-* Simon Alinder
 * Simon Conseil
 * Simon Gibbons
 * Simon Liedtke
 * Simon Torres
-* Somia Floret
-* Sonu Singh
 * Sourabh Cheedella
 * Srikrishna Sekhar
 * srirajshukla
 * Stefan Becker
 * Stefan Nelson
-* Stelios Voutsinas
-* Stephen Bailey
 * Stephen Portillo
 * Steve Crawford
 * Steve Guest
@@ -595,30 +411,18 @@ Core Package Contributors
 * Stuart Littlefair
 * Stuart Mumford
 * Sudheesh Singanamalla
-* Surya K\.
 * Sushobhana Patra
 * Suyog Garg
 * Swapnil Sharma
-* Syn Pu
 * T\. Carl Beery
-* T\. E\. Pickering
 * Tanuj Rastogi
-* Tanvi Pooranmal Meena
-* Thais Borges
-* Thomas Dutkiewicz
 * Thomas Erben
-* Thomas J\. Fan
 * Thomas Robitaille
-* Thomas Vandal
 * Thompson Le Blanc
-* thuiop
-* Tiago Gomes
-* Tiago Ribeiro
 * Tiffany Jansen
 * Tim Gates
 * Tim Jenness
 * Tim Plummer
-* Timothy P\. Ellsworth Bowers
 * Tito Dal Canton
 * Tom Aldcroft
 * Tom Donaldson
@@ -626,51 +430,37 @@ Core Package Contributors
 * Tom Kooij
 * Tomas Babej
 * Tyler Finethy
-* Vanshaj Poonia
-* Varun Kasyap Pentamaraju
-* Varun Nikam
 * Vatsala Swaroop
-* Víctor Terrón
-* Víctor Zabalza
 * Victoria Dye
-* Vignesh Komma
 * Vinayak Mehta
-* Vishnunarayan K\. I\.
-* Vishwas
+* Vishnunarayan K I
 * Vital Fernández
-* Vladimir Babin
 * Volodymyr Savchenko
 * VSN Reddy Janga
-* Wang Rui
+* Víctor Terrón
+* Víctor Zabalza
 * Wilfred Tyler Gee
 * William Jamieson
 * Wolfgang Kerzendorf
-* xbreak
-* Xinghang Yu
-* xuewc
 * Yannick Copin
-* Yaocheng Chen
 * Yash Kumar
-* Yash Nandwana
 * Yash Sharma
 * Yingqi Ying
 * Zac Hatfield-Dodds
-* Zach Burnett
 * Zach Edwards
 * Zachary Kurtz
-* Zé Vinicius
 * Zeljko Ivezic
-* Zhen-Kai Gao
 * Zhiyuan Ma
 * Zlatan Vasović
-* Περικλής Παντελαίος
+* Zé Vinicius
 
 Other Credits
 =============
+
 * Kyle Barbary for designing the Astropy logos and documentation themes.
 * Andrew Pontzen and the `pynbody <https://github.com/pynbody/pynbody>`_ team
   (For code that grew into :mod:`astropy.units`)
-* Everyone on the |astropy-dev mailing list| and the |Astropy mailing list|
+* Everyone on the `astropy-dev mailing list`_ and the `Astropy mailing list`_
   for contributing to many discussions and decisions!
 
 (If you have contributed to the ``astropy`` core package and your name is missing,
@@ -678,8 +468,4 @@ please send an email to the coordinators, or
 `open a pull request for this page <https://github.com/astropy/astropy/edit/main/docs/credits.rst>`_
 in the `astropy repository <https://github.com/astropy/astropy>`_)
 
-For how to acknowledge Astropy, please see :ref:`astropy-org-acknowledge`.
-
-.. These substitutions are duplicated here (from conf.py) so this rst file can be used in the astropy.org site without triggering warnings.
-.. |Astropy mailing list| replace:: `Astropy mailing list <https://mail.python.org/mailman/listinfo/astropy>`__
-.. |astropy-dev mailing list| replace:: `astropy-dev mailing list <http://groups.google.com/group/astropy-dev>`__
+For how to acknowledge Astropy, please see `the Acknowledging or Citing Astropy page <https://www.astropy.org/acknowledging.html>`_.

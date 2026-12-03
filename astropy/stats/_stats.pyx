@@ -1,9 +1,8 @@
 #cython: language_level=3
+from libc cimport math
 cimport cython
 cimport numpy as np
-from libc cimport math
 
-np.import_array()
 
 ctypedef fused dtype:
     np.uint8_t

@@ -1,16 +1,18 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
+# -*- coding: utf-8 -*-
 # pylint: disable=invalid-name
 """
 Implements projections--particularly sky projections defined in WCS Paper II
 [1]_.
 
-All angles are set and displayed in degrees but internally computations are
+All angles are set and and displayed in degrees but internally computations are
 performed in radians. All functions expect inputs and outputs degrees.
 
 References
 ----------
 .. [1] Calabretta, M.R., Greisen, E.W., 2002, A&A, 395, 1077 (Paper II)
 """
+
 
 import abc
 from itertools import chain, product
@@ -22,40 +24,41 @@ from astropy import wcs
 
 from .core import Model
 from .parameters import InputParameterError, Parameter
+from .utils import _to_orig_unit, _to_radian
 
 # List of tuples of the form
 # (long class name without suffix, short WCSLIB projection code):
 _PROJ_NAME_CODE = [
-    ("ZenithalPerspective", "AZP"),
-    ("SlantZenithalPerspective", "SZP"),
-    ("Gnomonic", "TAN"),
-    ("Stereographic", "STG"),
-    ("SlantOrthographic", "SIN"),
-    ("ZenithalEquidistant", "ARC"),
-    ("ZenithalEqualArea", "ZEA"),
-    ("Airy", "AIR"),
-    ("CylindricalPerspective", "CYP"),
-    ("CylindricalEqualArea", "CEA"),
-    ("PlateCarree", "CAR"),
-    ("Mercator", "MER"),
-    ("SansonFlamsteed", "SFL"),
-    ("Parabolic", "PAR"),
-    ("Molleweide", "MOL"),
-    ("HammerAitoff", "AIT"),
-    ("ConicPerspective", "COP"),
-    ("ConicEqualArea", "COE"),
-    ("ConicEquidistant", "COD"),
-    ("ConicOrthomorphic", "COO"),
-    ("BonneEqualArea", "BON"),
-    ("Polyconic", "PCO"),
-    ("TangentialSphericalCube", "TSC"),
-    ("COBEQuadSphericalCube", "CSC"),
-    ("QuadSphericalCube", "QSC"),
-    ("HEALPix", "HPX"),
-    ("HEALPixPolar", "XPH"),
+    ('ZenithalPerspective', 'AZP'),
+    ('SlantZenithalPerspective', 'SZP'),
+    ('Gnomonic', 'TAN'),
+    ('Stereographic', 'STG'),
+    ('SlantOrthographic', 'SIN'),
+    ('ZenithalEquidistant', 'ARC'),
+    ('ZenithalEqualArea', 'ZEA'),
+    ('Airy', 'AIR'),
+    ('CylindricalPerspective', 'CYP'),
+    ('CylindricalEqualArea', 'CEA'),
+    ('PlateCarree', 'CAR'),
+    ('Mercator', 'MER'),
+    ('SansonFlamsteed', 'SFL'),
+    ('Parabolic', 'PAR'),
+    ('Molleweide', 'MOL'),
+    ('HammerAitoff', 'AIT'),
+    ('ConicPerspective', 'COP'),
+    ('ConicEqualArea', 'COE'),
+    ('ConicEquidistant', 'COD'),
+    ('ConicOrthomorphic', 'COO'),
+    ('BonneEqualArea', 'BON'),
+    ('Polyconic', 'PCO'),
+    ('TangentialSphericalCube', 'TSC'),
+    ('COBEQuadSphericalCube', 'CSC'),
+    ('QuadSphericalCube', 'QSC'),
+    ('HEALPix', 'HPX'),
+    ('HEALPixPolar', 'XPH'),
 ]
 
-_NOT_SUPPORTED_PROJ_CODES = ["ZPN"]
+_NOT_SUPPORTED_PROJ_CODES = ['ZPN']
 
 _PROJ_NAME_CODE_MAP = dict(_PROJ_NAME_CODE)
 
@@ -63,51 +66,10 @@ projcodes = [code for _, code in _PROJ_NAME_CODE]
 
 
 __all__ = [
-    "AffineTransformation2D",
-    "Conic",
-    "Cylindrical",
-    "HEALPix",
-    "Pix2SkyProjection",
-    "Projection",
-    "PseudoConic",
-    "PseudoCylindrical",
-    "QuadCube",
-    "Sky2PixProjection",
-    "Zenithal",
-    "projcodes",
-]
-
-__all__ += list(map("_".join, product(["Pix2Sky", "Sky2Pix"], chain(*_PROJ_NAME_CODE))))
-
-
-def _to_degree(value):
-    """
-    Convert ``value`` to degrees.
-
-    Parameters
-    ----------
-    value : float or u.Quantity
-        Angular distance used in a projection.
-        If float, it's in degrees.
-    """
-    if isinstance(value, u.Quantity):
-        return value.to(u.deg)
-    return value
-
-
-def _to_orig_value(value, internal_unit=None, orig_unit=None):
-    """
-    Convert ``value`` to original unit.
-
-    Parameters
-    ----------
-    value : float or u.Quantity
-        Angular distance used in a projection.
-        If float, it's in degrees.
-    """
-    if internal_unit is not None:
-        return (value * internal_unit).to(orig_unit)
-    return value
+    'Projection', 'Pix2SkyProjection', 'Sky2PixProjection', 'Zenithal',
+    'Cylindrical', 'PseudoCylindrical', 'Conic', 'PseudoConic', 'QuadCube',
+    'HEALPix', 'AffineTransformation2D', 'projcodes'
+] + list(map('_'.join, product(['Pix2Sky', 'Sky2Pix'], chain(*_PROJ_NAME_CODE))))
 
 
 class _ParameterDS(Parameter):
@@ -121,7 +83,6 @@ class _ParameterDS(Parameter):
     operation) *only as required*.
 
     """
-
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.dirty = True
@@ -153,7 +114,7 @@ class Projection(Model):
 
     @property
     def prjprm(self):
-        """WCSLIB ``prjprm`` structure."""
+        """ WCSLIB ``prjprm`` structure. """
         self._update_prj()
         return self._prj
 
@@ -168,7 +129,7 @@ class Projection(Model):
 
         .. warning::
             This method assumes that the order in which PVi values (i>0)
-            are to be assigned is identical to the order of model parameters
+            are to be asigned is identical to the order of model parameters
             in ``param_names``. That is, pv[1] = model.parameters[0], ...
 
         """
@@ -180,25 +141,13 @@ class Projection(Model):
 
         for p in self.param_names:
             param = getattr(self, p)
-            pv.append(float(param._raw_value))
+            pv.append(float(param.value))
             dirty |= param.dirty
             param.dirty = False
 
         if dirty:
             self._prj.pv = None, *pv
             self._prj.set()
-
-    def __getstate__(self):
-        return {
-            "p": self.parameters,
-            "fixed": self.fixed,
-            "tied": self.tied,
-            "bounds": self.bounds,
-        }
-
-    def __setstate__(self, state):
-        params = state.pop("p")
-        return self.__init__(*params, **state)
 
 
 class Pix2SkyProjection(Projection):
@@ -211,9 +160,9 @@ class Pix2SkyProjection(Projection):
     _input_units_allow_dimensionless = True
 
     def __new__(cls, *args, **kwargs):
-        long_name = cls.name.split("_")[1]
+        long_name = cls.name.split('_')[1]
         cls.prj_code = _PROJ_NAME_CODE_MAP[long_name]
-        return super().__new__(cls)
+        return super(Pix2SkyProjection, cls).__new__(cls)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -225,16 +174,18 @@ class Pix2SkyProjection(Projection):
             # with no parameters:
             self._prj.set()
 
-        self.inputs = ("x", "y")
-        self.outputs = ("phi", "theta")
+        self.inputs = ('x', 'y')
+        self.outputs = ('phi', 'theta')
 
     @property
     def input_units(self):
-        return {self.inputs[0]: u.deg, self.inputs[1]: u.deg}
+        return {self.inputs[0]: u.deg,
+                self.inputs[1]: u.deg}
 
     @property
     def return_units(self):
-        return {self.outputs[0]: u.deg, self.outputs[1]: u.deg}
+        return {self.outputs[0]: u.deg,
+                self.outputs[1]: u.deg}
 
     def evaluate(self, x, y, *args, **kwargs):
         self._update_prj()
@@ -242,8 +193,7 @@ class Pix2SkyProjection(Projection):
 
     @property
     def inverse(self):
-        params = (getattr(self, name) for name in self.param_names)
-        pv = [param.value if param.unit is None else param.quantity for param in params]
+        pv = [getattr(self, param).value for param in self.param_names]
         return self._inv_cls(*pv)
 
 
@@ -257,9 +207,9 @@ class Sky2PixProjection(Projection):
     _input_units_allow_dimensionless = True
 
     def __new__(cls, *args, **kwargs):
-        long_name = cls.name.split("_")[1]
+        long_name = cls.name.split('_')[1]
         cls.prj_code = _PROJ_NAME_CODE_MAP[long_name]
-        return super().__new__(cls)
+        return super(Sky2PixProjection, cls).__new__(cls)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -271,16 +221,18 @@ class Sky2PixProjection(Projection):
             # without parameters:
             self._prj.set()
 
-        self.inputs = ("phi", "theta")
-        self.outputs = ("x", "y")
+        self.inputs = ('phi', 'theta')
+        self.outputs = ('x', 'y')
 
     @property
     def input_units(self):
-        return {self.inputs[0]: u.deg, self.inputs[1]: u.deg}
+        return {self.inputs[0]: u.deg,
+                self.inputs[1]: u.deg}
 
     @property
     def return_units(self):
-        return {self.outputs[0]: u.deg, self.outputs[1]: u.deg}
+        return {self.outputs[0]: u.deg,
+                self.outputs[1]: u.deg}
 
     def evaluate(self, phi, theta, *args, **kwargs):
         self._update_prj()
@@ -288,8 +240,7 @@ class Sky2PixProjection(Projection):
 
     @property
     def inverse(self):
-        params = (getattr(self, name) for name in self.param_names)
-        pv = [param.value if param.unit is None else param.quantity for param in params]
+        pv = [getattr(self, param).value for param in self.param_names]
         return self._inv_cls(*pv)
 
 
@@ -342,24 +293,17 @@ class Pix2Sky_ZenithalPerspective(Pix2SkyProjection, Zenithal):
         Look angle γ in degrees.  Default is 0°.
 
     """
-
     mu = _ParameterDS(
         default=0.0, description="Distance from point of projection to center of sphere"
     )
-    gamma = _ParameterDS(
-        default=0.0,
-        getter=_to_orig_value,
-        setter=_to_degree,
-        description="Look angle γ in degrees (Default = 0°)",
-    )
+    gamma = _ParameterDS(default=0.0, getter=_to_orig_unit, setter=_to_radian,
+                         description="Look angle γ in degrees (Default = 0°)")
 
-    def _mu_validator(self, value):
+    @mu.validator
+    def mu(self, value):
         if np.any(np.equal(value, -1.0)):
             raise InputParameterError(
-                "Zenithal perspective projection is not defined for mu = -1"
-            )
-
-    mu._validator = _mu_validator
+                "Zenithal perspective projection is not defined for mu = -1")
 
 
 class Sky2Pix_ZenithalPerspective(Sky2PixProjection, Zenithal):
@@ -375,8 +319,7 @@ class Sky2Pix_ZenithalPerspective(Sky2PixProjection, Zenithal):
     where:
 
     .. math::
-        R = \frac{180^{\circ}}{\pi} \frac{(\mu + 1) \cos \theta}
-            {(\mu + \sin \theta) + \cos \theta \cos \phi \tan \gamma}
+        R = \frac{180^{\circ}}{\pi} \frac{(\mu + 1) \cos \theta}{(\mu + \sin \theta) + \cos \theta \cos \phi \tan \gamma}
 
     Parameters
     ----------
@@ -388,24 +331,18 @@ class Sky2Pix_ZenithalPerspective(Sky2PixProjection, Zenithal):
         Look angle γ in degrees. Default is 0°.
 
     """
-
     mu = _ParameterDS(
-        default=0.0, description="Distance from point of projection to center of sphere"
-    )
-    gamma = _ParameterDS(
         default=0.0,
-        getter=_to_orig_value,
-        setter=_to_degree,
-        description="Look angle γ in degrees (Default=0°)",
+        description="Distance from point of projection to center of sphere"
     )
+    gamma = _ParameterDS(default=0.0, getter=_to_orig_unit, setter=_to_radian,
+                         description="Look angle γ in degrees (Default=0°)")
 
-    def _mu_validator(self, value):
+    @mu.validator
+    def mu(self, value):
         if np.any(np.equal(value, -1.0)):
             raise InputParameterError(
-                "Zenithal perspective projection is not defined for mu = -1"
-            )
-
-    mu._validator = _mu_validator
+                "Zenithal perspective projection is not defined for mu = -1")
 
 
 class Pix2Sky_SlantZenithalPerspective(Pix2SkyProjection, Zenithal):
@@ -429,30 +366,24 @@ class Pix2Sky_SlantZenithalPerspective(Pix2SkyProjection, Zenithal):
         is 90°.
 
     """
-
     mu = _ParameterDS(
-        default=0.0, description="Distance from point of projection to center of sphere"
+        default=0.0,
+        description="Distance from point of projection to center of sphere"
     )
     phi0 = _ParameterDS(
-        default=0.0,
-        getter=_to_orig_value,
-        setter=_to_degree,
-        description="The longitude φ₀ of the reference point in degrees (Default=0°)",
+        default=0.0, getter=_to_orig_unit, setter=_to_radian,
+        description="The longitude φ₀ of the reference point in degrees (Default=0°)"
     )
     theta0 = _ParameterDS(
-        default=90.0,
-        getter=_to_orig_value,
-        setter=_to_degree,
-        description="The latitude θ₀ of the reference point, in degrees (Default=0°)",
+        default=90.0, getter=_to_orig_unit, setter=_to_radian,
+        description="The latitude θ₀ of the reference point, in degrees (Default=0°)"
     )
 
-    def _mu_validator(self, value):
+    @mu.validator
+    def mu(self, value):
         if np.any(np.equal(value, -1.0)):
             raise InputParameterError(
-                "Zenithal perspective projection is not defined for mu = -1"
-            )
-
-    mu._validator = _mu_validator
+                "Zenithal perspective projection is not defined for mu = -1")
 
 
 class Sky2Pix_SlantZenithalPerspective(Sky2PixProjection, Zenithal):
@@ -476,30 +407,23 @@ class Sky2Pix_SlantZenithalPerspective(Sky2PixProjection, Zenithal):
         is 90°.
 
     """
-
     mu = _ParameterDS(
         default=0.0, description="Distance from point of projection to center of sphere"
     )
     phi0 = _ParameterDS(
-        default=0.0,
-        getter=_to_orig_value,
-        setter=_to_degree,
-        description="The longitude φ₀ of the reference point in degrees",
+        default=0.0, getter=_to_orig_unit, setter=_to_radian,
+        description="The longitude φ₀ of the reference point in degrees"
     )
     theta0 = _ParameterDS(
-        default=0.0,
-        getter=_to_orig_value,
-        setter=_to_degree,
-        description="The latitude θ₀ of the reference point, in degrees",
+        default=0.0, getter=_to_orig_unit, setter=_to_radian,
+        description="The latitude θ₀ of the reference point, in degrees"
     )
 
-    def _mu_validator(self, value):
+    @mu.validator
+    def mu(self, value):
         if np.any(np.equal(value, -1.0)):
             raise InputParameterError(
-                "Zenithal perspective projection is not defined for mu = -1"
-            )
-
-    mu._validator = _mu_validator
+                "Zenithal perspective projection is not defined for mu = -1")
 
 
 class Pix2Sky_Gnomonic(Pix2SkyProjection, Zenithal):
@@ -584,7 +508,6 @@ class Pix2Sky_SlantOrthographic(Pix2SkyProjection, Zenithal):
         Obliqueness parameter, η.  Default is 0.0.
 
     """
-
     xi = _ParameterDS(default=0.0, description="Obliqueness parameter")
     eta = _ParameterDS(default=0.0, description="Obliqueness parameter")
 
@@ -610,7 +533,6 @@ class Sky2Pix_SlantOrthographic(Sky2PixProjection, Zenithal):
         y &= \frac{180^\circ}{\pi}[\cos \theta \cos \phi + \eta(1 - \sin \theta)]
 
     """
-
     xi = _ParameterDS(default=0.0)
     eta = _ParameterDS(default=0.0)
 
@@ -682,13 +604,7 @@ class Pix2Sky_Airy(Pix2SkyProjection, Zenithal):
         The latitude :math:`\theta_b` at which to minimize the error,
         in degrees.  Default is 90°.
     """
-
-    theta_b = _ParameterDS(
-        default=90.0,
-        getter=_to_orig_value,
-        setter=_to_degree,
-        description="The latitude at which to minimize the error.",
-    )
+    theta_b = _ParameterDS(default=90.0)
 
 
 class Sky2Pix_Airy(Sky2PixProjection, Zenithal):
@@ -700,8 +616,7 @@ class Sky2Pix_Airy(Sky2PixProjection, Zenithal):
     See `Zenithal` for a definition of the full transformation.
 
     .. math::
-        R_\theta = -2 \frac{180^\circ}{\pi}\left(\frac{\ln(\cos \xi)}{\tan \xi} +
-            \frac{\ln(\cos \xi_b)}{\tan^2 \xi_b} \tan \xi \right)
+        R_\theta = -2 \frac{180^\circ}{\pi}\left(\frac{\ln(\cos \xi)}{\tan \xi} + \frac{\ln(\cos \xi_b)}{\tan^2 \xi_b} \tan \xi \right)
 
     where:
 
@@ -716,13 +631,7 @@ class Sky2Pix_Airy(Sky2PixProjection, Zenithal):
         in degrees.  Default is 90°.
 
     """
-
-    theta_b = _ParameterDS(
-        default=90.0,
-        getter=_to_orig_value,
-        setter=_to_degree,
-        description="The latitude at which to minimize the error.",
-    )
+    theta_b = _ParameterDS(default=90.0, description="The latitude at which to minimize the error,in degrees")
 
 
 class Cylindrical(Projection):
@@ -731,7 +640,6 @@ class Cylindrical(Projection):
     Cylindrical projections are so-named because the surface of
     projection is a cylinder.
     """
-
     _separable = True
 
 
@@ -760,21 +668,20 @@ class Pix2Sky_CylindricalPerspective(Pix2SkyProjection, Cylindrical):
         Radius of the cylinder in spherical radii, λ. Default is 1.
 
     """
-
     mu = _ParameterDS(default=1.0)
     lam = _ParameterDS(default=1.0)
 
-    def _mu_validator(self, value):
+    @mu.validator
+    def mu(self, value):
         if np.any(value == -self.lam):
-            raise InputParameterError("CYP projection is not defined for mu = -lambda")
+            raise InputParameterError(
+                "CYP projection is not defined for mu = -lambda")
 
-    mu._validator = _mu_validator
-
-    def _lam_validator(self, value):
+    @lam.validator
+    def lam(self, value):
         if np.any(value == -self.mu):
-            raise InputParameterError("CYP projection is not defined for lambda = -mu")
-
-    lam._validator = _lam_validator
+            raise InputParameterError(
+                "CYP projection is not defined for lambda = -mu")
 
 
 class Sky2Pix_CylindricalPerspective(Sky2PixProjection, Cylindrical):
@@ -797,25 +704,20 @@ class Sky2Pix_CylindricalPerspective(Sky2PixProjection, Cylindrical):
         Radius of the cylinder in spherical radii, λ.  Default is 0.
 
     """
+    mu = _ParameterDS(default=1.0, description="Distance from center of sphere in spherical radii")
+    lam = _ParameterDS(default=1.0, description="Radius of the cylinder in spherical radii")
 
-    mu = _ParameterDS(
-        default=1.0, description="Distance from center of sphere in spherical radii"
-    )
-    lam = _ParameterDS(
-        default=1.0, description="Radius of the cylinder in spherical radii"
-    )
-
-    def _mu_validator(self, value):
+    @mu.validator
+    def mu(self, value):
         if np.any(value == -self.lam):
-            raise InputParameterError("CYP projection is not defined for mu = -lambda")
+            raise InputParameterError(
+                "CYP projection is not defined for mu = -lambda")
 
-    mu._validator = _mu_validator
-
-    def _lam_validator(self, value):
+    @lam.validator
+    def lam(self, value):
         if np.any(value == -self.mu):
-            raise InputParameterError("CYP projection is not defined for lambda = -mu")
-
-    lam._validator = _lam_validator
+            raise InputParameterError(
+                "CYP projection is not defined for lambda = -mu")
 
 
 class Pix2Sky_CylindricalEqualArea(Pix2SkyProjection, Cylindrical):
@@ -833,7 +735,6 @@ class Pix2Sky_CylindricalEqualArea(Pix2SkyProjection, Cylindrical):
     lam : float
         Radius of the cylinder in spherical radii, λ.  Default is 1.
     """
-
     lam = _ParameterDS(default=1)
 
 
@@ -852,7 +753,6 @@ class Sky2Pix_CylindricalEqualArea(Sky2PixProjection, Cylindrical):
     lam : float
         Radius of the cylinder in spherical radii, λ.  Default is 0.
     """
-
     lam = _ParameterDS(default=1)
 
 
@@ -926,7 +826,6 @@ class PseudoCylindrical(Projection):
     lengths toward the polar regions in order to reduce lateral
     distortion there.  Consequently, the meridians are curved.
     """
-
     _separable = True
 
 
@@ -986,10 +885,7 @@ class Pix2Sky_Molleweide(Pix2SkyProjection, PseudoCylindrical):
 
     .. math::
         \phi &= \frac{\pi x}{2 \sqrt{2 - \left(\frac{\pi}{180^\circ}y\right)^2}} \\
-        \theta &= \sin^{-1}\left(
-                \frac{1}{90^\circ}\sin^{-1}\left(\frac{\pi}{180^\circ}\frac{y}{\sqrt{2}}\right)
-                + \frac{y}{180^\circ}\sqrt{2 - \left(\frac{\pi}{180^\circ}y\right)^2}
-            \right)
+        \theta &= \sin^{-1}\left(\frac{1}{90^\circ}\sin^{-1}\left(\frac{\pi}{180^\circ}\frac{y}{\sqrt{2}}\right) + \frac{y}{180^\circ}\sqrt{2 - \left(\frac{\pi}{180^\circ}y\right)^2}\right)
     """
 
 
@@ -1065,13 +961,8 @@ class Conic(Projection):
     .. math::
         C = \frac{180^\circ \cos \theta}{\pi R_\theta}
     """
-
-    sigma = _ParameterDS(
-        default=90.0,
-        getter=_to_orig_value,
-        setter=_to_degree,
-    )
-    delta = _ParameterDS(default=0.0, getter=_to_orig_value, setter=_to_degree)
+    sigma = _ParameterDS(default=90.0, getter=_to_orig_unit, setter=_to_radian)
+    delta = _ParameterDS(default=0.0, getter=_to_orig_unit, setter=_to_radian)
 
 
 class Pix2Sky_ConicPerspective(Pix2SkyProjection, Conic):
@@ -1144,10 +1035,8 @@ class Pix2Sky_ConicEqualArea(Pix2SkyProjection, Conic):
 
     .. math::
         C &= \gamma / 2 \\
-        R_\theta &= \frac{180^\circ}{\pi} \frac{2}{\gamma}
-            \sqrt{1 + \sin \theta_1 \sin \theta_2 - \gamma \sin \theta} \\
-        Y_0 &= \frac{180^\circ}{\pi} \frac{2}{\gamma}
-            \sqrt{1 + \sin \theta_1 \sin \theta_2 - \gamma \sin((\theta_1 + \theta_2)/2)}
+        R_\theta &= \frac{180^\circ}{\pi} \frac{2}{\gamma} \sqrt{1 + \sin \theta_1 \sin \theta_2 - \gamma \sin \theta} \\
+        Y_0 &= \frac{180^\circ}{\pi} \frac{2}{\gamma} \sqrt{1 + \sin \theta_1 \sin \theta_2 - \gamma \sin((\theta_1 + \theta_2)/2)}
 
     where:
 
@@ -1180,10 +1069,8 @@ class Sky2Pix_ConicEqualArea(Sky2PixProjection, Conic):
 
     .. math::
         C &= \gamma / 2 \\
-        R_\theta &= \frac{180^\circ}{\pi} \frac{2}{\gamma}
-            \sqrt{1 + \sin \theta_1 \sin \theta_2 - \gamma \sin \theta} \\
-        Y_0 &= \frac{180^\circ}{\pi} \frac{2}{\gamma}
-            \sqrt{1 + \sin \theta_1 \sin \theta_2 - \gamma \sin((\theta_1 + \theta_2)/2)}
+        R_\theta &= \frac{180^\circ}{\pi} \frac{2}{\gamma} \sqrt{1 + \sin \theta_1 \sin \theta_2 - \gamma \sin \theta} \\
+        Y_0 &= \frac{180^\circ}{\pi} \frac{2}{\gamma} \sqrt{1 + \sin \theta_1 \sin \theta_2 - \gamma \sin((\theta_1 + \theta_2)/2)}
 
     where:
 
@@ -1372,10 +1259,9 @@ class Pix2Sky_BonneEqualArea(Pix2SkyProjection, PseudoConic):
     theta1 : float
         Bonne conformal latitude, in degrees.
     """
-
     _separable = True
 
-    theta1 = _ParameterDS(default=0.0, getter=_to_orig_value, setter=_to_degree)
+    theta1 = _ParameterDS(default=0.0, getter=_to_orig_unit, setter=_to_radian)
 
 
 class Sky2Pix_BonneEqualArea(Sky2PixProjection, PseudoConic):
@@ -1400,15 +1286,10 @@ class Sky2Pix_BonneEqualArea(Sky2PixProjection, PseudoConic):
     theta1 : float
         Bonne conformal latitude, in degrees.
     """
-
     _separable = True
 
-    theta1 = _ParameterDS(
-        default=0.0,
-        getter=_to_orig_value,
-        setter=_to_degree,
-        description="Bonne conformal latitude, in degrees",
-    )
+    theta1 = _ParameterDS(default=0.0, getter=_to_orig_unit, setter=_to_radian,
+                          description="Bonne conformal latitude, in degrees")
 
 
 class Pix2Sky_Polyconic(Pix2SkyProjection, PseudoConic):
@@ -1493,7 +1374,8 @@ class Sky2Pix_QuadSphericalCube(Sky2PixProjection, QuadCube):
 
 
 class HEALPix(Projection):
-    r"""Base class for HEALPix projections."""
+    r"""Base class for HEALPix projections.
+    """
 
 
 class Pix2Sky_HEALPix(Pix2SkyProjection, HEALPix):
@@ -1511,15 +1393,10 @@ class Pix2Sky_HEALPix(Pix2SkyProjection, HEALPix):
         The number of facets in latitude direction.
 
     """
-
     _separable = True
 
-    H = _ParameterDS(
-        default=4.0, description="The number of facets in longitude direction."
-    )
-    X = _ParameterDS(
-        default=3.0, description="The number of facets in latitude direction."
-    )
+    H = _ParameterDS(default=4.0, description="The number of facets in longitude direction.")
+    X = _ParameterDS(default=3.0, description="The number of facets in latitude direction.")
 
 
 class Sky2Pix_HEALPix(Sky2PixProjection, HEALPix):
@@ -1537,15 +1414,10 @@ class Sky2Pix_HEALPix(Sky2PixProjection, HEALPix):
         The number of facets in latitude direction.
 
     """
-
     _separable = True
 
-    H = _ParameterDS(
-        default=4.0, description="The number of facets in longitude direction."
-    )
-    X = _ParameterDS(
-        default=3.0, description="The number of facets in latitude direction."
-    )
+    H = _ParameterDS(default=4.0, description="The number of facets in longitude direction.")
+    X = _ParameterDS(default=3.0, description="The number of facets in latitude direction.")
 
 
 class Pix2Sky_HEALPixPolar(Pix2SkyProjection, HEALPix):
@@ -1579,7 +1451,6 @@ class AffineTransformation2D(Model):
         translation to apply to the inputs
 
     """
-
     n_inputs = 2
     n_outputs = 2
 
@@ -1590,31 +1461,27 @@ class AffineTransformation2D(Model):
     matrix = Parameter(default=[[1.0, 0.0], [0.0, 1.0]])
     translation = Parameter(default=[0.0, 0.0])
 
-    def _matrix_validator(self, value):
+    @matrix.validator
+    def matrix(self, value):
         """Validates that the input matrix is a 2x2 2D array."""
+
         if np.shape(value) != (2, 2):
             raise InputParameterError(
-                "Expected transformation matrix to be a 2x2 array"
-            )
+                "Expected transformation matrix to be a 2x2 array")
 
-    matrix._validator = _matrix_validator
-
-    def _translation_validator(self, value):
+    @translation.validator
+    def translation(self, value):
         """
         Validates that the translation vector is a 2D vector.  This allows
         either a "row" vector or a "column" vector where in the latter case the
         resultant Numpy array has ``ndim=2`` but the shape is ``(1, 2)``.
         """
-        if not (
-            (np.ndim(value) == 1 and np.shape(value) == (2,))
-            or (np.ndim(value) == 2 and np.shape(value) == (1, 2))
-        ):
+
+        if not ((np.ndim(value) == 1 and np.shape(value) == (2,)) or
+                (np.ndim(value) == 2 and np.shape(value) == (1, 2))):
             raise InputParameterError(
                 "Expected translation vector to be a 2 element row or column "
-                "vector array"
-            )
-
-    translation._validator = _translation_validator
+                "vector array")
 
     def __init__(self, matrix=matrix, translation=translation, **kwargs):
         super().__init__(matrix=matrix, translation=translation, **kwargs)
@@ -1628,13 +1495,13 @@ class AffineTransformation2D(Model):
 
         Raises `~astropy.modeling.InputParameterError` if the transformation cannot be inverted.
         """
+
         det = np.linalg.det(self.matrix.value)
 
         if det == 0:
             raise InputParameterError(
-                f"Transformation matrix is singular; {self.__class__.__name__} model"
-                " does not have an inverse"
-            )
+                "Transformation matrix is singular; {} model does not "
+                "have an inverse".format(self.__class__.__name__))
 
         matrix = np.linalg.inv(self.matrix.value)
         if self.matrix.unit is not None:
@@ -1654,41 +1521,33 @@ class AffineTransformation2D(Model):
         ----------
         x, y : array, float
               x and y coordinates
-        matrix : array
-            A 2x2 matrix specifying the linear transformation to apply to the
-            inputs.
-        translation : array
-            A 2D vector (given as either a 2x1 or 1x2 array) specifying a
-            translation to apply to the inputs.
         """
         if x.shape != y.shape:
             raise ValueError("Expected input arrays to have the same shape")
 
         shape = x.shape or (1,)
         # Use asarray to ensure loose the units.
-        inarr = np.vstack(
-            [np.asarray(x).ravel(), np.asarray(y).ravel(), np.ones(x.size, x.dtype)]
-        )
+        inarr = np.vstack([np.asarray(x).ravel(),
+                           np.asarray(y).ravel(),
+                           np.ones(x.size, x.dtype)])
 
         if inarr.shape[0] != 3 or inarr.ndim != 2:
             raise ValueError("Incompatible input shapes")
 
         augmented_matrix = cls._create_augmented_matrix(matrix, translation)
         result = np.dot(augmented_matrix, inarr)
-        # Project by taking just x and y of the result.
-        x, y, _ = np.reshape(result, (3, *shape))
+        x, y = result[0], result[1]
+        x.shape = y.shape = shape
 
         return x, y
 
     @staticmethod
     def _create_augmented_matrix(matrix, translation):
         unit = None
-        if any([hasattr(translation, "unit"), hasattr(matrix, "unit")]):
-            if not all([hasattr(translation, "unit"), hasattr(matrix, "unit")]):
-                raise ValueError(
-                    "To use AffineTransformation with quantities, "
-                    "both matrix and unit need to be quantities."
-                )
+        if any([hasattr(translation, 'unit'), hasattr(matrix, 'unit')]):
+            if not all([hasattr(translation, 'unit'), hasattr(matrix, 'unit')]):
+                raise ValueError("To use AffineTransformation with quantities, "
+                                 "both matrix and unit need to be quantities.")
             unit = translation.unit
             # matrix should have the same units as translation
             if not (matrix.unit / translation.unit) == u.dimensionless_unscaled:
@@ -1704,21 +1563,18 @@ class AffineTransformation2D(Model):
 
     @property
     def input_units(self):
-        translation_unit = self.translation.input_unit
-        matrix_unit = self.matrix.input_unit
-
-        if translation_unit is None and matrix_unit is None:
+        if self.translation.unit is None and self.matrix.unit is None:
             return None
-        elif translation_unit is not None:
-            return dict(zip(self.inputs, [translation_unit] * 2))
+        elif self.translation.unit is not None:
+            return dict(zip(self.inputs, [self.translation.unit] * 2))
         else:
-            return dict(zip(self.inputs, [matrix_unit] * 2))
+            return dict(zip(self.inputs, [self.matrix.unit] * 2))
 
 
 for long_name, short_name in _PROJ_NAME_CODE:
     # define short-name projection equivalent classes:
-    globals()["Pix2Sky_" + short_name] = globals()["Pix2Sky_" + long_name]
-    globals()["Sky2Pix_" + short_name] = globals()["Sky2Pix_" + long_name]
+    globals()['Pix2Sky_' + short_name] = globals()['Pix2Sky_' + long_name]
+    globals()['Sky2Pix_' + short_name] = globals()['Sky2Pix_' + long_name]
     # set inverse classes:
-    globals()["Pix2Sky_" + long_name]._inv_cls = globals()["Sky2Pix_" + long_name]
-    globals()["Sky2Pix_" + long_name]._inv_cls = globals()["Pix2Sky_" + long_name]
+    globals()['Pix2Sky_' + long_name]._inv_cls = globals()['Sky2Pix_' + long_name]
+    globals()['Sky2Pix_' + long_name]._inv_cls = globals()['Pix2Sky_' + long_name]

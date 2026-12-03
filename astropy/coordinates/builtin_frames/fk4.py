@@ -1,31 +1,23 @@
+# -*- coding: utf-8 -*-
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
-import math
-
-import erfa
 import numpy as np
 
 from astropy import units as u
-from astropy.coordinates.attributes import TimeAttribute
-from astropy.coordinates.baseframe import base_doc, frame_transform_graph
-from astropy.coordinates.matrix_utilities import rotation_matrix
-from astropy.coordinates.representation import (
-    CartesianRepresentation,
-    UnitSphericalRepresentation,
-)
-from astropy.coordinates.transformations import (
-    DynamicMatrixTransform,
-    FunctionTransformWithFiniteDifference,
-)
-from astropy.time import Time
 from astropy.utils.decorators import format_doc
+from astropy.coordinates.baseframe import frame_transform_graph, base_doc
+from astropy.coordinates.attributes import TimeAttribute
+from astropy.coordinates.transformations import (
+    FunctionTransformWithFiniteDifference, DynamicMatrixTransform)
+from astropy.coordinates.representation import (CartesianRepresentation,
+                                                UnitSphericalRepresentation)
+from astropy.coordinates import earth_orientation as earth
 
-from .baseradec import BaseRADecFrame, doc_components
 from .utils import EQUINOX_B1950
+from .baseradec import doc_components, BaseRADecFrame
 
-__all__ = ["FK4", "FK4NoETerms"]
+__all__ = ['FK4', 'FK4NoETerms']
 
-jd1950 = Time("B1950").jd
 
 doc_footer_fk4 = """
     Other parameters
@@ -49,12 +41,8 @@ class FK4(BaseRADecFrame):
     The frame attributes are listed under **Other Parameters**.
     """
 
-    equinox = TimeAttribute(default=EQUINOX_B1950, doc="The equinox time")
-    obstime = TimeAttribute(
-        default=None,
-        secondary_attribute="equinox",
-        doc="The reference time (e.g., time of observation)",
-    )
+    equinox = TimeAttribute(default=EQUINOX_B1950)
+    obstime = TimeAttribute(default=None, secondary_attribute='equinox')
 
 
 # the "self" transform
@@ -78,12 +66,8 @@ class FK4NoETerms(BaseRADecFrame):
     The frame attributes are listed under **Other Parameters**.
     """
 
-    equinox = TimeAttribute(default=EQUINOX_B1950, doc="The equinox time")
-    obstime = TimeAttribute(
-        default=None,
-        secondary_attribute="equinox",
-        doc="The reference time (e.g., time of observation)",
-    )
+    equinox = TimeAttribute(default=EQUINOX_B1950)
+    obstime = TimeAttribute(default=None, secondary_attribute='equinox')
 
     @staticmethod
     def _precession_matrix(oldequinox, newequinox):
@@ -103,27 +87,7 @@ class FK4NoETerms(BaseRADecFrame):
         newcoord : array
             The precession matrix to transform to the new equinox
         """
-        # tropical years
-        t1 = (oldequinox.byear - 1850.0) / 1000.0
-        dt = (newequinox.byear - 1850.0) / 1000.0 - t1
-        dt_over_3600 = dt / 3600
-
-        z1 = zeta1 = (0.060 * t1 + 139.720) * t1 + 23035.545
-        zeta2 = -0.27 * t1 + 30.240
-        zeta = ((17.995 * dt + zeta2) * dt + zeta1) * dt_over_3600
-
-        z2 = 109.480 + 0.39 * t1
-        z = ((18.325 * dt + z2) * dt + z1) * dt_over_3600
-
-        theta1 = (-0.37 * t1 - 85.29) * t1 + 20051.12
-        theta2 = -0.37 * t1 - 42.65
-        theta = ((-41.8 * dt + theta2) * dt + theta1) * dt_over_3600
-
-        return (
-            rotation_matrix(-z, "z")
-            @ rotation_matrix(theta, "y")
-            @ rotation_matrix(-zeta, "z")
-        )
+        return earth._precession_matrix_besselian(oldequinox.byear, newequinox.byear)
 
 
 # the "self" transform
@@ -141,7 +105,7 @@ def fk4noe_to_fk4noe(fk4necoord1, fk4neframe2):
 # implement the transformation between these two.
 def fk4_e_terms(equinox):
     """
-    Return the e-terms of aberration vector.
+    Return the e-terms of aberration vector
 
     Parameters
     ----------
@@ -151,24 +115,25 @@ def fk4_e_terms(equinox):
     # Constant of aberration at J2000; from Explanatory Supplement to the
     # Astronomical Almanac (Seidelmann, 2005).
     k = 0.0056932  # in degrees (v_earth/c ~ 1e-4 rad ~ 0.0057 deg)
+    k = np.radians(k)
 
-    # Explanatory Supplement to the Astronomical Almanac: P. Kenneth
-    #  Seidelmann (ed), University Science Books (1992).
-    T = (equinox.jd - jd1950) / 36525.0
     # Eccentricity of the Earth's orbit
-    ek = math.radians(k) * ((-0.000000126 * T - 0.00004193) * T + 0.01673011)
+    e = earth.eccentricity(equinox.jd)
+
     # Mean longitude of perigee of the solar orbit
-    g = np.radians((((0.012 * T + 1.65) * T + 6190.67) * T + 1015489.951) / 3600.0)
-    minus_ek_cos_g = -ek * np.cos(g)
+    g = earth.mean_lon_of_perigee(equinox.jd)
+    g = np.radians(g)
+
     # Obliquity of the ecliptic
-    o = erfa.obl80(equinox.jd, 0)
+    o = earth.obliquity(equinox.jd, algorithm=1980)
+    o = np.radians(o)
 
-    return (ek * np.sin(g), minus_ek_cos_g * np.cos(o), minus_ek_cos_g * np.sin(o))
+    return (e * k * np.sin(g),
+            -e * k * np.cos(g) * np.cos(o),
+            -e * k * np.cos(g) * np.sin(o))
 
 
-@frame_transform_graph.transform(
-    FunctionTransformWithFiniteDifference, FK4, FK4NoETerms
-)
+@frame_transform_graph.transform(FunctionTransformWithFiniteDifference, FK4, FK4NoETerms)
 def fk4_to_fk4_no_e(fk4coord, fk4noeframe):
     # Extract cartesian vector
     rep = fk4coord.cartesian
@@ -181,9 +146,8 @@ def fk4_to_fk4_no_e(fk4coord, fk4noeframe):
     # the observing time/epoch) of the coordinates. See issue #1496 for a
     # discussion of this.
     eterms_a = CartesianRepresentation(
-        u.Quantity(fk4_e_terms(fk4coord.equinox), u.one, copy=None),
-        copy=False,
-    )
+        u.Quantity(fk4_e_terms(fk4coord.equinox), u.dimensionless_unscaled,
+                   copy=False), copy=False)
     rep = rep - eterms_a + eterms_a.dot(rep) * rep
 
     # Find new distance (for re-normalization)
@@ -197,9 +161,7 @@ def fk4_to_fk4_no_e(fk4coord, fk4noeframe):
         rep = rep.represent_as(UnitSphericalRepresentation)
 
     # if no obstime was given in the new frame, use the old one for consistency
-    newobstime = (
-        fk4coord._obstime if fk4noeframe._obstime is None else fk4noeframe._obstime
-    )
+    newobstime = fk4coord._obstime if fk4noeframe._obstime is None else fk4noeframe._obstime
 
     fk4noe = FK4NoETerms(rep, equinox=fk4coord.equinox, obstime=newobstime)
     if fk4coord.equinox != fk4noeframe.equinox:
@@ -208,15 +170,12 @@ def fk4_to_fk4_no_e(fk4coord, fk4noeframe):
     return fk4noe
 
 
-@frame_transform_graph.transform(
-    FunctionTransformWithFiniteDifference, FK4NoETerms, FK4
-)
+@frame_transform_graph.transform(FunctionTransformWithFiniteDifference, FK4NoETerms, FK4)
 def fk4_no_e_to_fk4(fk4noecoord, fk4frame):
     # first precess, if necessary
     if fk4noecoord.equinox != fk4frame.equinox:
-        fk4noe_w_fk4equinox = FK4NoETerms(
-            equinox=fk4frame.equinox, obstime=fk4noecoord.obstime
-        )
+        fk4noe_w_fk4equinox = FK4NoETerms(equinox=fk4frame.equinox,
+                                          obstime=fk4noecoord.obstime)
         fk4noecoord = fk4noecoord.transform_to(fk4noe_w_fk4equinox)
 
     # Extract cartesian vector
@@ -230,13 +189,12 @@ def fk4_no_e_to_fk4(fk4noecoord, fk4frame):
     # the observing time/epoch) of the coordinates. See issue #1496 for a
     # discussion of this.
     eterms_a = CartesianRepresentation(
-        u.Quantity(fk4_e_terms(fk4noecoord.equinox), u.one, copy=None),
-        copy=False,
-    )
+        u.Quantity(fk4_e_terms(fk4noecoord.equinox), u.dimensionless_unscaled,
+                   copy=False), copy=False)
 
-    eterms_a_plus_rep_ini = eterms_a + rep
+    rep0 = rep.copy()
     for _ in range(10):
-        rep = eterms_a_plus_rep_ini / (1.0 + eterms_a.dot(rep))
+        rep = (eterms_a + rep0) / (1. + eterms_a.dot(rep))
 
     # Find new distance (for re-normalization)
     d_new = rep.norm()

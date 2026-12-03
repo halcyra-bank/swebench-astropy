@@ -2,23 +2,16 @@
 
 
 import abc
-import warnings
 from collections import OrderedDict
 
 import numpy as np
+
+
 from matplotlib import rcParams
 from matplotlib.lines import Line2D, Path
 from matplotlib.patches import PathPatch
 
-from astropy.utils.exceptions import AstropyDeprecationWarning
-
-__all__ = [
-    "BaseFrame",
-    "EllipticalFrame",
-    "RectangularFrame",
-    "RectangularFrame1D",
-    "Spine",
-]
+__all__ = ['RectangularFrame1D', 'Spine', 'BaseFrame', 'RectangularFrame', 'EllipticalFrame']
 
 
 class Spine:
@@ -27,66 +20,49 @@ class Spine:
 
     This does not need to be a straight line, but represents a 'side' when
     determining which part of the frame to put labels and ticks on.
-
-    Parameters
-    ----------
-    parent_axes : `~astropy.visualization.wcsaxes.WCSAxes`
-        The parent axes.
-    transform : `~matplotlib.transforms.Transform`
-        The transform from data to world.
-    data_func : callable
-        If not ``None``, it should be a function that returns the appropriate spine
-        data when called with this object as the sole argument.  If ``None``, the
-        spine data must be manually updated in ``update_spines()``.
     """
 
-    def __init__(self, parent_axes, transform, *, data_func=None):
+    def __init__(self, parent_axes, transform):
+
         self.parent_axes = parent_axes
         self.transform = transform
-        self.data_func = data_func
 
-        self._data = None
-        self._world = None
+        self.data = None
+        self.pixel = None
+        self.world = None
 
     @property
     def data(self):
-        if self._data is None and self.data_func:
-            self.data = self.data_func(self)
         return self._data
 
     @data.setter
     def data(self, value):
-        self._data = value
         if value is None:
+            self._data = None
+            self._pixel = None
             self._world = None
         else:
-            with np.errstate(invalid="ignore"):
+            self._data = value
+            self._pixel = self.parent_axes.transData.transform(self._data)
+            with np.errstate(invalid='ignore'):
                 self._world = self.transform.transform(self._data)
             self._update_normal()
 
-    def _get_pixel(self):
-        return self.parent_axes.transData.transform(self._data)
-
     @property
     def pixel(self):
-        warnings.warn(
-            "Pixel coordinates cannot be accurately calculated unless "
-            "Matplotlib is currently drawing a figure, so the .pixel "
-            "attribute is deprecated and will be removed in a future "
-            "astropy release.",
-            AstropyDeprecationWarning,
-        )
-        return self._get_pixel()
+        return self._pixel
 
     @pixel.setter
     def pixel(self, value):
-        warnings.warn(
-            "Manually setting pixel values of a Spine can lead to incorrect results "
-            "as these can only be accurately calculated when Matplotlib is drawing "
-            "a figure. As such the .pixel setter now does nothing, is deprecated, "
-            "and will be removed in a future astropy release.",
-            AstropyDeprecationWarning,
-        )
+        if value is None:
+            self._data = None
+            self._pixel = None
+            self._world = None
+        else:
+            self._data = self.parent_axes.transData.inverted().transform(self._data)
+            self._pixel = value
+            self._world = self.transform.transform(self._data)
+            self._update_normal()
 
     @property
     def world(self):
@@ -94,38 +70,37 @@ class Spine:
 
     @world.setter
     def world(self, value):
-        self._world = value
         if value is None:
             self._data = None
+            self._pixel = None
+            self._world = None
         else:
             self._data = self.transform.transform(value)
+            self._pixel = self.parent_axes.transData.transform(self._data)
+            self._world = value
             self._update_normal()
 
     def _update_normal(self):
-        pixel = self._get_pixel()
         # Find angle normal to border and inwards, in display coordinate
-        dx = pixel[1:, 0] - pixel[:-1, 0]
-        dy = pixel[1:, 1] - pixel[:-1, 1]
+        dx = self.pixel[1:, 0] - self.pixel[:-1, 0]
+        dy = self.pixel[1:, 1] - self.pixel[:-1, 1]
         self.normal_angle = np.degrees(np.arctan2(dx, -dy))
 
     def _halfway_x_y_angle(self):
         """
-        Return the x, y, normal_angle values halfway along the spine.
+        Return the x, y, normal_angle values halfway along the spine
         """
-        pixel = self._get_pixel()
-        x_disp, y_disp = pixel[:, 0], pixel[:, 1]
+        x_disp, y_disp = self.pixel[:, 0], self.pixel[:, 1]
         # Get distance along the path
-        d = np.hstack(
-            [0.0, np.cumsum(np.sqrt(np.diff(x_disp) ** 2 + np.diff(y_disp) ** 2))]
-        )
-        xcen = np.interp(d[-1] / 2.0, d, x_disp)
-        ycen = np.interp(d[-1] / 2.0, d, y_disp)
+        d = np.hstack([0., np.cumsum(np.sqrt(np.diff(x_disp) ** 2 + np.diff(y_disp) ** 2))])
+        xcen = np.interp(d[-1] / 2., d, x_disp)
+        ycen = np.interp(d[-1] / 2., d, y_disp)
 
         # Find segment along which the mid-point lies
-        imin = np.searchsorted(d, d[-1] / 2.0) - 1
+        imin = np.searchsorted(d, d[-1] / 2.) - 1
 
         # Find normal of the axis label facing outwards on that segment
-        normal_angle = self.normal_angle[imin] + 180.0
+        normal_angle = self.normal_angle[imin] + 180.
         return xcen, ycen, normal_angle
 
 
@@ -143,12 +118,31 @@ class SpineXAligned(Spine):
 
     @data.setter
     def data(self, value):
-        self._data = value
         if value is None:
+            self._data = None
+            self._pixel = None
             self._world = None
         else:
-            with np.errstate(invalid="ignore"):
-                self._world = self.transform.transform(self._data[:, 0:1])
+            self._data = value
+            self._pixel = self.parent_axes.transData.transform(self._data)
+            with np.errstate(invalid='ignore'):
+                self._world = self.transform.transform(self._data[:,0:1])
+            self._update_normal()
+
+    @property
+    def pixel(self):
+        return self._pixel
+
+    @pixel.setter
+    def pixel(self, value):
+        if value is None:
+            self._data = None
+            self._pixel = None
+            self._world = None
+        else:
+            self._data = self.parent_axes.transData.inverted().transform(self._data)
+            self._pixel = value
+            self._world = self.transform.transform(self._data[:,0:1])
             self._update_normal()
 
 
@@ -156,27 +150,18 @@ class BaseFrame(OrderedDict, metaclass=abc.ABCMeta):
     """
     Base class for frames, which are collections of
     :class:`~astropy.visualization.wcsaxes.frame.Spine` instances.
-
-    Parameters
-    ----------
-    parent_axes : `~astropy.visualization.wcsaxes.WCSAxes`
-        The axes the frame is attached to.
-    transform : `~matplotlib.transforms.Transform`
-        The transform from data to world coordinates.
-    path : `~matplotlib.path.Path`, optional
-        The path that makes up the frame, in data coordinates. If not
-        given, this is determined from the spine positions.
     """
 
     spine_class = Spine
 
     def __init__(self, parent_axes, transform, path=None):
+
         super().__init__()
 
         self.parent_axes = parent_axes
         self._transform = transform
-        self._linewidth = rcParams["axes.linewidth"]
-        self._color = rcParams["axes.edgecolor"]
+        self._linewidth = rcParams['axes.linewidth']
+        self._color = rcParams['axes.edgecolor']
         self._path = path
 
         for axis in self.spine_names:
@@ -185,7 +170,7 @@ class BaseFrame(OrderedDict, metaclass=abc.ABCMeta):
     @property
     def origin(self):
         ymin, ymax = self.parent_axes.get_ylim()
-        return "lower" if ymin < ymax else "upper"
+        return 'lower' if ymin < ymax else 'upper'
 
     @property
     def transform(self):
@@ -198,9 +183,10 @@ class BaseFrame(OrderedDict, metaclass=abc.ABCMeta):
             self[axis].transform = value
 
     def _update_patch_path(self):
+
         self.update_spines()
         x, y = [], []
-        for axis in self.spine_names:
+        for axis in self:
             x.append(self[axis].data[:, 0])
             y.append(self[axis].data[:, 1])
         vertices = np.vstack([np.hstack(x), np.hstack(y)]).transpose()
@@ -213,38 +199,28 @@ class BaseFrame(OrderedDict, metaclass=abc.ABCMeta):
     @property
     def patch(self):
         self._update_patch_path()
-        return PathPatch(
-            self._path,
-            transform=self.parent_axes.transData,
-            facecolor=rcParams["axes.facecolor"],
-            edgecolor="white",
-        )
+        return PathPatch(self._path, transform=self.parent_axes.transData,
+                         facecolor=rcParams['axes.facecolor'], edgecolor='white')
 
     def draw(self, renderer):
         for axis in self:
-            pixel = self[axis]._get_pixel()
-            x, y = pixel[:, 0], pixel[:, 1]
-            line = Line2D(
-                x, y, linewidth=self._linewidth, color=self._color, zorder=1000
-            )
+            x, y = self[axis].pixel[:, 0], self[axis].pixel[:, 1]
+            line = Line2D(x, y, linewidth=self._linewidth, color=self._color, zorder=1000)
             line.draw(renderer)
 
     def sample(self, n_samples):
+
         self.update_spines()
 
         spines = OrderedDict()
 
         for axis in self:
+
             data = self[axis].data
+            p = np.linspace(0., 1., data.shape[0])
+            p_new = np.linspace(0., 1., n_samples)
             spines[axis] = self.spine_class(self.parent_axes, self.transform)
-            if data.size > 0:
-                p = np.linspace(0.0, 1.0, data.shape[0])
-                p_new = np.linspace(0.0, 1.0, n_samples)
-                spines[axis].data = np.array(
-                    [np.interp(p_new, p, d) for d in data.T]
-                ).transpose()
-            else:
-                spines[axis].data = data
+            spines[axis].data = np.array([np.interp(p_new, p, d) for d in data.T]).transpose()
 
         return spines
 
@@ -276,51 +252,9 @@ class BaseFrame(OrderedDict, metaclass=abc.ABCMeta):
     def get_linewidth(self):
         return self._linewidth
 
+    @abc.abstractmethod
     def update_spines(self):
-        for spine in self.values():
-            if spine.data_func:
-                spine.data = spine.data_func(spine)
-
-    def _validate_positions(self, positions):
-        """
-        Given a string with single character positions or an iterable with
-        single or multi-character positions, emit a warning for any
-        unrecognized positions and return a list of valid positions.
-
-        Parameters
-        ----------
-        positions : str or iterable of str
-            The spine positions to validate, or ``'all'``.
-        """
-        if positions == "all":
-            return positions
-
-        valid_positions = []
-        invalid_positions = []
-        for position in positions:
-            if position in self or position == "#":
-                valid_positions.append(position)
-            else:
-                invalid_positions.append(position)
-
-        if invalid_positions:
-            if isinstance(positions, str) and positions in self:
-                hint = (
-                    f"It looks like '{positions}' matches the name of a single "
-                    f"axis. If you are trying to specify a multi-character axis "
-                    f"name, use a list or a tuple, e.g. ('{positions}',)."
-                )
-            else:
-                hint = ""
-
-            warnings.warn(
-                f"Ignoring unrecognized position(s): {invalid_positions}, should "
-                f"be one of {'/'.join(self.keys())}. In future this will "
-                f"raise an error. {hint}",
-                AstropyDeprecationWarning,
-            )
-
-        return valid_positions
+        raise NotImplementedError("")
 
 
 class RectangularFrame1D(BaseFrame):
@@ -328,20 +262,19 @@ class RectangularFrame1D(BaseFrame):
     A classic rectangular frame.
     """
 
-    spine_names = "bt"
-    _spine_auto_position_order = "bt"
+    spine_names = 'bt'
     spine_class = SpineXAligned
 
     def update_spines(self):
+
         xmin, xmax = self.parent_axes.get_xlim()
         ymin, ymax = self.parent_axes.get_ylim()
 
-        self["b"].data = np.array(([xmin, ymin], [xmax, ymin]))
-        self["t"].data = np.array(([xmax, ymax], [xmin, ymax]))
-
-        super().update_spines()
+        self['b'].data = np.array(([xmin, ymin], [xmax, ymin]))
+        self['t'].data = np.array(([xmax, ymax], [xmin, ymax]))
 
     def _update_patch_path(self):
+
         self.update_spines()
 
         xmin, xmax = self.parent_axes.get_xlim()
@@ -364,14 +297,8 @@ class RectangularFrame1D(BaseFrame):
         x = [xmin, xmax, xmax, xmin, xmin]
         y = [ymin, ymin, ymax, ymax, ymin]
 
-        line = Line2D(
-            x,
-            y,
-            linewidth=self._linewidth,
-            color=self._color,
-            zorder=1000,
-            transform=self.parent_axes.transData,
-        )
+        line = Line2D(x, y, linewidth=self._linewidth, color=self._color, zorder=1000,
+                      transform=self.parent_axes.transData)
         line.draw(renderer)
 
 
@@ -380,19 +307,17 @@ class RectangularFrame(BaseFrame):
     A classic rectangular frame.
     """
 
-    spine_names = "brtl"
-    _spine_auto_position_order = "bltr"
+    spine_names = 'brtl'
 
     def update_spines(self):
+
         xmin, xmax = self.parent_axes.get_xlim()
         ymin, ymax = self.parent_axes.get_ylim()
 
-        self["b"].data = np.array(([xmin, ymin], [xmax, ymin]))
-        self["r"].data = np.array(([xmax, ymin], [xmax, ymax]))
-        self["t"].data = np.array(([xmax, ymax], [xmin, ymax]))
-        self["l"].data = np.array(([xmin, ymax], [xmin, ymin]))
-
-        super().update_spines()
+        self['b'].data = np.array(([xmin, ymin], [xmax, ymin]))
+        self['r'].data = np.array(([xmax, ymin], [xmax, ymax]))
+        self['t'].data = np.array(([xmax, ymax], [xmin, ymax]))
+        self['l'].data = np.array(([xmin, ymax], [xmin, ymin]))
 
 
 class EllipticalFrame(BaseFrame):
@@ -400,10 +325,10 @@ class EllipticalFrame(BaseFrame):
     An elliptical frame.
     """
 
-    spine_names = "chv"
-    _spine_auto_position_order = "chv"
+    spine_names = 'chv'
 
     def update_spines(self):
+
         xmin, xmax = self.parent_axes.get_xlim()
         ymin, ymax = self.parent_axes.get_ylim()
 
@@ -413,25 +338,20 @@ class EllipticalFrame(BaseFrame):
         dx = xmid - xmin
         dy = ymid - ymin
 
-        theta = np.linspace(0.0, 2 * np.pi, 1000)
-        self["c"].data = np.array(
-            [xmid + dx * np.cos(theta), ymid + dy * np.sin(theta)]
-        ).transpose()
-        self["h"].data = np.array(
-            [np.linspace(xmin, xmax, 1000), np.repeat(ymid, 1000)]
-        ).transpose()
-        self["v"].data = np.array(
-            [np.repeat(xmid, 1000), np.linspace(ymin, ymax, 1000)]
-        ).transpose()
-
-        super().update_spines()
+        theta = np.linspace(0., 2 * np.pi, 1000)
+        self['c'].data = np.array([xmid + dx * np.cos(theta),
+                                   ymid + dy * np.sin(theta)]).transpose()
+        self['h'].data = np.array([np.linspace(xmin, xmax, 1000),
+                                   np.repeat(ymid, 1000)]).transpose()
+        self['v'].data = np.array([np.repeat(xmid, 1000),
+                                   np.linspace(ymin, ymax, 1000)]).transpose()
 
     def _update_patch_path(self):
         """Override path patch to include only the outer ellipse,
-        not the major and minor axes in the middle.
-        """
+        not the major and minor axes in the middle."""
+
         self.update_spines()
-        vertices = self["c"].data
+        vertices = self['c'].data
 
         if self._path is None:
             self._path = Path(vertices)
@@ -443,20 +363,8 @@ class EllipticalFrame(BaseFrame):
         not the major and minor axes in the middle.
 
         FIXME: we may want to add a general method to give the user control
-        over which spines are drawn.
-
-        Parameters
-        ----------
-        renderer : `~matplotlib.backend_bases.RendererBase`
-            The renderer to draw with.
-        """
-        axis = "c"
-        pixel = self[axis]._get_pixel()
-        line = Line2D(
-            pixel[:, 0],
-            pixel[:, 1],
-            linewidth=self._linewidth,
-            color=self._color,
-            zorder=1000,
-        )
+        over which spines are drawn."""
+        axis = 'c'
+        x, y = self[axis].pixel[:, 0], self[axis].pixel[:, 1]
+        line = Line2D(x, y, linewidth=self._linewidth, color=self._color, zorder=1000)
         line.draw(renderer)

@@ -6,32 +6,24 @@ import numpy as np
 
 from astropy.modeling import models
 from astropy.modeling.core import Fittable1DModel, Fittable2DModel
+from astropy.utils.decorators import deprecated
 
 from .core import Kernel, Kernel1D, Kernel2D
-from .utils import KernelSizeError, has_even_axis
+from .utils import KernelSizeError, has_even_axis, raise_even_kernel_exception
 
-__all__ = [
-    "AiryDisk2DKernel",
-    "Box1DKernel",
-    "Box2DKernel",
-    "CustomKernel",
-    "Gaussian1DKernel",
-    "Gaussian2DKernel",
-    "Model1DKernel",
-    "Model2DKernel",
-    "Moffat2DKernel",
-    "RickerWavelet1DKernel",
-    "RickerWavelet2DKernel",
-    "Ring2DKernel",
-    "Tophat2DKernel",
-    "Trapezoid1DKernel",
-    "TrapezoidDisk2DKernel",
-]
+__all__ = ['Gaussian1DKernel', 'Gaussian2DKernel', 'CustomKernel',
+           'Box1DKernel', 'Box2DKernel', 'Tophat2DKernel',
+           'Trapezoid1DKernel', 'RickerWavelet1DKernel', 'RickerWavelet2DKernel',
+           'AiryDisk2DKernel', 'Moffat2DKernel', 'Model1DKernel',
+           'Model2DKernel', 'TrapezoidDisk2DKernel', 'Ring2DKernel']
 
 
 def _round_up_to_odd_integer(value):
     i = math.ceil(value)
-    return i + 1 if i % 2 == 0 else i
+    if i % 2 == 0:
+        return i + 1
+    else:
+        return i
 
 
 class Gaussian1DKernel(Kernel1D):
@@ -49,7 +41,7 @@ class Gaussian1DKernel(Kernel1D):
         Standard deviation of the Gaussian kernel.
     x_size : int, optional
         Size of the kernel array. Default = ⌊8*stddev+1⌋.
-    mode : {'center', 'linear_interp', 'oversample', 'integrate'}, optional
+    mode : str, optional
         One of the following discretization modes:
             * 'center' (default)
                 Discretize model by taking the value
@@ -67,9 +59,11 @@ class Gaussian1DKernel(Kernel1D):
         Factor of oversampling. Default factor = 10. If the factor
         is too large, evaluation can be very slow.
 
+
     See Also
     --------
     Box1DKernel, Trapezoid1DKernel, RickerWavelet1DKernel
+
 
     Examples
     --------
@@ -86,15 +80,15 @@ class Gaussian1DKernel(Kernel1D):
         plt.ylabel('value')
         plt.show()
     """
-
     _separable = True
     _is_bool = False
 
     def __init__(self, stddev, **kwargs):
-        self._model = models.Gaussian1D(1.0 / (np.sqrt(2 * np.pi) * stddev), 0, stddev)
+        self._model = models.Gaussian1D(1. / (np.sqrt(2 * np.pi) * stddev),
+                                        0, stddev)
         self._default_size = _round_up_to_odd_integer(8 * stddev)
         super().__init__(**kwargs)
-        self.normalize()
+        self._truncation = np.abs(1. - self._array.sum())
 
 
 class Gaussian2DKernel(Kernel2D):
@@ -119,7 +113,7 @@ class Gaussian2DKernel(Kernel2D):
         Size in x direction of the kernel array. Default = ⌊8*stddev + 1⌋.
     y_size : int, optional
         Size in y direction of the kernel array. Default = ⌊8*stddev + 1⌋.
-    mode : {'center', 'linear_interp', 'oversample', 'integrate'}, optional
+    mode : str, optional
         One of the following discretization modes:
             * 'center' (default)
                 Discretize model by taking the value
@@ -135,6 +129,7 @@ class Gaussian2DKernel(Kernel2D):
                 model over the bin.
     factor : number, optional
         Factor of oversampling. Default factor = 10.
+
 
     See Also
     --------
@@ -156,25 +151,21 @@ class Gaussian2DKernel(Kernel2D):
         plt.ylabel('y [pixels]')
         plt.colorbar()
         plt.show()
-    """
 
+    """
     _separable = True
     _is_bool = False
 
     def __init__(self, x_stddev, y_stddev=None, theta=0.0, **kwargs):
         if y_stddev is None:
             y_stddev = x_stddev
-        self._model = models.Gaussian2D(
-            amplitude=1.0 / (2 * np.pi * x_stddev * y_stddev),
-            x_mean=0,
-            y_mean=0,
-            x_stddev=x_stddev,
-            y_stddev=y_stddev,
-            theta=theta,
-        )
-        self._default_size = _round_up_to_odd_integer(8 * np.max([x_stddev, y_stddev]))
+        self._model = models.Gaussian2D(1. / (2 * np.pi * x_stddev * y_stddev),
+                                        0, 0, x_stddev=x_stddev,
+                                        y_stddev=y_stddev, theta=theta)
+        self._default_size = _round_up_to_odd_integer(
+            8 * np.max([x_stddev, y_stddev]))
         super().__init__(**kwargs)
-        self.normalize()
+        self._truncation = np.abs(1. - self._array.sum())
 
 
 class Box1DKernel(Kernel1D):
@@ -186,23 +177,24 @@ class Box1DKernel(Kernel1D):
 
     The generated kernel is normalized so that it integrates to 1.
 
-    By default, the Box kernel uses the ``linear_interp`` discretization mode,
+    By default the Box kernel uses the ``linear_interp`` discretization mode,
     which allows non-shifting, even-sized kernels.  This is achieved by
     weighting the edge pixels with 1/2. E.g a Box kernel with an effective
-    smoothing of 4 pixels would have the following array: [0.5, 1, 1, 1, 0.5].
+    smoothing of 4 pixel would have the following array: [0.5, 1, 1, 1, 0.5].
+
 
     Parameters
     ----------
     width : number
         Width of the filter kernel.
-    mode : {'linear_interp', 'center', 'oversample', 'integrate'}, optional
+    mode : str, optional
         One of the following discretization modes:
-            * 'linear_interp' (default)
-                Discretize model by linearly interpolating
-                between the values at the corners of the bin.
             * 'center'
                 Discretize model by taking the value
                 at the center of the bin.
+            * 'linear_interp' (default)
+                Discretize model by linearly interpolating
+                between the values at the corners of the bin.
             * 'oversample'
                 Discretize model by taking the average
                 on an oversampled grid.
@@ -215,6 +207,7 @@ class Box1DKernel(Kernel1D):
     See Also
     --------
     Gaussian1DKernel, Trapezoid1DKernel, RickerWavelet1DKernel
+
 
     Examples
     --------
@@ -231,16 +224,17 @@ class Box1DKernel(Kernel1D):
         plt.xlabel('x [pixels]')
         plt.ylabel('value')
         plt.show()
-    """
 
+    """
     _separable = True
     _is_bool = True
 
     def __init__(self, width, **kwargs):
-        self._model = models.Box1D(1.0 / width, 0, width)
+        self._model = models.Box1D(1. / width, 0, width)
         self._default_size = _round_up_to_odd_integer(width)
-        kwargs["mode"] = "linear_interp"
+        kwargs['mode'] = 'linear_interp'
         super().__init__(**kwargs)
+        self._truncation = 0
         self.normalize()
 
 
@@ -253,22 +247,23 @@ class Box2DKernel(Kernel2D):
 
     The generated kernel is normalized so that it integrates to 1.
 
-    By default, the Box kernel uses the ``linear_interp`` discretization mode,
+    By default the Box kernel uses the ``linear_interp`` discretization mode,
     which allows non-shifting, even-sized kernels.  This is achieved by
     weighting the edge pixels with 1/2.
+
 
     Parameters
     ----------
     width : number
         Width of the filter kernel.
-    mode : {'linear_interp', 'center', 'oversample', 'integrate'}, optional
+    mode : str, optional
         One of the following discretization modes:
-            * 'linear_interp' (default)
-                Discretize model by performing a bilinear interpolation
-                between the values at the corners of the bin.
             * 'center'
                 Discretize model by taking the value
                 at the center of the bin.
+            * 'linear_interp' (default)
+                Discretize model by performing a bilinear interpolation
+                between the values at the corners of the bin.
             * 'oversample'
                 Discretize model by taking the average
                 on an oversampled grid.
@@ -277,6 +272,7 @@ class Box2DKernel(Kernel2D):
                 model over the bin.
     factor : number, optional
         Factor of oversampling. Default factor = 10.
+
 
     See Also
     --------
@@ -302,15 +298,15 @@ class Box2DKernel(Kernel2D):
         plt.colorbar()
         plt.show()
     """
-
     _separable = True
     _is_bool = True
 
     def __init__(self, width, **kwargs):
-        self._model = models.Box2D(1.0 / width**2, 0, 0, width, width)
+        self._model = models.Box2D(1. / width ** 2, 0, 0, width, width)
         self._default_size = _round_up_to_odd_integer(width)
-        kwargs["mode"] = "linear_interp"
+        kwargs['mode'] = 'linear_interp'
         super().__init__(**kwargs)
+        self._truncation = 0
         self.normalize()
 
 
@@ -327,7 +323,7 @@ class Tophat2DKernel(Kernel2D):
     ----------
     radius : int
         Radius of the filter kernel.
-    mode : {'center', 'linear_interp', 'oversample', 'integrate'}, optional
+    mode : str, optional
         One of the following discretization modes:
             * 'center' (default)
                 Discretize model by taking the value
@@ -343,6 +339,7 @@ class Tophat2DKernel(Kernel2D):
                 model over the bin.
     factor : number, optional
         Factor of oversampling. Default factor = 10.
+
 
     See Also
     --------
@@ -364,13 +361,13 @@ class Tophat2DKernel(Kernel2D):
         plt.ylabel('y [pixels]')
         plt.colorbar()
         plt.show()
-    """
 
+    """
     def __init__(self, radius, **kwargs):
-        self._model = models.Disk2D(1.0 / (np.pi * radius**2), 0, 0, radius)
+        self._model = models.Disk2D(1. / (np.pi * radius ** 2), 0, 0, radius)
         self._default_size = _round_up_to_odd_integer(2 * radius)
         super().__init__(**kwargs)
-        self.normalize()
+        self._truncation = 0
 
 
 class Ring2DKernel(Kernel2D):
@@ -388,7 +385,7 @@ class Ring2DKernel(Kernel2D):
         Inner radius of the ring kernel.
     width : number
         Width of the ring kernel.
-    mode : {'center', 'linear_interp', 'oversample', 'integrate'}, optional
+    mode : str, optional
         One of the following discretization modes:
             * 'center' (default)
                 Discretize model by taking the value
@@ -426,15 +423,13 @@ class Ring2DKernel(Kernel2D):
         plt.colorbar()
         plt.show()
     """
-
     def __init__(self, radius_in, width, **kwargs):
         radius_out = radius_in + width
-        self._model = models.Ring2D(
-            1.0 / (np.pi * (radius_out**2 - radius_in**2)), 0, 0, radius_in, width
-        )
+        self._model = models.Ring2D(1. / (np.pi * (radius_out ** 2 - radius_in ** 2)),
+                                    0, 0, radius_in, width)
         self._default_size = _round_up_to_odd_integer(2 * radius_out)
         super().__init__(**kwargs)
-        self.normalize()
+        self._truncation = 0
 
 
 class Trapezoid1DKernel(Kernel1D):
@@ -450,7 +445,7 @@ class Trapezoid1DKernel(Kernel1D):
         before it begins to slope down.
     slope : number
         Slope of the filter kernel's tails
-    mode : {'center', 'linear_interp', 'oversample', 'integrate'}, optional
+    mode : str, optional
         One of the following discretization modes:
             * 'center' (default)
                 Discretize model by taking the value
@@ -487,13 +482,13 @@ class Trapezoid1DKernel(Kernel1D):
         plt.xlim(-1, 28)
         plt.show()
     """
-
     _is_bool = False
 
-    def __init__(self, width, slope=1.0, **kwargs):
+    def __init__(self, width, slope=1., **kwargs):
         self._model = models.Trapezoid1D(1, 0, width, slope)
-        self._default_size = _round_up_to_odd_integer(width + 2.0 / slope)
+        self._default_size = _round_up_to_odd_integer(width + 2. / slope)
         super().__init__(**kwargs)
+        self._truncation = 0
         self.normalize()
 
 
@@ -510,7 +505,7 @@ class TrapezoidDisk2DKernel(Kernel2D):
         before it begins to slope down.
     slope : number
         Slope of the filter kernel's tails
-    mode : {'center', 'linear_interp', 'oversample', 'integrate'}, optional
+    mode : str, optional
         One of the following discretization modes:
             * 'center' (default)
                 Discretize model by taking the value
@@ -547,14 +542,15 @@ class TrapezoidDisk2DKernel(Kernel2D):
         plt.ylabel('y [pixels]')
         plt.colorbar()
         plt.show()
-    """
 
+    """
     _is_bool = False
 
-    def __init__(self, radius, slope=1.0, **kwargs):
+    def __init__(self, radius, slope=1., **kwargs):
         self._model = models.TrapezoidDisk2D(1, 0, 0, radius, slope)
-        self._default_size = _round_up_to_odd_integer(2 * radius + 2.0 / slope)
+        self._default_size = _round_up_to_odd_integer(2 * radius + 2. / slope)
         super().__init__(**kwargs)
+        self._truncation = 0
         self.normalize()
 
 
@@ -566,7 +562,7 @@ class RickerWavelet1DKernel(Kernel1D):
     The Ricker wavelet, or inverted Gaussian-Laplace filter, is a
     bandpass filter. It smooths the data and removes slowly varying
     or constant structures (e.g. Background). It is useful for peak or
-    multiscale detection.
+    multi-scale detection.
 
     This kernel is derived from a normalized Gaussian function, by
     computing the second derivative. This results in an amplitude
@@ -586,7 +582,7 @@ class RickerWavelet1DKernel(Kernel1D):
         of the Gaussian function from which it is derived.
     x_size : int, optional
         Size in x direction of the kernel array. Default = ⌊8*width +1⌋.
-    mode : {'center', 'linear_interp', 'oversample', 'integrate'}, optional
+    mode : str, optional
         One of the following discretization modes:
             * 'center' (default)
                 Discretize model by taking the value
@@ -602,6 +598,7 @@ class RickerWavelet1DKernel(Kernel1D):
                 model over the bin.
     factor : number, optional
         Factor of oversampling. Default factor = 10.
+
 
     See Also
     --------
@@ -621,15 +618,16 @@ class RickerWavelet1DKernel(Kernel1D):
         plt.xlabel('x [pixels]')
         plt.ylabel('value')
         plt.show()
-    """
 
+    """
     _is_bool = True
 
     def __init__(self, width, **kwargs):
-        amplitude = 1.0 / (np.sqrt(2 * np.pi) * width**3)
+        amplitude = 1.0 / (np.sqrt(2 * np.pi) * width ** 3)
         self._model = models.RickerWavelet1D(amplitude, 0, width)
         self._default_size = _round_up_to_odd_integer(8 * width)
         super().__init__(**kwargs)
+        self._truncation = np.abs(self._array.sum() / self._array.size)
 
 
 class RickerWavelet2DKernel(Kernel2D):
@@ -640,7 +638,7 @@ class RickerWavelet2DKernel(Kernel2D):
     The Ricker wavelet, or inverted Gaussian-Laplace filter, is a
     bandpass filter. It smooths the data and removes slowly varying
     or constant structures (e.g. Background). It is useful for peak or
-    multiscale detection.
+    multi-scale detection.
 
     This kernel is derived from a normalized Gaussian function, by
     computing the second derivative. This results in an amplitude
@@ -662,7 +660,7 @@ class RickerWavelet2DKernel(Kernel2D):
         Size in x direction of the kernel array. Default = ⌊8*width +1⌋.
     y_size : int, optional
         Size in y direction of the kernel array. Default = ⌊8*width +1⌋.
-    mode : {'center', 'linear_interp', 'oversample', 'integrate'}, optional
+    mode : str, optional
         One of the following discretization modes:
             * 'center' (default)
                 Discretize model by taking the value
@@ -678,6 +676,7 @@ class RickerWavelet2DKernel(Kernel2D):
                 model over the bin.
     factor : number, optional
         Factor of oversampling. Default factor = 10.
+
 
     See Also
     --------
@@ -700,14 +699,14 @@ class RickerWavelet2DKernel(Kernel2D):
         plt.colorbar()
         plt.show()
     """
-
     _is_bool = False
 
     def __init__(self, width, **kwargs):
-        amplitude = 1.0 / (np.pi * width**4)
+        amplitude = 1.0 / (np.pi * width ** 4)
         self._model = models.RickerWavelet2D(amplitude, 0, 0, width)
         self._default_size = _round_up_to_odd_integer(8 * width)
         super().__init__(**kwargs)
+        self._truncation = np.abs(self._array.sum() / self._array.size)
 
 
 class AiryDisk2DKernel(Kernel2D):
@@ -726,7 +725,7 @@ class AiryDisk2DKernel(Kernel2D):
         Size in x direction of the kernel array. Default = ⌊8*radius + 1⌋.
     y_size : int, optional
         Size in y direction of the kernel array. Default = ⌊8*radius + 1⌋.
-    mode : {'center', 'linear_interp', 'oversample', 'integrate'}, optional
+    mode : str, optional
         One of the following discretization modes:
             * 'center' (default)
                 Discretize model by taking the value
@@ -764,7 +763,6 @@ class AiryDisk2DKernel(Kernel2D):
         plt.colorbar()
         plt.show()
     """
-
     _is_bool = False
 
     def __init__(self, radius, **kwargs):
@@ -772,6 +770,7 @@ class AiryDisk2DKernel(Kernel2D):
         self._default_size = _round_up_to_odd_integer(8 * radius)
         super().__init__(**kwargs)
         self.normalize()
+        self._truncation = None
 
 
 class Moffat2DKernel(Kernel2D):
@@ -792,7 +791,7 @@ class Moffat2DKernel(Kernel2D):
         Size in x direction of the kernel array. Default = ⌊8*radius + 1⌋.
     y_size : int, optional
         Size in y direction of the kernel array. Default = ⌊8*radius + 1⌋.
-    mode : {'center', 'linear_interp', 'oversample', 'integrate'}, optional
+    mode : str, optional
         One of the following discretization modes:
             * 'center' (default)
                 Discretize model by taking the value
@@ -830,7 +829,6 @@ class Moffat2DKernel(Kernel2D):
         plt.colorbar()
         plt.show()
     """
-
     _is_bool = False
 
     def __init__(self, gamma, alpha, **kwargs):
@@ -841,6 +839,7 @@ class Moffat2DKernel(Kernel2D):
         self._default_size = _round_up_to_odd_integer(4.0 * self._model.fwhm)
         super().__init__(**kwargs)
         self.normalize()
+        self._truncation = None
 
 
 class Model1DKernel(Kernel1D):
@@ -856,7 +855,7 @@ class Model1DKernel(Kernel1D):
     x_size : int, optional
         Size in x direction of the kernel array. Default = ⌊8*width +1⌋.
         Must be odd.
-    mode : {'center', 'linear_interp', 'oversample', 'integrate'}, optional
+    mode : str, optional
         One of the following discretization modes:
             * 'center' (default)
                 Discretize model by taking the value
@@ -878,7 +877,7 @@ class Model1DKernel(Kernel1D):
     TypeError
         If model is not an instance of `~astropy.modeling.Fittable1DModel`
 
-    See Also
+    See also
     --------
     Model2DKernel : Create kernel from `~astropy.modeling.Fittable2DModel`
     CustomKernel : Create kernel from list or array
@@ -897,7 +896,6 @@ class Model1DKernel(Kernel1D):
 
     This kernel can now be used like a usual Astropy kernel.
     """
-
     _separable = False
     _is_bool = False
 
@@ -924,7 +922,7 @@ class Model2DKernel(Kernel2D):
         Must be odd.
     y_size : int, optional
         Size in y direction of the kernel array. Default = ⌊8*width +1⌋.
-    mode : {'center', 'linear_interp', 'oversample', 'integrate'}, optional
+    mode : str, optional
         One of the following discretization modes:
             * 'center' (default)
                 Discretize model by taking the value
@@ -946,7 +944,7 @@ class Model2DKernel(Kernel2D):
     TypeError
         If model is not an instance of `~astropy.modeling.Fittable2DModel`
 
-    See Also
+    See also
     --------
     Model1DKernel : Create kernel from `~astropy.modeling.Fittable1DModel`
     CustomKernel : Create kernel from list or array
@@ -959,13 +957,13 @@ class Model2DKernel(Kernel2D):
         >>> from astropy.convolution.kernels import Model2DKernel
         >>> gauss = Gaussian2D(1, 0, 0, 2, 2)
 
-    And create a custom two-dimensional kernel from it:
+    And create a custom two dimensional kernel from it:
 
         >>> gauss_kernel = Model2DKernel(gauss, x_size=9)
 
     This kernel can now be used like a usual astropy kernel.
-    """
 
+    """
     _is_bool = False
     _separable = False
 
@@ -976,6 +974,16 @@ class Model2DKernel(Kernel2D):
         else:
             raise TypeError("Must be Fittable2DModel")
         super().__init__(**kwargs)
+
+
+class PSFKernel(Kernel2D):
+    """
+    Initialize filter kernel from astropy PSF instance.
+    """
+    _separable = False
+
+    def __init__(self):
+        raise NotImplementedError('Not yet implemented')
 
 
 class CustomKernel(Kernel):
@@ -994,7 +1002,7 @@ class CustomKernel(Kernel):
     `~astropy.convolution.KernelSizeError`
         If array size is even.
 
-    See Also
+    See also
     --------
     Model2DKernel, Model1DKernel
 
@@ -1016,7 +1024,6 @@ class CustomKernel(Kernel):
         >>> kernel.dimension
         2
     """
-
     def __init__(self, array):
         self.array = array
         super().__init__(self._array)
@@ -1031,7 +1038,7 @@ class CustomKernel(Kernel):
     @array.setter
     def array(self, array):
         """
-        Filter kernel array setter.
+        Filter kernel array setter
         """
         if isinstance(array, np.ndarray):
             self._array = array.astype(np.float64)
@@ -1042,9 +1049,21 @@ class CustomKernel(Kernel):
 
         # Check if array is odd in all axes
         if has_even_axis(self):
-            raise KernelSizeError("Kernel size must be odd in all axes.")
+            raise_even_kernel_exception()
 
         # Check if array is bool
-        ones = self._array == 1.0
+        ones = self._array == 1.
         zeros = self._array == 0
         self._is_bool = bool(np.all(np.logical_or(ones, zeros)))
+
+        self._truncation = 0.0
+
+
+@deprecated('4.0', alternative='RickerWavelet1DKernel')
+class MexicanHat1DKernel(RickerWavelet1DKernel):
+    pass
+
+
+@deprecated('4.0', alternative='RickerWavelet2DKernel')
+class MexicanHat2DKernel(RickerWavelet2DKernel):
+    pass

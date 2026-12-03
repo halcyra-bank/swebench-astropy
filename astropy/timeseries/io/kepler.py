@@ -3,15 +3,16 @@ import warnings
 
 import numpy as np
 
-from astropy.io import fits, registry
-from astropy.table import MaskedColumn, Table
+from astropy.io import registry, fits
+from astropy.table import Table, MaskedColumn
 from astropy.time import Time, TimeDelta
+
 from astropy.timeseries.sampled import TimeSeries
 
 __all__ = ["kepler_fits_reader"]
 
 
-def kepler_fits_reader(filename, unit_parse_strict="warn"):
+def kepler_fits_reader(filename):
     """
     This serves as the FITS reader for KEPLER or TESS files within
     astropy-timeseries.
@@ -27,12 +28,6 @@ def kepler_fits_reader(filename, unit_parse_strict="warn"):
     ----------
     filename : `str` or `pathlib.Path`
         File to load.
-    unit_parse_strict : str, optional
-        Behaviour when encountering invalid column units in the FITS header.
-        Default is "warn", which will emit a ``UnitsWarning`` and create a
-        :class:`~astropy.units.core.UnrecognizedUnit`.
-        Values are the ones allowed by the ``parse_strict`` argument of
-        :class:`~astropy.units.core.Unit`: ``raise``, ``warn`` and ``silent``.
 
     Returns
     -------
@@ -41,32 +36,26 @@ def kepler_fits_reader(filename, unit_parse_strict="warn"):
     """
     hdulist = fits.open(filename)
     # Get the lightcurve HDU
-    telescope = hdulist[0].header["telescop"].lower()
+    telescope = hdulist[0].header['telescop'].lower()
 
-    if telescope == "tess":
-        hdu = hdulist["LIGHTCURVE"]
-    elif telescope == "kepler":
+    if telescope == 'tess':
+        hdu = hdulist['LIGHTCURVE']
+    elif telescope == 'kepler':
         hdu = hdulist[1]
     else:
-        raise NotImplementedError(
-            f"{hdulist[0].header['telescop']} is not implemented, only KEPLER or TESS"
-            " are supported through this reader"
-        )
+        raise NotImplementedError("{} is not implemented, only KEPLER or TESS are "
+                                  "supported through this reader".format(hdulist[0].header['telescop']))
 
-    if hdu.header["EXTVER"] > 1:
-        raise NotImplementedError(
-            f"Support for {hdu.header['TELESCOP']} v{hdu.header['EXTVER']} files not"
-            " yet implemented"
-        )
+    if hdu.header['EXTVER'] > 1:
+        raise NotImplementedError("Support for {} v{} files not yet "
+                                  "implemented".format(hdu.header['TELESCOP'], hdu.header['EXTVER']))
 
     # Check time scale
-    if hdu.header["TIMESYS"] != "TDB":
-        raise NotImplementedError(
-            f"Support for {hdu.header['TIMESYS']} time scale not yet implemented in"
-            f" {hdu.header['TELESCOP']} reader"
-        )
+    if hdu.header['TIMESYS'] != 'TDB':
+        raise NotImplementedError("Support for {} time scale not yet "
+                                  "implemented in {} reader".format(hdu.header['TIMESYS'], hdu.header['TELESCOP']))
 
-    tab = Table.read(hdu, format="fits", unit_parse_strict=unit_parse_strict)
+    tab = Table.read(hdu, format='fits')
 
     # Some KEPLER files have a T column instead of TIME.
     if "T" in tab.colnames:
@@ -79,37 +68,33 @@ def kepler_fits_reader(filename, unit_parse_strict="warn"):
         if unit and isinstance(tab[colname], MaskedColumn):
             tab[colname] = tab[colname].filled(np.nan)
         # Fix units
-        if unit == "e-/s":
-            tab[colname].unit = "electron/s"
-        if unit == "pixels":
-            tab[colname].unit = "pixel"
+        if unit == 'e-/s':
+            tab[colname].unit = 'electron/s'
+        if unit == 'pixels':
+            tab[colname].unit = 'pixel'
 
         # Rename columns to lowercase
         tab.rename_column(colname, colname.lower())
 
     # Filter out NaN rows
-    nans = np.isnan(tab["time"].data)
+    nans = np.isnan(tab['time'].data)
     if np.any(nans):
-        warnings.warn(f"Ignoring {np.sum(nans)} rows with NaN times")
+        warnings.warn(f'Ignoring {np.sum(nans)} rows with NaN times')
     tab = tab[~nans]
 
     # Time column is dependent on source and we correct it here
-    reference_date = Time(
-        hdu.header["BJDREFI"],
-        hdu.header["BJDREFF"],
-        scale=hdu.header["TIMESYS"].lower(),
-        format="jd",
-    )
-    time = reference_date + TimeDelta(tab["time"].data, format="jd")
-    time.format = "isot"
+    reference_date = Time(hdu.header['BJDREFI'], hdu.header['BJDREFF'],
+                          scale=hdu.header['TIMESYS'].lower(), format='jd')
+    time = reference_date + TimeDelta(tab['time'].data)
+    time.format = 'isot'
 
     # Remove original time column
-    tab.remove_column("time")
+    tab.remove_column('time')
 
     hdulist.close()
 
     return TimeSeries(time=time, data=tab)
 
 
-registry.register_reader("kepler.fits", TimeSeries, kepler_fits_reader)
-registry.register_reader("tess.fits", TimeSeries, kepler_fits_reader)
+registry.register_reader('kepler.fits', TimeSeries, kepler_fits_reader)
+registry.register_reader('tess.fits', TimeSeries, kepler_fits_reader)

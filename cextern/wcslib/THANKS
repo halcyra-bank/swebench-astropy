@@ -2,7 +2,7 @@ I would like to acknowledge the following people who have contributed
 to WCSLIB and/or PGSBOX in some way since 1995 - via bug reports,
 patches, suggestions for improvements, positive feedback, etc.
 
-Mohammad Akhlaghi (CEFCA & GNUastro)
+Mohammad Akhlaghi (IAC & GNUastro)
 James Allen (U. Sydney)
 James M. Anderson (MPIfR)
 Robbie Auld (Cardiff U.)
@@ -24,8 +24,6 @@ Charles Copley
 Simon Conseil (CRAL)
 Neil Crighton
 Cesar Enrique Garcia Dabo (ESO)
-Sepideh Eskandarlou (CEFCA & GNUastro)
-Marc Espie
 Lindsey Davis (NOAO)
 Nadezhda (Nadia) Dencheva (STScI/Astropy)
 Ger van Diepen (ASTRON)
@@ -77,7 +75,6 @@ David Motl (var.astro.cz)
 August Muench (CfA)
 Fergal Mullally (Princeton U.)
 Stuart Mumford (SunPy)
-Shu Niu (Purple Mountain Obs.)
 Clive Page (U. Leicester)
 Ralf Palsa (ESO)
 Sergio Pascual (U. Complutense de Madrid, Fedora maintainer)
@@ -89,16 +86,13 @@ Paul Price (Princeton U.)
 Niruj Mohan Ramanujam (Leiden Obs)
 Harold Ravlin (U. Illinois)
 Cyril Richard (CNRS)
-Thomas Robitaille (MPIA, STScI, Aperio Software)
+Thomas Robitaille (MPIA, STScI)
 Boud Roukema (TCfA)
 Keith A. Scollick (GSFC/NASA)
 Arno Schoenmakers (ASTRON)
 Pim Schellart (Princeton U.)
 Corentin Schreiber (Oxford U.)
-Eli Schwartz (Gentoo Linux maintainer)
-Rob Seaman (Catalina Sky Survey)
 Michael Seifert (Astropy)
-Manodeep Sinha (Astropy)
 Colin Slater (LSST)
 Hanno Spreeuw (ASTRON)
 Ole Streicher (Debian maintainer)
@@ -120,4 +114,4 @@ Daren Scot Wilson (NRAO)
 Tony Wong (ATNF/CSIRO)
 
 
-$Id: THANKS,v 8.10 2026/09/27 05:44:34 mcalabre Exp $
+$Id: THANKS,v 7.9 2022/03/25 15:14:49 mcalabre Exp $

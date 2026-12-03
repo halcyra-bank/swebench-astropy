@@ -1,15 +1,14 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 """
-This file contains pytest configuration settings that are astropy-specific.
+This file contains pytest configuration settings that are astropy-specific
+(i.e.  those that would not necessarily be shared by affiliated packages
+making use of astropy's test runner).
 """
-
 import builtins
 import os
 import sys
+import tempfile
 import warnings
-from dataclasses import replace
-from pathlib import Path
-from threading import Lock
 
 try:
     from pytest_astropy_header.display import PYTEST_HEADER_MODULES, TESTED_VERSIONS
@@ -20,10 +19,23 @@ except ImportError:
 import pytest
 
 from astropy import __version__
-from astropy.utils.compat.optional_deps import HAS_MATPLOTLIB
+
+# This is needed to silence a warning from matplotlib caused by
+# PyInstaller's matplotlib runtime hook.  This can be removed once the
+# issue is fixed upstream in PyInstaller, and only impacts us when running
+# the tests from a PyInstaller bundle.
+# See https://github.com/astropy/astropy/issues/10785
+if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
+    # The above checks whether we are running in a PyInstaller bundle.
+    warnings.filterwarnings("ignore", "(?s).*MATPLOTLIBDATA.*",
+                            category=UserWarning)
+
+# Note: while the filterwarnings is required, this import has to come after the
+# filterwarnings above, because this attempts to import matplotlib:
+from astropy.utils.compat.optional_deps import HAS_MATPLOTLIB  # noqa: E402
 
 if HAS_MATPLOTLIB:
-    import matplotlib as mpl
+    import matplotlib
 
 matplotlibrc_cache = {}
 
@@ -33,7 +45,6 @@ def ignore_matplotlibrc():
     # This is a fixture for tests that use matplotlib but not pytest-mpl
     # (which already handles rcParams)
     from matplotlib import pyplot as plt
-
     with plt.style.context({}, after_reset=True):
         yield
 
@@ -45,176 +56,91 @@ def fast_thread_switching():
     This makes it easier to provoke race conditions.
     """
     old = sys.getswitchinterval()
-    sys.setswitchinterval(min(old, 1e-6))
+    sys.setswitchinterval(1e-6)
     yield
     sys.setswitchinterval(old)
 
 
-_IGNORE_CONFIG_PATHS_GLOBAL_STATE_LOCK = Lock()
-
-
-@pytest.fixture
-def ignore_config_paths_global_state(monkeypatch, tmp_path_factory):
-    import astropy.config.paths
-
-    # ignore global state of the test session
-    # and preserve thread safety across all users of this fixture
-    with _IGNORE_CONFIG_PATHS_GLOBAL_STATE_LOCK:
-        monkeypatch.delenv("ASTROPY_CACHE_DIR", raising=False)
-        monkeypatch.delenv("ASTROPY_CONFIG_DIR", raising=False)
-        monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
-        monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
-
-        pristine_cache_finder = replace(
-            astropy.config.paths._finders.cache,
-            overrides={},
-        )
-        monkeypatch.setattr(
-            astropy.config.paths._finders,
-            "cache",
-            pristine_cache_finder,
-        )
-        pristine_config_finder = replace(
-            astropy.config.paths._finders.config,
-            overrides={},
-        )
-        monkeypatch.setattr(
-            astropy.config.paths._finders,
-            "config",
-            pristine_config_finder,
-        )
-
-        if "HOME" in os.environ:
-            # also mock $HOME as it's part of the global state taken into account
-            # for path detection
-            mock_home_dir = tmp_path_factory.mktemp("MOCK_HOME")
-
-            def mock_home():
-                return mock_home_dir
-
-            monkeypatch.setattr(Path, "home", mock_home)
-
-        yield
-
-
-# Make sure we use temporary directories for the config and cache
-# so that the tests are insensitive to local configuration. Note that this
-# is also set in the test runner, but we need to also set it here for
-# things to work properly in parallel mode
-# note: session-level + autouse doesn't require a cleanup phase
-
-
-@pytest.fixture(scope="session", autouse=True)
-def _session_level_cache_dir(tmp_path_factory):
-    os.environ["ASTROPY_CACHE_DIR"] = str(tmp_path_factory.mktemp("astropy_cache_"))
-    os.environ["XDG_CACHE_HOME"] = str(tmp_path_factory.mktemp("xdg_cache_"))
-
-
-@pytest.fixture(scope="session", autouse=True)
-def _session_level_config_dir(tmp_path_factory):
-    os.environ["ASTROPY_CONFIG_DIR"] = str(tmp_path_factory.mktemp("astropy_config_"))
-    os.environ["XDG_CONFIG_HOME"] = str(tmp_path_factory.mktemp("xdg_config_"))
-
-
 def pytest_configure(config):
-    # Disable IERS auto download for testing
     from astropy.utils.iers import conf as iers_conf
 
+    # Disable IERS auto download for testing
     iers_conf.auto_download = False
 
     builtins._pytest_running = True
     # do not assign to matplotlibrc_cache in function scope
     if HAS_MATPLOTLIB:
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            matplotlibrc_cache.update(mpl.rcParams)
-            mpl.rcdefaults()
-            mpl.use("Agg")
+            warnings.simplefilter('ignore')
+            matplotlibrc_cache.update(matplotlib.rcParams)
+            matplotlib.rcdefaults()
+            matplotlib.use('Agg')
+
+    # Make sure we use temporary directories for the config and cache
+    # so that the tests are insensitive to local configuration. Note that this
+    # is also set in the test runner, but we need to also set it here for
+    # things to work properly in parallel mode
+
+    builtins._xdg_config_home_orig = os.environ.get('XDG_CONFIG_HOME')
+    builtins._xdg_cache_home_orig = os.environ.get('XDG_CACHE_HOME')
+
+    os.environ['XDG_CONFIG_HOME'] = tempfile.mkdtemp('astropy_config')
+    os.environ['XDG_CACHE_HOME'] = tempfile.mkdtemp('astropy_cache')
+
+    os.mkdir(os.path.join(os.environ['XDG_CONFIG_HOME'], 'astropy'))
+    os.mkdir(os.path.join(os.environ['XDG_CACHE_HOME'], 'astropy'))
 
     config.option.astropy_header = True
-    PYTEST_HEADER_MODULES["PyERFA"] = "erfa"
-    PYTEST_HEADER_MODULES["Cython"] = "cython"
-    PYTEST_HEADER_MODULES["Scikit-image"] = "skimage"
-    PYTEST_HEADER_MODULES["asdf-astropy"] = "asdf_astropy"
-    TESTED_VERSIONS["Astropy"] = __version__
-
-    # Limit the number of threads used by each worker when pytest-xdist is in
-    # use.  Lifted from https://github.com/scipy/scipy/pull/14441
-    # and https://github.com/scikit-learn/scikit-learn/pull/25918
-    try:
-        from threadpoolctl import threadpool_limits
-    except ImportError:
-        pass
-    else:
-        xdist_worker_count = os.environ.get("PYTEST_XDIST_WORKER_COUNT")
-        if xdist_worker_count is not None:
-            # use number of physical cores, assume hyperthreading
-            max_threads = os.cpu_count() // 2
-            threads_per_worker = max(max_threads // int(xdist_worker_count), 1)
-            threadpool_limits(threads_per_worker)
-
-    config.addinivalue_line(
-        "markers",
-        "only_optimized_interpreter: mark a test as skipped if the interpreter is not running with -OO flags",
-    )
-    config.addinivalue_line(
-        "markers",
-        "no_optimized_interpreter: mark a test as skipped if the interpreter is running with -OO flags",
-    )
-
-
-def pytest_runtest_setup(item):
-    for m in item.iter_markers():
-        if m.name == "only_optimized_interpreter" and sys.flags.optimize < 2:
-            pytest.skip("interpreter isn't running in optimized mode")
-        if m.name == "no_optimized_interpreter" and sys.flags.optimize >= 2:
-            pytest.skip("interpreter is running in optimized mode")
+    PYTEST_HEADER_MODULES['PyERFA'] = 'erfa'
+    PYTEST_HEADER_MODULES['Cython'] = 'cython'
+    PYTEST_HEADER_MODULES['Scikit-image'] = 'skimage'
+    PYTEST_HEADER_MODULES['asdf'] = 'asdf'
+    TESTED_VERSIONS['Astropy'] = __version__
 
 
 def pytest_unconfigure(config):
-    # Undo IERS auto download setting for testing
     from astropy.utils.iers import conf as iers_conf
 
-    iers_conf.reset("auto_download")
+    # Undo IERS auto download setting for testing
+    iers_conf.reset('auto_download')
 
     builtins._pytest_running = False
     # do not assign to matplotlibrc_cache in function scope
     if HAS_MATPLOTLIB:
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            mpl.rcParams.update(matplotlibrc_cache)
+            warnings.simplefilter('ignore')
+            matplotlib.rcParams.update(matplotlibrc_cache)
             matplotlibrc_cache.clear()
+
+    if builtins._xdg_config_home_orig is None:
+        os.environ.pop('XDG_CONFIG_HOME')
+    else:
+        os.environ['XDG_CONFIG_HOME'] = builtins._xdg_config_home_orig
+
+    if builtins._xdg_cache_home_orig is None:
+        os.environ.pop('XDG_CACHE_HOME')
+    else:
+        os.environ['XDG_CACHE_HOME'] = builtins._xdg_cache_home_orig
 
 
 def pytest_terminal_summary(terminalreporter):
     """Output a warning to IPython users in case any tests failed."""
+
     try:
-        # this name is only defined if running within ipython/jupyter
-        __IPYTHON__  # noqa: B018
+        get_ipython()
     except NameError:
         return
 
-    if not terminalreporter.stats.get("failed"):
+    if not terminalreporter.stats.get('failed'):
         # Only issue the warning when there are actually failures
         return
 
     terminalreporter.ensure_newline()
     terminalreporter.write_line(
-        "Some tests may fail when run from the IPython prompt; "
-        "especially, but not limited to tests involving logging and warning "
-        "handling.  Unless you are certain as to the cause of the failure, "
-        "please check that the failure occurs outside IPython as well.  See "
-        "https://docs.astropy.org/en/stable/known_issues.html#failing-logging-"
-        "tests-when-running-the-tests-in-ipython for more information.",
-        yellow=True,
-        bold=True,
-    )
-
-
-@pytest.fixture(autouse=True)
-def _deterministic_terminal_size():
-    """Render tables at a fixed size, whatever the terminal or session state."""
-    from astropy import conf
-
-    with conf.set_temp("max_width", 80), conf.set_temp("max_lines", 24):
-        yield
+        'Some tests may fail when run from the IPython prompt; '
+        'especially, but not limited to tests involving logging and warning '
+        'handling.  Unless you are certain as to the cause of the failure, '
+        'please check that the failure occurs outside IPython as well.  See '
+        'https://docs.astropy.org/en/stable/known_issues.html#failing-logging-'
+        'tests-when-running-the-tests-in-ipython for more information.',
+        yellow=True, bold=True)

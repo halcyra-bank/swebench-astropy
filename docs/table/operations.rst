@@ -111,13 +111,6 @@ values and the indices of the group boundaries for those key values. The groups
 here correspond to the row slices ``0:4``, ``4:7``, and ``7:10`` in the
 ``obs_by_name`` table.
 
-The output grouped table has two important properties:
-
-- The groups in the order of the lexically sorted key values (``M101``, ``M31``,
-  ``M82`` in our example).
-- The rows within each group are in the same order as they appear in the
-  original table.
-
 The initial argument (``keys``) for the :func:`~astropy.table.Table.group_by`
 function can take a number of input data types:
 
@@ -222,15 +215,6 @@ You can iterate over the group subtables and corresponding keys with::
    M82 2012-02-14  15.2  15.5
    M82 2012-03-26  15.7  16.5
 
-You can also access a specific group by its key using the ``get_group()`` method::
-
-  >>> print(obs_by_name.groups.get_group("M31"))
-  name  obs_date  mag_b mag_v
-  ---- ---------- ----- -----
-   M31 2012-01-02  17.0  17.5
-   M31 2012-01-02  17.1  17.4
-   M31 2012-02-14  16.9  17.3
-
 .. EXAMPLE END
 
 Column Groups
@@ -294,7 +278,7 @@ For the example grouped table ``obs_by_name`` from above, we compute the group
 means with the :meth:`~astropy.table.groups.TableGroups.aggregate` method::
 
   >>> obs_mean = obs_by_name.groups.aggregate(np.mean)  # doctest: +SHOW_WARNINGS
-  AstropyUserWarning: Cannot aggregate column 'obs_date' with type '<U10': ...
+  AstropyUserWarning: Cannot aggregate column 'obs_date' with type '<U10'
   >>> print(obs_mean)
   name mag_b mag_v
   ---- ----- -----
@@ -305,7 +289,7 @@ means with the :meth:`~astropy.table.groups.TableGroups.aggregate` method::
 It seems the magnitude values were successfully averaged, but what about the
 :class:`~astropy.utils.exceptions.AstropyUserWarning`? Since the ``obs_date``
 column is a string-type array, the :func:`numpy.mean` function failed and
-raised an exception ``cannot perform reduceat with flexible type``.  Any time this happens
+raised an exception.  Any time this happens
 :meth:`~astropy.table.groups.TableGroups.aggregate` will issue a warning and
 then drop that column from the output result. Note that the ``name`` column is
 one of the ``keys`` used to determine the grouping so it is automatically
@@ -411,8 +395,8 @@ Example
 
 .. EXAMPLE START: Filtering Table Groups
 
-The following will select all table groups with only positive values in the
-non-key columns::
+The following will select all table groups with only positive values in the non-
+key columns::
 
   >>> def all_positive(table, key_colnames):
   ...     colnames = [name for name in table.colnames if name not in key_colnames]
@@ -705,15 +689,15 @@ source counts for different PSF fractions::
 
   >>> from astropy.table import Table, dstack
   >>> src1 = Table.read("""psf_frac  counts
-  ...                      0.10        45.
-  ...                      0.50        90.
-  ...                      0.90       120.
+  ...                      0.10        45
+  ...                      0.50        90
+  ...                      0.90       120
   ...                      """, format='ascii')
 
   >>> src2 = Table.read("""psf_frac  counts
-  ...                      0.10       200.
-  ...                      0.50       300.
-  ...                      0.90       350.
+  ...                      0.10       200
+  ...                      0.50       300
+  ...                      0.90       350
   ...                      """, format='ascii')
 
 Now we can stack these two tables depth-wise to get a single table with the
@@ -721,11 +705,11 @@ characteristics of both sources::
 
   >>> srcs = dstack([src1, src2])
   >>> print(srcs)
-   psf_frac      counts
-  ---------- --------------
-  0.1 .. 0.1  45.0 .. 200.0
-  0.5 .. 0.5  90.0 .. 300.0
-  0.9 .. 0.9 120.0 .. 350.0
+  psf_frac [2] counts [2]
+  ------------ ----------
+    0.1 .. 0.1  45 .. 200
+    0.5 .. 0.5  90 .. 300
+    0.9 .. 0.9 120 .. 350
 
 In this case the counts for the first source are accessible as
 ``srcs['counts'][:, 0]``, and likewise the second source counts are
@@ -800,24 +784,6 @@ occurs in both tables, it has been split into two columns, ``obs_date_1`` and
 (``xray``) tables, respectively.
 
 .. EXAMPLE END
-
-Different Join Engine
-^^^^^^^^^^^^^^^^^^^^^
-
-The |join| function supports an ``engine`` option that controls which
-implementation is used to compute row matches. The default is
-``engine='astropy'``.
-
-- ``engine='astropy'``: uses the built-in astropy implementation.
-- ``engine='pandas'``: uses `pandas <https://pandas.pydata.org/>`_, which can be
-  significantly faster for large tables.
-- ``engine='auto'``: selects pandas if it is available, otherwise falls back to the
-  built-in astropy implementation.
-
-.. note::
-
-   The join semantics and output table content are the same across engines, but
-   the *row order* may be different.
 
 Different Join Options
 ^^^^^^^^^^^^^^^^^^^^^^
@@ -1213,8 +1179,8 @@ a generic distance between column values using the
 :func:`~astropy.table.join_distance` join function. This can apply to 1D or 2D
 (vector) columns. This will look very similar to the coordinates example, but
 here there is a bit more flexibility. The matching is done using
-:class:`scipy.spatial.KDTree` and
-:meth:`scipy.spatial.KDTree.query_ball_tree`, and the behavior of these can be
+:class:`scipy.spatial.cKDTree` and
+:meth:`scipy.spatial.cKDTree.query_ball_tree`, and the behavior of these can be
 controlled via the ``kdtree_args`` and ``query_args`` arguments, respectively.
 
 .. _unique-rows:

@@ -3,23 +3,21 @@ A module that provides functions for manipulating bit masks and data quality
 (DQ) arrays.
 
 """
-
-import numbers
 import warnings
-
+import numbers
+from collections import OrderedDict
 import numpy as np
 
-__all__ = [
-    "BitFlagNameMap",
-    "InvalidBitFlag",
-    "bitfield_to_boolean_mask",
-    "extend_bit_flag_map",
-    "interpret_bit_flags",
-]
+
+__all__ = ['bitfield_to_boolean_mask', 'interpret_bit_flags',
+           'BitFlagNameMap', 'extend_bit_flag_map', 'InvalidBitFlag']
 
 
 _ENABLE_BITFLAG_CACHING = True
-_SUPPORTED_FLAGS = int(np.bitwise_not(0, dtype="uint64", casting="unsafe"))
+_MAX_UINT_TYPE = np.maximum_sctype(np.uint)
+_SUPPORTED_FLAGS = int(np.bitwise_not(
+    0, dtype=_MAX_UINT_TYPE, casting='unsafe'
+))
 
 
 def _is_bit_flag(n):
@@ -42,22 +40,23 @@ def _is_bit_flag(n):
     if n < 1:
         return False
 
-    return n.bit_count() == 1
+    return bin(n).count('1') == 1
 
 
 def _is_int(n):
-    return (isinstance(n, numbers.Integral) and not isinstance(n, bool)) or (
-        isinstance(n, np.generic) and np.issubdtype(n, np.integer)
+    return (
+        (isinstance(n, numbers.Integral) and not isinstance(n, bool)) or
+        (isinstance(n, np.generic) and np.issubdtype(n, np.integer))
     )
 
 
 class InvalidBitFlag(ValueError):
-    """Indicates that a value is not an integer that is a power of 2."""
+    """ Indicates that a value is not an integer that is a power of 2. """
+    pass
 
 
 class BitFlag(int):
-    """Bit flags: integer values that are powers of 2."""
-
+    """ Bit flags: integer values that are powers of 2. """
     def __new__(cls, val, doc=None):
         if isinstance(val, tuple):
             if doc is not None:
@@ -66,8 +65,8 @@ class BitFlag(int):
 
         if not (_is_int(val) and _is_bit_flag(val)):
             raise InvalidBitFlag(
-                f"Value '{val}' is not a valid bit flag: bit flag value must be "
-                "an integral power of two."
+                "Value '{}' is not a valid bit flag: bit flag value must be "
+                "an integral power of two.".format(val)
             )
 
         s = int.__new__(cls, val)
@@ -77,50 +76,48 @@ class BitFlag(int):
 
 
 class BitFlagNameMeta(type):
-    def __new__(cls, name, bases, members):
+    def __new__(mcls, name, bases, members):
         for k, v in members.items():
-            if not k.startswith("_"):
+            if not k.startswith('_'):
                 v = BitFlag(v)
 
-        attr = [k for k in members.keys() if not k.startswith("_")]
+        attr = [k for k in members.keys() if not k.startswith('_')]
         attrl = list(map(str.lower, attr))
 
         if _ENABLE_BITFLAG_CACHING:
-            cache = {}
+            cache = OrderedDict()
 
         for b in bases:
             for k, v in b.__dict__.items():
-                if k.startswith("_"):
+                if k.startswith('_'):
                     continue
                 kl = k.lower()
                 if kl in attrl:
                     idx = attrl.index(kl)
-                    raise AttributeError(
-                        f"Bit flag '{attr[idx]:s}' was already defined."
-                    )
+                    raise AttributeError("Bit flag '{:s}' was already defined."
+                                         .format(attr[idx]))
                 if _ENABLE_BITFLAG_CACHING:
                     cache[kl] = v
 
-        members = {
-            k: v if k.startswith("_") else BitFlag(v) for k, v in members.items()
-        }
+        members = {k: v if k.startswith('_') else BitFlag(v)
+                   for k, v in members.items()}
 
         if _ENABLE_BITFLAG_CACHING:
-            cache.update(
-                {k.lower(): v for k, v in members.items() if not k.startswith("_")}
-            )
-            members = {"_locked": True, "__version__": "", **members, "_cache": cache}
+            cache.update({k.lower(): v for k, v in members.items()
+                          if not k.startswith('_')})
+            members = {'_locked': True, '__version__': '', **members,
+                       '_cache': cache}
         else:
-            members = {"_locked": True, "__version__": "", **members}
+            members = {'_locked': True, '__version__': '', **members}
 
-        return super().__new__(cls, name, bases, members)
+        return super().__new__(mcls, name, bases, members)
 
     def __setattr__(cls, name, val):
-        if name == "_locked":
+        if name == '_locked':
             return super().__setattr__(name, True)
 
         else:
-            if name == "__version__":
+            if name == '__version__':
                 if cls._locked:
                     raise AttributeError("Version cannot be modified.")
                 return super().__setattr__(name, val)
@@ -131,21 +128,19 @@ class BitFlagNameMeta(type):
 
         namel = name.lower()
         if _ENABLE_BITFLAG_CACHING:
-            if not namel.startswith("_") and namel in cls._cache:
+            if not namel.startswith('_') and namel in cls._cache:
                 raise AttributeError(err_msg)
 
         else:
             for b in cls.__bases__:
-                if not namel.startswith("_") and namel in list(
-                    map(str.lower, b.__dict__)
-                ):
+                if not namel.startswith('_') and namel in list(map(str.lower, b.__dict__)):
                     raise AttributeError(err_msg)
             if namel in list(map(str.lower, cls.__dict__)):
                 raise AttributeError(err_msg)
 
         val = BitFlag(val)
 
-        if _ENABLE_BITFLAG_CACHING and not namel.startswith("_"):
+        if _ENABLE_BITFLAG_CACHING and not namel.startswith('_'):
             cls._cache[namel] = val
 
         return super().__setattr__(name, val)
@@ -155,9 +150,8 @@ class BitFlagNameMeta(type):
             flagnames = cls._cache
         else:
             flagnames = {k.lower(): v for k, v in cls.__dict__.items()}
-            flagnames.update(
-                {k.lower(): v for b in cls.__bases__ for k, v in b.__dict__.items()}
-            )
+            flagnames.update({k.lower(): v for b in cls.__bases__
+                              for k, v in b.__dict__.items()})
         try:
             return flagnames[name.lower()]
         except KeyError:
@@ -173,7 +167,9 @@ class BitFlagNameMeta(type):
             items = dict(items)
 
         return extend_bit_flag_map(
-            cls.__name__ + "_" + "_".join(list(items)), cls, **items
+            cls.__name__ + '_' + '_'.join([k for k in items]),
+            cls,
+            **items
         )
 
     def __iadd__(cls, other):
@@ -182,23 +178,21 @@ class BitFlagNameMeta(type):
         )
 
     def __delattr__(cls, name):
-        raise AttributeError(
-            f"{cls.__name__}: cannot delete {cls.mro()[-2].__name__} member."
-        )
+        raise AttributeError("{:s}: cannot delete {:s} member."
+                             .format(cls.__name__, cls.mro()[-2].__name__))
 
     def __delitem__(cls, name):
-        raise AttributeError(
-            f"{cls.__name__}: cannot delete {cls.mro()[-2].__name__} member."
-        )
+        raise AttributeError("{:s}: cannot delete {:s} member."
+                             .format(cls.__name__, cls.mro()[-2].__name__))
 
     def __repr__(cls):
-        return f"<{cls.mro()[-2].__name__} '{cls.__name__}'>"
+        return f"<{cls.mro()[-2].__name__:s} '{cls.__name__:s}'>"
 
 
 class BitFlagNameMap(metaclass=BitFlagNameMeta):
     """
     A base class for bit flag name maps used to describe data quality (DQ)
-    flags of images by providing a mapping from a mnemonic flag name to a flag
+    flags of images by provinding a mapping from a mnemonic flag name to a flag
     value.
 
     Mapping for a specific instrument should subclass this class.
@@ -208,6 +202,7 @@ class BitFlagNameMap(metaclass=BitFlagNameMeta):
 
     Examples
     --------
+
         >>> from astropy.nddata.bitmask import BitFlagNameMap
         >>> class ST_DQ(BitFlagNameMap):
         ...     __version__ = '1.0.0'  # optional
@@ -220,6 +215,7 @@ class BitFlagNameMap(metaclass=BitFlagNameMeta):
         ...     DEAD = 32
 
     """
+    pass
 
 
 def extend_bit_flag_map(cls_name, base_cls=BitFlagNameMap, **kwargs):
@@ -242,6 +238,7 @@ def extend_bit_flag_map(cls_name, base_cls=BitFlagNameMap, **kwargs):
 
     Examples
     --------
+
         >>> from astropy.nddata.bitmask import extend_bit_flag_map
         >>> ST_DQ = extend_bit_flag_map('ST_DQ', __version__='1.0.0', CR=1, CLOUDY=4, RAINY=8)
         >>> ST_CAM1_DQ = extend_bit_flag_map('ST_CAM1_DQ', ST_DQ, HOT=16, DEAD=32)
@@ -252,7 +249,10 @@ def extend_bit_flag_map(cls_name, base_cls=BitFlagNameMap, **kwargs):
 
     """
     new_cls = BitFlagNameMeta.__new__(
-        BitFlagNameMeta, cls_name, (base_cls,), {"_locked": False}
+        BitFlagNameMeta,
+        cls_name,
+        (base_cls, ),
+        {'_locked': False}
     )
     for k, v in kwargs.items():
         try:
@@ -310,7 +310,7 @@ def interpret_bit_flags(bit_flags, flip_bits=None, flag_name_map=None):
          A `BitFlagNameMap` object that provides mapping from mnemonic
          bit flag names to integer bit values in order to translate mnemonic
          flags to numeric values when ``bit_flags`` that are comma- or
-         '+'-separated list of mnemonic bit flag names.
+         '+'-separated list of menmonic bit flag names.
 
     Returns
     -------
@@ -323,6 +323,7 @@ def interpret_bit_flags(bit_flags, flip_bits=None, flag_name_map=None):
 
     Examples
     --------
+
         >>> from astropy.nddata.bitmask import interpret_bit_flags, extend_bit_flag_map
         >>> ST_DQ = extend_bit_flag_map('ST_DQ', CR=1, CLOUDY=4, RAINY=8, HOT=16, DEAD=32)
         >>> "{0:016b}".format(0xFFFF & interpret_bit_flags(28))
@@ -349,7 +350,7 @@ def interpret_bit_flags(bit_flags, flip_bits=None, flag_name_map=None):
     allow_non_flags = False
 
     if _is_int(bit_flags):
-        return ~int(bit_flags) if flip_bits else int(bit_flags)
+        return (~int(bit_flags) if flip_bits else int(bit_flags))
 
     elif bit_flags is None:
         if has_flip_bits:
@@ -369,12 +370,12 @@ def interpret_bit_flags(bit_flags, flip_bits=None, flag_name_map=None):
 
         bit_flags = str(bit_flags).strip()
 
-        if bit_flags.upper() in ["", "NONE", "INDEF"]:
+        if bit_flags.upper() in ['', 'NONE', 'INDEF']:
             return None
 
         # check whether bitwise-NOT is present and if it is, check that it is
         # in the first position:
-        bitflip_pos = bit_flags.find("~")
+        bitflip_pos = bit_flags.find('~')
         if bitflip_pos == 0:
             flip_bits = True
             bit_flags = bit_flags[1:].lstrip()
@@ -385,8 +386,8 @@ def interpret_bit_flags(bit_flags, flip_bits=None, flag_name_map=None):
 
         # basic check for correct use of parenthesis:
         while True:
-            nlpar = bit_flags.count("(")
-            nrpar = bit_flags.count(")")
+            nlpar = bit_flags.count('(')
+            nrpar = bit_flags.count(')')
 
             if nlpar == 0 and nrpar == 0:
                 break
@@ -394,39 +395,37 @@ def interpret_bit_flags(bit_flags, flip_bits=None, flag_name_map=None):
             if nlpar != nrpar:
                 raise ValueError("Unbalanced parentheses in bit flag list.")
 
-            lpar_pos = bit_flags.find("(")
-            rpar_pos = bit_flags.rfind(")")
+            lpar_pos = bit_flags.find('(')
+            rpar_pos = bit_flags.rfind(')')
             if lpar_pos > 0 or rpar_pos < (len(bit_flags) - 1):
-                raise ValueError(
-                    "Incorrect syntax (incorrect use of parenthesis) in bit flag list."
-                )
+                raise ValueError("Incorrect syntax (incorrect use of "
+                                 "parenthesis) in bit flag list.")
 
             bit_flags = bit_flags[1:-1].strip()
 
-        if sum(k in bit_flags for k in "+,|") > 1:
+        if sum(k in bit_flags for k in '+,|') > 1:
             raise ValueError(
                 "Only one type of bit flag separator may be used in one "
                 "expression. Allowed separators are: '+', '|', or ','."
             )
 
-        if "," in bit_flags:
-            bit_flags = bit_flags.split(",")
+        if ',' in bit_flags:
+            bit_flags = bit_flags.split(',')
 
-        elif "+" in bit_flags:
-            bit_flags = bit_flags.split("+")
+        elif '+' in bit_flags:
+            bit_flags = bit_flags.split('+')
 
-        elif "|" in bit_flags:
-            bit_flags = bit_flags.split("|")
+        elif '|' in bit_flags:
+            bit_flags = bit_flags.split('|')
 
         else:
-            if bit_flags == "":
+            if bit_flags == '':
                 raise ValueError(
                     "Empty bit flag lists not allowed when either bitwise-NOT "
                     "or parenthesis are present."
                 )
             bit_flags = [bit_flags]
 
-        bit_flags = [f.strip() for f in bit_flags]
         if flag_name_map is not None:
             try:
                 int(bit_flags[0])
@@ -435,17 +434,14 @@ def interpret_bit_flags(bit_flags, flip_bits=None, flag_name_map=None):
 
         allow_non_flags = len(bit_flags) == 1
 
-    elif hasattr(bit_flags, "__iter__"):
-        if not all(_is_int(flag) for flag in bit_flags):
-            if flag_name_map is not None and all(
-                isinstance(flag, str) for flag in bit_flags
-            ):
+    elif hasattr(bit_flags, '__iter__'):
+        if not all([_is_int(flag) for flag in bit_flags]):
+            if (flag_name_map is not None and all([isinstance(flag, str)
+                                                   for flag in bit_flags])):
                 bit_flags = [flag_name_map[f] for f in bit_flags]
             else:
-                raise TypeError(
-                    "Every bit flag in a list must be either an "
-                    "integer flag value or a 'str' flag name."
-                )
+                raise TypeError("Every bit flag in a list must be either an "
+                                "integer flag value or a 'str' flag name.")
 
     else:
         raise TypeError("Unsupported type for argument 'bit_flags'.")
@@ -457,9 +453,8 @@ def interpret_bit_flags(bit_flags, flip_bits=None, flag_name_map=None):
     bitmask = 0
     for v in bitset:
         if not _is_bit_flag(v) and not allow_non_flags:
-            raise ValueError(
-                f"Input list contains invalid (not powers of two) bit flag: {v}"
-            )
+            raise ValueError("Input list contains invalid (not powers of two) "
+                             "bit flag: {:d}".format(v))
         bitmask += v
 
     if flip_bits:
@@ -468,14 +463,9 @@ def interpret_bit_flags(bit_flags, flip_bits=None, flag_name_map=None):
     return bitmask
 
 
-def bitfield_to_boolean_mask(  # ruff: ignore[PLR0917]
-    bitfield,
-    ignore_flags=0,
-    flip_bits=None,
-    good_mask_value=False,
-    dtype=np.bool_,
-    flag_name_map=None,
-):
+def bitfield_to_boolean_mask(bitfield, ignore_flags=0, flip_bits=None,
+                             good_mask_value=False, dtype=np.bool_,
+                             flag_name_map=None):
     """
     bitfield_to_boolean_mask(bitfield, ignore_flags=None, flip_bits=None, \
 good_mask_value=False, dtype=numpy.bool_)
@@ -617,7 +607,7 @@ good_mask_value=False, dtype=numpy.bool_)
          A `BitFlagNameMap` object that provides mapping from mnemonic
          bit flag names to integer bit values in order to translate mnemonic
          flags to numeric values when ``bit_flags`` that are comma- or
-         '+'-separated list of mnemonic bit flag names.
+         '+'-separated list of menmonic bit flag names.
 
     Returns
     -------
@@ -630,6 +620,7 @@ good_mask_value=False, dtype=numpy.bool_)
 
     Examples
     --------
+
         >>> from astropy.nddata import bitmask
         >>> import numpy as np
         >>> dqarr = np.asarray([[0, 0, 1, 2, 0, 8, 12, 0],
@@ -682,9 +673,8 @@ good_mask_value=False, dtype=numpy.bool_)
     if not np.issubdtype(bitfield.dtype, np.integer):
         raise TypeError("Input bitfield array must be of integer type.")
 
-    ignore_mask = interpret_bit_flags(
-        ignore_flags, flip_bits=flip_bits, flag_name_map=flag_name_map
-    )
+    ignore_mask = interpret_bit_flags(ignore_flags, flip_bits=flip_bits,
+                                      flag_name_map=flag_name_map)
 
     if ignore_mask is None:
         if good_mask_value:
@@ -697,12 +687,11 @@ good_mask_value=False, dtype=numpy.bool_)
     ignore_mask = ignore_mask & _SUPPORTED_FLAGS
 
     # invert the "ignore" mask:
-    ignore_mask = np.bitwise_not(
-        ignore_mask, dtype=bitfield.dtype.type, casting="unsafe"
-    )
+    ignore_mask = np.bitwise_not(ignore_mask, dtype=bitfield.dtype.type,
+                                 casting='unsafe')
 
     mask = np.empty_like(bitfield, dtype=np.bool_)
-    np.bitwise_and(bitfield, ignore_mask, out=mask, casting="unsafe")
+    np.bitwise_and(bitfield, ignore_mask, out=mask, casting='unsafe')
 
     if good_mask_value:
         np.logical_not(mask, out=mask)

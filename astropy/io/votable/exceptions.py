@@ -1,10 +1,11 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
-"""VOTable exceptions and warnings.
-
+# -*- coding: utf-8 -*-
+"""
 .. _warnings:
 
 Warnings
 --------
+
 .. note::
     Most of the following warnings indicate violations of the VOTable
     specification.  They should be reported to the authors of the
@@ -33,6 +34,7 @@ Exceptions
 # STDLIB
 import io
 import re
+
 from textwrap import dedent
 from warnings import warn
 
@@ -40,21 +42,10 @@ from astropy import config as _config
 from astropy.utils.exceptions import AstropyWarning
 
 __all__ = [
-    "Conf",
-    "IOWarning",
-    "UnimplementedWarning",
-    "VOTableChangeWarning",
-    "VOTableSpecError",
-    "VOTableSpecWarning",
-    "VOWarning",
-    "conf",
-    "parse_vowarning",
-    "vo_raise",
-    "vo_reraise",
-    "vo_warn",
-    "warn_or_raise",
-    "warn_unknown_attrs",
-]
+    'Conf', 'conf', 'warn_or_raise', 'vo_raise', 'vo_reraise', 'vo_warn',
+    'warn_unknown_attrs', 'parse_vowarning', 'VOWarning',
+    'VOTableChangeWarning', 'VOTableSpecWarning',
+    'UnimplementedWarning', 'IOWarning', 'VOTableSpecError']
 
 
 # NOTE: Cannot put this in __init__.py due to circular import.
@@ -62,12 +53,11 @@ class Conf(_config.ConfigNamespace):
     """
     Configuration parameters for `astropy.io.votable.exceptions`.
     """
-
     max_warnings = _config.ConfigItem(
         10,
-        "Number of times the same type of warning is displayed before being suppressed",
-        cfgtype="integer",
-    )
+        'Number of times the same type of warning is displayed '
+        'before being suppressed',
+        cfgtype='integer')
 
 
 conf = Conf()
@@ -77,27 +67,25 @@ def _format_message(message, name, config=None, pos=None):
     if config is None:
         config = {}
     if pos is None:
-        pos = ("?", "?")
-    filename = config.get("filename", "?")
-    return f"{filename}:{pos[0]}:{pos[1]}: {name}: {message}"
+        pos = ('?', '?')
+    filename = config.get('filename', '?')
+    return f'{filename}:{pos[0]}:{pos[1]}: {name}: {message}'
 
 
 def _suppressed_warning(warning, config, stacklevel=2):
     warning_class = type(warning)
-    config.setdefault("_warning_counts", {}).setdefault(warning_class, 0)
-    config["_warning_counts"][warning_class] += 1
-    message_count = config["_warning_counts"][warning_class]
+    config.setdefault('_warning_counts', dict()).setdefault(warning_class, 0)
+    config['_warning_counts'][warning_class] += 1
+    message_count = config['_warning_counts'][warning_class]
     if message_count <= conf.max_warnings:
         if message_count == conf.max_warnings:
-            warning.formatted_message += (
-                " (suppressing further warnings of this type...)"
-            )
-        warn(warning, stacklevel=stacklevel + 1)
+            warning.formatted_message += \
+                ' (suppressing further warnings of this type...)'
+        warn(warning, stacklevel=stacklevel+1)
 
 
-def warn_or_raise(  # ruff: ignore[PLR0917]
-    warning_class, exception_class=None, args=(), config=None, pos=None, stacklevel=1
-):
+def warn_or_raise(warning_class, exception_class=None, args=(), config=None,
+                  pos=None, stacklevel=1):
     """
     Warn or raise an exception, depending on the verify setting.
     """
@@ -106,13 +94,13 @@ def warn_or_raise(  # ruff: ignore[PLR0917]
     # NOTE: the default here is deliberately warn rather than ignore, since
     # one would expect that calling warn_or_raise without config should not
     # silence the warnings.
-    config_value = config.get("verify", "warn")
-    if config_value == "exception":
+    config_value = config.get('verify', 'warn')
+    if config_value == 'exception':
         if exception_class is None:
             exception_class = warning_class
         vo_raise(exception_class, args, config, pos)
-    elif config_value == "warn":
-        vo_warn(warning_class, args, config, pos, stacklevel=stacklevel + 1)
+    elif config_value == 'warn':
+        vo_warn(warning_class, args, config, pos, stacklevel=stacklevel+1)
 
 
 def vo_raise(exception_class, args=(), config=None, pos=None):
@@ -124,7 +112,7 @@ def vo_raise(exception_class, args=(), config=None, pos=None):
     raise exception_class(args, config, pos)
 
 
-def vo_reraise(exc, config=None, pos=None, additional=""):
+def vo_reraise(exc, config=None, pos=None, additional=''):
     """
     Raise an exception, with proper position information if available.
 
@@ -137,7 +125,7 @@ def vo_reraise(exc, config=None, pos=None, additional=""):
     if message.split()[0] == str(exc).split()[0]:
         message = str(exc)
     if len(additional):
-        message += " " + additional
+        message += ' ' + additional
     exc.args = (message,)
     raise exc
 
@@ -151,21 +139,20 @@ def vo_warn(warning_class, args=(), config=None, pos=None, stacklevel=1):
     # NOTE: the default here is deliberately warn rather than ignore, since
     # one would expect that calling warn_or_raise without config should not
     # silence the warnings.
-    if config.get("verify", "warn") != "ignore":
+    if config.get('verify', 'warn') != 'ignore':
         warning = warning_class(args, config, pos)
-        _suppressed_warning(warning, config, stacklevel=stacklevel + 1)
+        _suppressed_warning(warning, config, stacklevel=stacklevel+1)
 
 
-def warn_unknown_attrs(element, attrs, config, pos, good_attr=[], stacklevel=1):  # ruff: ignore[PLR0917]
+def warn_unknown_attrs(element, attrs, config, pos, good_attr=[], stacklevel=1):
     for attr in attrs:
         if attr not in good_attr:
-            vo_warn(W48, (attr, element), config, pos, stacklevel=stacklevel + 1)
+            vo_warn(W48, (attr, element), config, pos, stacklevel=stacklevel+1)
 
 
 _warning_pat = re.compile(
-    r":?(?P<nline>[0-9?]+):(?P<nchar>[0-9?]+): "
-    r"((?P<warning>[WE]\d+): )?(?P<rest>.*)$"
-)
+    r":?(?P<nline>[0-9?]+):(?P<nchar>[0-9?]+): " +
+    r"((?P<warning>[WE]\d+): )?(?P<rest>.*)$")
 
 
 def parse_vowarning(line):
@@ -175,37 +162,37 @@ def parse_vowarning(line):
     result = {}
     match = _warning_pat.search(line)
     if match:
-        result["warning"] = warning = match.group("warning")
+        result['warning'] = warning = match.group('warning')
         if warning is not None:
-            result["is_warning"] = warning[0].upper() == "W"
-            result["is_exception"] = not result["is_warning"]
-            result["number"] = int(match.group("warning")[1:])
-            result["doc_url"] = f"io/votable/api_exceptions.html#{warning.lower()}"
+            result['is_warning'] = (warning[0].upper() == 'W')
+            result['is_exception'] = not result['is_warning']
+            result['number'] = int(match.group('warning')[1:])
+            result['doc_url'] = f"io/votable/api_exceptions.html#{warning.lower()}"
         else:
-            result["is_warning"] = False
-            result["is_exception"] = False
-            result["is_other"] = True
-            result["number"] = None
-            result["doc_url"] = None
+            result['is_warning'] = False
+            result['is_exception'] = False
+            result['is_other'] = True
+            result['number'] = None
+            result['doc_url'] = None
         try:
-            result["nline"] = int(match.group("nline"))
+            result['nline'] = int(match.group('nline'))
         except ValueError:
-            result["nline"] = 0
+            result['nline'] = 0
         try:
-            result["nchar"] = int(match.group("nchar"))
+            result['nchar'] = int(match.group('nchar'))
         except ValueError:
-            result["nchar"] = 0
-        result["message"] = match.group("rest")
-        result["is_something"] = True
+            result['nchar'] = 0
+        result['message'] = match.group('rest')
+        result['is_something'] = True
     else:
-        result["warning"] = None
-        result["is_warning"] = False
-        result["is_exception"] = False
-        result["is_other"] = False
-        result["is_something"] = False
+        result['warning'] = None
+        result['is_warning'] = False
+        result['is_exception'] = False
+        result['is_other'] = False
+        result['is_something'] = False
         if not isinstance(line, str):
-            line = line.decode("utf-8")
-        result["message"] = line
+            line = line.decode('utf-8')
+        result['message'] = line
 
     return result
 
@@ -217,20 +204,18 @@ class VOWarning(AstropyWarning):
     Handles the formatting of the message with a warning or exception
     code, filename, line and column number.
     """
-
     default_args = ()
-    message_template = ""
+    message_template = ''
 
     def __init__(self, args, config=None, pos=None):
         if config is None:
             config = {}
         if not isinstance(args, tuple):
-            args = (args,)
+            args = (args, )
         msg = self.message_template.format(*args)
 
         self.formatted_message = _format_message(
-            msg, self.__class__.__name__, config, pos
-        )
+            msg, self.__class__.__name__, config, pos)
         Warning.__init__(self, self.formatted_message)
 
     def __str__(self):
@@ -255,12 +240,6 @@ class VOTableSpecWarning(VOWarning, SyntaxWarning):
     """
 
 
-class ModelMappingSpecWarning(VOWarning, SyntaxWarning):
-    """
-    The input model mapping XML mapping block violates the spec.
-    """
-
-
 class UnimplementedWarning(VOWarning, SyntaxWarning):
     """
     A feature of the VOTABLE_ spec is not implemented.
@@ -280,8 +259,7 @@ class VOTableSpecError(VOWarning, ValueError):
 
 
 class W01(VOTableSpecWarning):
-    """Array uses commas rather than whitespace.
-
+    """
     The VOTable spec states:
 
         If a cell contains an array or complex number, it should be
@@ -304,8 +282,7 @@ class W01(VOTableSpecWarning):
 
 
 class W02(VOTableSpecWarning):
-    r"""Nonstandard XML id.
-
+    r"""
     XML ids must match the following regular expression::
 
         ^[A-Za-z_][A-Za-z0-9_\.\-]*$
@@ -326,16 +303,15 @@ class W02(VOTableSpecWarning):
 
     **References**: `1.1
     <http://www.ivoa.net/documents/VOTable/20040811/REC-VOTable-1.1-20040811.html#sec:name>`__,
-    `XML Names <https://www.w3.org/TR/xml-names/>`__
+    `XML Names <http://www.w3.org/TR/REC-xml/#NT-Name>`__
     """
 
     message_template = "{} attribute '{}' is invalid.  Must be a standard XML id"
-    default_args = ("x", "y")
+    default_args = ('x', 'y')
 
 
 class W03(VOTableChangeWarning):
-    """Implicitly generating an ID from a name.
-
+    """
     The VOTable 1.1 spec says the following about ``name`` vs. ``ID``
     on ``FIELD`` and ``VALUE`` elements:
 
@@ -384,7 +360,7 @@ class W03(VOTableChangeWarning):
     """
 
     message_template = "Implicitly generating an ID from a name '{}' -> '{}'"
-    default_args = ("x", "y")
+    default_args = ('x', 'y')
 
 
 class W04(VOTableSpecWarning):
@@ -401,7 +377,7 @@ class W04(VOTableSpecWarning):
     """
 
     message_template = "content-type '{}' must be a valid MIME content type"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class W05(VOTableSpecWarning):
@@ -411,14 +387,14 @@ class W05(VOTableSpecWarning):
     """
 
     message_template = "'{}' is not a valid URI"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class W06(VOTableSpecWarning):
     """
     This warning is emitted when a ``ucd`` attribute does not match
     the syntax of a `unified content descriptor
-    <https://vizier.unistra.fr/doc/UCD.htx>`__.
+    <http://vizier.u-strasbg.fr/doc/UCD.htx>`__.
 
     If the VOTable version is 1.2 or later, the UCD will also be
     checked to ensure it conforms to the controlled vocabulary defined
@@ -431,12 +407,11 @@ class W06(VOTableSpecWarning):
     """
 
     message_template = "Invalid UCD '{}': {}"
-    default_args = ("x", "explanation")
+    default_args = ('x', 'explanation')
 
 
 class W07(VOTableSpecWarning):
-    """Invalid astroYear.
-
+    """
     As astro year field is a Besselian or Julian year matching the
     regular expression::
 
@@ -452,7 +427,7 @@ class W07(VOTableSpecWarning):
     """
 
     message_template = "Invalid astroYear in {}: '{}'"
-    default_args = ("x", "y")
+    default_args = ('x', 'y')
 
 
 class W08(VOTableSpecWarning):
@@ -464,7 +439,7 @@ class W08(VOTableSpecWarning):
 
     message_template = "'{}' must be a str or bytes object"
 
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class W09(VOTableSpecWarning):
@@ -500,14 +475,14 @@ class W10(VOTableSpecWarning):
     """
 
     message_template = "Unknown tag '{}'.  Ignoring"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class W11(VOTableSpecWarning):
     """
     Earlier versions of the VOTable specification used a ``gref``
     attribute on the ``LINK`` element to specify a `GLU reference
-    <http://aladin.unistra.fr/glu/>`__.  New files should
+    <http://aladin.u-strasbg.fr/glu/>`__.  New files should
     specify a ``glu:`` protocol using the ``href`` attribute.
 
     Since ``astropy.io.votable`` does not currently support GLU references, it
@@ -539,14 +514,12 @@ class W12(VOTableChangeWarning):
     """
 
     message_template = (
-        "'{}' element must have at least one of 'ID' or 'name' attributes"
-    )
-    default_args = ("x",)
+        "'{}' element must have at least one of 'ID' or 'name' attributes")
+    default_args = ('x',)
 
 
 class W13(VOTableSpecWarning):
-    """Invalid VOTable datatype.
-
+    """
     Some VOTable files in the wild use non-standard datatype names.  These
     are mapped to standard ones using the following mapping::
 
@@ -570,7 +543,7 @@ class W13(VOTableSpecWarning):
     """
 
     message_template = "'{}' is not a valid VOTable datatype, should be '{}'"
-    default_args = ("x", "y")
+    default_args = ('x', 'y')
 
 
 # W14: Deprecated
@@ -591,8 +564,7 @@ class W15(VOTableSpecWarning):
     """
 
     message_template = "{} element missing required 'name' attribute"
-    default_args = ("x",)
-
+    default_args = ('x',)
 
 # W16: Deprecated
 
@@ -613,7 +585,7 @@ class W17(VOTableSpecWarning):
     """
 
     message_template = "{} element contains more than one DESCRIPTION element"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class W18(VOTableSpecWarning):
@@ -630,8 +602,8 @@ class W18(VOTableSpecWarning):
     <http://www.ivoa.net/documents/VOTable/20091130/REC-VOTable-1.2.html#ToC10>`__
     """
 
-    message_template = "TABLE specified nrows={}, but table contains {} rows"
-    default_args = ("x", "y")
+    message_template = 'TABLE specified nrows={}, but table contains {} rows'
+    default_args = ('x', 'y')
 
 
 class W19(VOTableSpecWarning):
@@ -642,31 +614,30 @@ class W19(VOTableSpecWarning):
     """
 
     message_template = (
-        "The fields defined in the VOTable do not match those in the embedded FITS file"
-    )
+        'The fields defined in the VOTable do not match those in the ' +
+        'embedded FITS file')
 
 
 class W20(VOTableSpecWarning):
     """
     If no version number is explicitly given in the VOTable file, the
-    parser assumes it is written to the VOTable 1.4 specification.
+    parser assumes it is written to the VOTable 1.1 specification.
     """
 
-    message_template = "No version number specified in file.  Assuming {}"
-    default_args = ("1.4",)
+    message_template = 'No version number specified in file.  Assuming {}'
+    default_args = ('1.1',)
 
 
 class W21(UnimplementedWarning):
     """
     Unknown issues may arise using ``astropy.io.votable`` with VOTable files
-    from a version not in 1.1 through 1.6.
+    from a version other than 1.1, 1.2, 1.3, or 1.4.
     """
 
     message_template = (
-        "astropy.io.votable is designed for VOTable versions 1.1 through 1.6,"
-        " but this file is {}"
-    )
-    default_args = ("x",)
+        'astropy.io.votable is designed for VOTable version 1.1, 1.2, 1.3,'
+        ' and 1.4, but this file is {}')
+    default_args = ('x',)
 
 
 class W22(VOTableSpecWarning):
@@ -681,7 +652,7 @@ class W22(VOTableSpecWarning):
     <http://www.ivoa.net/documents/VOTable/20091130/REC-VOTable-1.2.html#sec:definitions>`__
     """
 
-    message_template = "The DEFINITIONS element is deprecated in VOTable 1.1.  Ignoring"
+    message_template = 'The DEFINITIONS element is deprecated in VOTable 1.1.  Ignoring'
 
 
 class W23(IOWarning):
@@ -693,7 +664,7 @@ class W23(IOWarning):
     """
 
     message_template = "Unable to update service information for '{}'"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class W24(VOWarning, FutureWarning):
@@ -704,9 +675,7 @@ class W24(VOWarning, FutureWarning):
     to the latest version.
     """
 
-    message_template = (
-        "The VO catalog database is for a later version of astropy.io.votable"
-    )
+    message_template = "The VO catalog database is for a later version of astropy.io.votable"
 
 
 class W25(IOWarning):
@@ -717,7 +686,7 @@ class W25(IOWarning):
     """
 
     message_template = "'{}' failed with: {}"
-    default_args = ("service", "...")
+    default_args = ('service', '...')
 
 
 class W26(VOTableSpecWarning):
@@ -729,7 +698,7 @@ class W26(VOTableSpecWarning):
     """
 
     message_template = "'{}' inside '{}' added in VOTable {}"
-    default_args = ("child", "parent", "X.X")
+    default_args = ('child', 'parent', 'X.X')
 
 
 class W27(VOTableSpecWarning):
@@ -754,7 +723,7 @@ class W28(VOTableSpecWarning):
     """
 
     message_template = "'{}' on '{}' added in VOTable {}"
-    default_args = ("attribute", "element", "X.X")
+    default_args = ('attribute', 'element', 'X.X')
 
 
 class W29(VOTableSpecWarning):
@@ -769,7 +738,7 @@ class W29(VOTableSpecWarning):
     """
 
     message_template = "Version specified in non-standard form '{}'"
-    default_args = ("v1.0",)
+    default_args = ('v1.0',)
 
 
 class W30(VOTableSpecWarning):
@@ -785,7 +754,7 @@ class W30(VOTableSpecWarning):
     """
 
     message_template = "Invalid literal for float '{}'.  Treating as empty."
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class W31(VOTableSpecWarning):
@@ -825,7 +794,7 @@ class W32(VOTableSpecWarning):
     """
 
     message_template = "Duplicate ID '{}' renamed to '{}' to ensure uniqueness"
-    default_args = ("x", "x_2")
+    default_args = ('x', 'x_2')
 
 
 class W33(VOTableChangeWarning):
@@ -841,7 +810,7 @@ class W33(VOTableChangeWarning):
     """
 
     message_template = "Column name '{}' renamed to '{}' to ensure uniqueness"
-    default_args = ("x", "x_2")
+    default_args = ('x', 'x_2')
 
 
 class W34(VOTableSpecWarning):
@@ -852,7 +821,7 @@ class W34(VOTableSpecWarning):
     """
 
     message_template = "'{}' is an invalid token for attribute '{}'"
-    default_args = ("x", "y")
+    default_args = ('x', 'y')
 
 
 class W35(VOTableSpecWarning):
@@ -867,7 +836,7 @@ class W35(VOTableSpecWarning):
     """
 
     message_template = "'{}' attribute required for INFO elements"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class W36(VOTableSpecWarning):
@@ -882,15 +851,13 @@ class W36(VOTableSpecWarning):
     """
 
     message_template = "null value '{}' does not match field datatype, setting to 0"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class W37(UnimplementedWarning):
     """
-    The 4 datatypes defined in the VOTable specification and supported by
-    ``astropy.io.votable`` are ``TABLEDATA``, ``BINARY``, ``BINARY2`` and ``FITS``.
-    In addition, ``astropy.io.votable`` also supports ``PARQUET`` serialization, which is
-    a candidate for addition to the VOTable specification.
+    The 3 datatypes defined in the VOTable specification and supported by
+    ``astropy.io.votable`` are ``TABLEDATA``, ``BINARY`` and ``FITS``.
 
     **References:** `1.1
     <http://www.ivoa.net/documents/VOTable/20040811/REC-VOTable-1.1-20040811.html#sec:data>`__,
@@ -899,7 +866,7 @@ class W37(UnimplementedWarning):
     """
 
     message_template = "Unsupported data format '{}'"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class W38(VOTableSpecWarning):
@@ -909,7 +876,7 @@ class W38(VOTableSpecWarning):
     """
 
     message_template = "Inline binary data must be base64 encoded, got '{}'"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class W39(VOTableSpecWarning):
@@ -956,13 +923,14 @@ class W41(VOTableSpecWarning):
     """
 
     message_template = (
-        "An XML namespace is specified, but is incorrect.  Expected '{}', got '{}'"
-    )
-    default_args = ("x", "y")
+        "An XML namespace is specified, but is incorrect.  Expected " +
+        "'{}', got '{}'")
+    default_args = ('x', 'y')
 
 
 class W42(VOTableSpecWarning):
-    """The root element should specify a namespace.
+    """
+    The root element should specify a namespace.
 
     The ``VOTABLE`` namespace is::
 
@@ -975,16 +943,16 @@ class W42(VOTableSpecWarning):
 
 
 class W43(VOTableSpecWarning):
-    """Referenced elements should be defined before referees.
-
-    From the VOTable 1.2 spec:
+    """
+    Referenced elements should be defined before referees.  From the
+    VOTable 1.2 spec:
 
        In VOTable1.2, it is further recommended to place the ID
        attribute prior to referencing it whenever possible.
     """
 
     message_template = "{} ref='{}' which has not already been defined"
-    default_args = ("element", "x")
+    default_args = ('element', 'x',)
 
 
 class W44(VOTableSpecWarning):
@@ -1003,12 +971,11 @@ class W44(VOTableSpecWarning):
     """
 
     message_template = "VALUES element with ref attribute has content ('{}')"
-    default_args = ("element",)
+    default_args = ('element',)
 
 
 class W45(VOWarning, ValueError):
-    """Invalid content-role attribute.
-
+    """
     The ``content-role`` attribute on the ``LINK`` element must be one of
     the following::
 
@@ -1027,7 +994,7 @@ class W45(VOWarning, ValueError):
     """
 
     message_template = "content-role attribute '{}' invalid"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class W46(VOTableSpecWarning):
@@ -1037,7 +1004,7 @@ class W46(VOTableSpecWarning):
     """
 
     message_template = "{} value is too long for specified length of {}"
-    default_args = ("char or unicode", "x")
+    default_args = ('char or unicode', 'x')
 
 
 class W47(VOTableSpecWarning):
@@ -1055,7 +1022,7 @@ class W48(VOTableSpecWarning):
     """
 
     message_template = "Unknown attribute '{}' on {}"
-    default_args = ("attribute", "element")
+    default_args = ('attribute', 'element')
 
 
 class W49(VOTableSpecWarning):
@@ -1073,17 +1040,16 @@ class W49(VOTableSpecWarning):
 class W50(VOTableSpecWarning):
     """
     Invalid unit string as defined in the `Units in the VO, Version 1.0
-    <https://www.ivoa.net/documents/VOUnits/20140523/index.html>`_
-    (VOTable version >= 1.4) or `Standards for Astronomical Catalogues,
-    Version 2.0 <https://cdsarc.cds.unistra.fr/doc/catstd-3.2.htx>`_
-    (version < 1.4).
+    <https://www.ivoa.net/documents/VOUnits>`_ (VOTable version >= 1.4)
+    or `Standards for Astronomical Catalogues, Version 2.0
+    <http://cdsarc.u-strasbg.fr/doc/catstd-3.2.htx>`_ (version < 1.4).
 
     Consider passing an explicit ``unit_format`` parameter if the units
     in this file conform to another specification.
     """
 
     message_template = "Invalid unit string '{}'"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class W51(VOTableSpecWarning):
@@ -1092,7 +1058,7 @@ class W51(VOTableSpecWarning):
     """
 
     message_template = "Value '{}' is out of range for a {} integer field"
-    default_args = ("x", "n-bit")
+    default_args = ('x', 'n-bit')
 
 
 class W52(VOTableSpecWarning):
@@ -1101,11 +1067,9 @@ class W52(VOTableSpecWarning):
     not be present in files marked as an earlier version.
     """
 
-    message_template = (
-        "The BINARY2 format was introduced in VOTable 1.3, but "
-        "this file is declared as version '{}'"
-    )
-    default_args = ("1.2",)
+    message_template = ("The BINARY2 format was introduced in VOTable 1.3, but "
+                        "this file is declared as version '{}'")
+    default_args = ('1.2',)
 
 
 class W53(VOTableSpecWarning):
@@ -1113,7 +1077,7 @@ class W53(VOTableSpecWarning):
     The VOTABLE element must contain at least one RESOURCE element.
     """
 
-    message_template = "VOTABLE element must contain at least one RESOURCE element."
+    message_template = ("VOTABLE element must contain at least one RESOURCE element.")
     default_args = ()
 
 
@@ -1125,132 +1089,25 @@ class W54(VOTableSpecWarning):
 
     message_template = (
         "The TIMESYS element was introduced in VOTable 1.4, but "
-        "this file is declared as version '{}'"
-    )
-    default_args = ("1.3",)
+        "this file is declared as version '{}'")
+    default_args = ('1.3',)
 
 
 class W55(VOTableSpecWarning):
     """
     When non-ASCII characters are detected when reading
-    a value for a FIELD with ``datatype="char"`` in a file older than
-    VOTable 1.6, we can issue this warning.
+    a TABLEDATA value for a FIELD with ``datatype="char"``, we
+    can issue this warning.
     """
 
     message_template = (
-        'FIELD ({}) has datatype="char" but contains non-ASCII value ({})'
-    )
-    default_args = ("", "")
-
-
-class W56(VOTableSpecWarning):
-    """
-    The column fields as defined using ``FIELD`` elements do not match
-    those in the headers of the embedded PARQUET file.  If ``verify`` is not
-    ``'exception'``, the embedded PARQUET file will take precedence.
-    """
-
-    message_template = (
-        "The fields defined in the VOTable do not match those in the "
-        "embedded PARQUET file"
-    )
-
-
-class W57(VOTableSpecWarning):
-    """
-    The ``refposition`` attribute on the ``COOSYS`` element is only allowed on
-    VOTABLE versions 1.5 and greater.
-    favor of a reference to the Space-Time Coordinate (STC) data
-    model (see `utype
-    <http://www.ivoa.net/documents/VOTable/20091130/REC-VOTable-1.2.html#sec:utype>`__
-    and the IVOA note `referencing STC in VOTable
-    <http://ivoa.net/Documents/latest/VOTableSTC.html>`__.
-    """
-
-    message_template = "refposition only allowed on VOTABLE v1.5 and greater"
-
-
-class W58(VOTableSpecWarning):
-    """
-    The value of an attribute declared as ``xs:token`` in the VOTable
-    schema, such as ``name``, may not be read back as it was written.
-
-    VOTable states that the blanks and spaces in such an attribute are not
-    meaningful: no leading or trailing space, and no two spaces in a row.
-    The underlying XML Schema type also excludes tabs, line feeds, and
-    carriage returns.  A value carrying any of this is not rejected and the
-    document still validates, but readers differ over whether they remove
-    it, so the value is not portable.
-
-    **References**: `1.5
-    <https://www.ivoa.net/documents/VOTable/20250116/REC-VOTable-1.5.html#tth_sEc3.2>`__,
-    `XML Schema Part 2 <https://www.w3.org/TR/xmlschema-2/#token>`__,
-    `XML 1.0 section 3.3.3 <https://www.w3.org/TR/xml/#AVNormalize>`__
-    """
-
-    message_template = (
-        "{} attribute '{}' may not round trip: whitespace is not "
-        "significant in an xs:token attribute"
-    )
-    default_args = ("name", "x")
-
-
-class W59(VOTableSpecWarning):
-    """
-    The ``unicodeChar`` datatype is deprecated as of VOTable 1.6.
-    Use ``char`` (UTF-8 encoded) instead.
-    """
-
-    message_template = (
-        'FIELD ({}) has datatype="unicodeChar" which is deprecated in VOTable 1.6+; '
-        'use datatype="char" with UTF-8 encoding instead'
-    )
-    default_args = ("",)
-
-
-class W60(VOTableSpecWarning):
-    """
-    Binary data for a FIELD with ``datatype="char"`` is not valid UTF-8.
-    The invalid bytes are replaced with U+FFFD.
-    """
-
-    message_template = (
-        'FIELD ({}) has datatype="char" but contains bytes that are not valid '
-        "UTF-8 ({!r}); they have been replaced"
-    )
-    default_args = ("", b"")
-
-
-class W61(VOTableSpecWarning):
-    """
-    From VOTable 1.6, ``width`` on a ``char`` FIELD is the maximum number of
-    characters, and the column is sized to it. Longer values are truncated.
-    """
-
-    message_template = (
-        'FIELD ({}) has width="{}" but contains a longer value ({}); '
-        "it will be truncated"
-    )
-    default_args = ("", "", "")
-
-
-class W62(VOTableSpecWarning):
-    """
-    Characters outside the Unicode Basic Multilingual Plane are not allowed
-    in ``unicodeChar``. They are written as UTF-16 surrogate pairs anyway.
-    Use ``datatype="char"`` instead.
-    """
-
-    message_template = (
-        'FIELD ({}) has datatype="unicodeChar" but value ({}) contains '
-        "characters outside the Basic Multilingual Plane"
-    )
-    default_args = ("", "")
+        'FIELD ({}) has datatype="char" but contains non-ASCII '
+        'value ({})')
+    default_args = ('', '')
 
 
 class E01(VOWarning, ValueError):
-    """Invalid size specifier for a field.
-
+    """
     The size specifier for a ``char`` or ``unicode`` field must be
     only a number followed, optionally, by an asterisk.
     Multi-dimensional size specifiers are not supported for these
@@ -1269,24 +1126,24 @@ class E01(VOWarning, ValueError):
     """
 
     message_template = "Invalid size specifier '{}' for a {} field (in field '{}')"
-    default_args = ("x", "char/unicode", "y")
+    default_args = ('x', 'char/unicode', 'y')
 
 
 class E02(VOWarning, ValueError):
-    """Incorrect number of elements in array.
-
+    """
     The number of array elements in the data does not match that specified
     in the FIELD specifier.
     """
 
     message_template = (
-        "Incorrect number of elements in array. Expected multiple of {}, got {}"
-    )
-    default_args = ("x", "y")
+        "Incorrect number of elements in array. " +
+        "Expected multiple of {}, got {}")
+    default_args = ('x', 'y')
 
 
 class E03(VOWarning, ValueError):
-    """Complex numbers should be two values separated by whitespace.
+    """
+    Complex numbers should be two values separated by whitespace.
 
     **References**: `1.1
     <http://www.ivoa.net/documents/VOTable/20040811/REC-VOTable-1.1-20040811.html#sec:datatypes>`__,
@@ -1295,11 +1152,12 @@ class E03(VOWarning, ValueError):
     """
 
     message_template = "'{}' does not parse as a complex number"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class E04(VOWarning, ValueError):
-    """A ``bit`` array should be a string of '0's and '1's.
+    """
+    A ``bit`` array should be a string of '0's and '1's.
 
     **References**: `1.1
     <http://www.ivoa.net/documents/VOTable/20040811/REC-VOTable-1.1-20040811.html#sec:datatypes>`__,
@@ -1308,12 +1166,11 @@ class E04(VOWarning, ValueError):
     """
 
     message_template = "Invalid bit value '{}'"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class E05(VOWarning, ValueError):
-    r"""Invalid boolean value.
-
+    r"""
     A ``boolean`` value should be one of the following strings (case
     insensitive) in the ``TABLEDATA`` format::
 
@@ -1330,12 +1187,11 @@ class E05(VOWarning, ValueError):
     """
 
     message_template = "Invalid boolean value '{}'"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class E06(VOWarning, ValueError):
-    """Unknown datatype on a field.
-
+    """
     The supported datatypes are::
 
         double, float, bit, boolean, unsignedByte, short, int, long,
@@ -1364,8 +1220,7 @@ class E06(VOWarning, ValueError):
     """
 
     message_template = "Unknown datatype '{}' on field '{}'"
-    default_args = ("x", "y")
-
+    default_args = ('x', 'y')
 
 # E07: Deprecated
 
@@ -1382,7 +1237,7 @@ class E08(VOWarning, ValueError):
     """
 
     message_template = "type must be 'legal' or 'actual', but is '{}'"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class E09(VOWarning, ValueError):
@@ -1397,7 +1252,7 @@ class E09(VOWarning, ValueError):
     """
 
     message_template = "'{}' must have a value attribute"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class E10(VOWarning, ValueError):
@@ -1412,7 +1267,7 @@ class E10(VOWarning, ValueError):
     """
 
     message_template = "'datatype' attribute required on all '{}' elements"
-    default_args = ("FIELD",)
+    default_args = ('FIELD',)
 
 
 class E11(VOWarning, ValueError):
@@ -1434,7 +1289,7 @@ class E11(VOWarning, ValueError):
     """
 
     message_template = "precision '{}' is invalid"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class E12(VOWarning, ValueError):
@@ -1450,12 +1305,11 @@ class E12(VOWarning, ValueError):
     """
 
     message_template = "width must be a positive integer, got '{}'"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class E13(VOWarning, ValueError):
-    r"""Invalid arraysize attribute.
-
+    r"""
     From the VOTable 1.2 spec:
 
         A table cell can contain an array of a given primitive type,
@@ -1493,7 +1347,7 @@ class E13(VOWarning, ValueError):
     """
 
     message_template = "Invalid arraysize attribute '{}'"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class E14(VOWarning, ValueError):
@@ -1510,7 +1364,8 @@ class E14(VOWarning, ValueError):
 
 
 class E15(VOWarning, ValueError):
-    """All ``COOSYS`` elements must have an ``ID`` attribute.
+    """
+    All ``COOSYS`` elements must have an ``ID`` attribute.
 
     Note that the VOTable 1.1 specification says this attribute is
     optional, but its corresponding schema indicates it is required.
@@ -1522,9 +1377,9 @@ class E15(VOWarning, ValueError):
 
 
 class E16(VOTableSpecWarning):
-    """Incorrect ``system`` attribute on COOSYS element.
-
-    The ``system`` attribute must be one of the following::
+    """
+    The ``system`` attribute on the ``COOSYS`` element must be one of the
+    following::
 
       'eq_FK4', 'eq_FK5', 'ICRS', 'ecl_FK4', 'ecl_FK5', 'galactic',
       'supergalactic', 'xy', 'barycentric', 'geo_app'
@@ -1534,7 +1389,7 @@ class E16(VOTableSpecWarning):
     """
 
     message_template = "Invalid system attribute '{}'"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class E17(VOWarning, ValueError):
@@ -1562,7 +1417,7 @@ class E18(VOWarning, ValueError):
     """
 
     message_template = "type must be 'results' or 'meta', not '{}'"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class E19(VOWarning, ValueError):
@@ -1581,7 +1436,7 @@ class E20(VOTableSpecError):
     """
 
     message_template = "Data has more columns than are defined in the header ({})"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class E21(VOWarning, ValueError):
@@ -1591,7 +1446,7 @@ class E21(VOWarning, ValueError):
     """
 
     message_template = "Data has fewer columns ({}) than are defined in the header ({})"
-    default_args = ("x", "y")
+    default_args = ('x', 'y')
 
 
 class E22(VOWarning, ValueError):
@@ -1614,7 +1469,7 @@ class E23(VOTableSpecWarning):
     """
 
     message_template = "Invalid timeorigin attribute '{}'"
-    default_args = ("x",)
+    default_args = ('x',)
 
 
 class E24(VOWarning, ValueError):
@@ -1624,9 +1479,9 @@ class E24(VOWarning, ValueError):
     """
 
     message_template = (
-        'Attempt to write non-ASCII value ({}) to FIELD ({}) which has datatype="char"'
-    )
-    default_args = ("", "")
+        'Attempt to write non-ASCII value ({}) to FIELD ({}) which '
+        'has datatype="char"')
+    default_args = ('', '')
 
 
 class E25(VOTableSpecWarning):
@@ -1635,14 +1490,6 @@ class E25(VOTableSpecWarning):
     """
 
     message_template = "No FIELDs are defined; DATA section will be ignored."
-
-
-class E26(VOTableSpecError):
-    """
-    The mapping block can only be set in a type=meta RESOURCE.
-    """
-
-    message_template = "Mapping block can not be set in a RESOURCE with type=result"
 
 
 def _get_warning_and_exception_classes(prefix):
@@ -1664,27 +1511,28 @@ def _build_doc_string():
             out.write(f".. _{name}:\n\n")
             msg = f"{cls.__name__}: {cls.get_short_name()}"
             if not isinstance(msg, str):
-                msg = msg.decode("utf-8")
+                msg = msg.decode('utf-8')
             out.write(msg)
-            out.write("\n")
-            out.write("~" * len(msg))
-            out.write("\n\n")
+            out.write('\n')
+            out.write('~' * len(msg))
+            out.write('\n\n')
             doc = cls.__doc__
             if not isinstance(doc, str):
-                doc = doc.decode("utf-8")
+                doc = doc.decode('utf-8')
             out.write(dedent(doc))
-            out.write("\n\n")
+            out.write('\n\n')
 
         return out.getvalue()
 
-    warnings = generate_set("W")
-    exceptions = generate_set("E")
+    warnings = generate_set('W')
+    exceptions = generate_set('E')
 
-    return {"warnings": warnings, "exceptions": exceptions}
+    return {'warnings': warnings,
+            'exceptions': exceptions}
 
 
 if __doc__ is not None:
     __doc__ = __doc__.format(**_build_doc_string())
 
-__all__ += [x[0] for x in _get_warning_and_exception_classes("W")]
-__all__ += [x[0] for x in _get_warning_and_exception_classes("E")]
+__all__.extend([x[0] for x in _get_warning_and_exception_classes('W')])
+__all__.extend([x[0] for x in _get_warning_and_exception_classes('E')])

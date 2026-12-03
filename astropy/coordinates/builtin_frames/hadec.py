@@ -1,20 +1,15 @@
+# -*- coding: utf-8 -*-
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
 from astropy import units as u
-from astropy.coordinates import representation as r
-from astropy.coordinates.attributes import (
-    EarthLocationAttribute,
-    QuantityAttribute,
-    TimeAttribute,
-)
-from astropy.coordinates.baseframe import (
-    BaseCoordinateFrame,
-    RepresentationMapping,
-    base_doc,
-)
 from astropy.utils.decorators import format_doc
+from astropy.coordinates import representation as r
+from astropy.coordinates.baseframe import BaseCoordinateFrame, RepresentationMapping, base_doc
+from astropy.coordinates.attributes import (TimeAttribute,
+                                            QuantityAttribute,
+                                            EarthLocationAttribute)
 
-__all__ = ["HADec"]
+__all__ = ['HADec']
 
 
 doc_components = """
@@ -91,32 +86,20 @@ class HADec(BaseCoordinateFrame):
 
     frame_specific_representation_info = {
         r.SphericalRepresentation: [
-            RepresentationMapping("lon", "ha", u.hourangle),
-            RepresentationMapping("lat", "dec"),
+            RepresentationMapping('lon', 'ha', u.hourangle),
+            RepresentationMapping('lat', 'dec')
         ]
     }
 
     default_representation = r.SphericalRepresentation
     default_differential = r.SphericalCosLatDifferential
 
-    obstime = TimeAttribute(
-        default=None, doc="The reference time (e.g., time of observation)"
-    )
-    location = EarthLocationAttribute(
-        default=None, doc="The location on Earth of the observer"
-    )
-    pressure = QuantityAttribute(default=0, unit=u.hPa, doc="The atmospheric pressure")
-    temperature = QuantityAttribute(
-        default=0, unit=u.deg_C, doc="The ground-level temperature"
-    )
-    relative_humidity = QuantityAttribute(
-        default=0, unit=u.dimensionless_unscaled, doc="The relative humidity"
-    )
-    obswl = QuantityAttribute(
-        default=1 * u.micron,
-        unit=u.micron,
-        doc="The average wavelength of observations",
-    )
+    obstime = TimeAttribute(default=None)
+    location = EarthLocationAttribute(default=None)
+    pressure = QuantityAttribute(default=0, unit=u.hPa)
+    temperature = QuantityAttribute(default=0, unit=u.deg_C)
+    relative_humidity = QuantityAttribute(default=0, unit=u.dimensionless_unscaled)
+    obswl = QuantityAttribute(default=1*u.micron, unit=u.micron)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -125,11 +108,11 @@ class HADec(BaseCoordinateFrame):
 
     @staticmethod
     def _set_data_lon_wrap_angle(data):
-        if hasattr(data, "lon"):
-            data.lon.wrap_angle = 180.0 * u.deg
+        if hasattr(data, 'lon'):
+            data.lon.wrap_angle = 180. * u.deg
         return data
 
-    def represent_as(self, base, s="base", in_frame_units=False):
+    def represent_as(self, base, s='base', in_frame_units=False):
         """
         Ensure the wrap angle for any spherical
         representations.
@@ -139,4 +122,4 @@ class HADec(BaseCoordinateFrame):
         return data
 
 
-# self-transform defined in icrs_observed_transforms.py
+# self-transform defined in cirs_observed_transforms.py

@@ -1,19 +1,12 @@
+
 import numpy as np
 
 from .mle import design_matrix
 
 
-def lombscargle_chi2(  # ruff: ignore[PLR0917]
-    t,
-    y,
-    dy,
-    frequency,
-    normalization="standard",
-    fit_mean=True,
-    center_data=True,
-    nterms=1,
-):
-    """Lomb-Scargle Periodogram.
+def lombscargle_chi2(t, y, dy, frequency, normalization='standard',
+                     fit_mean=True, center_data=True, nterms=1):
+    """Lomb-Scargle Periodogram
 
     This implements a chi-squared-based periodogram, which is relatively slow
     but useful for validating the faster algorithms in the package.
@@ -21,22 +14,22 @@ def lombscargle_chi2(  # ruff: ignore[PLR0917]
     Parameters
     ----------
     t, y, dy : array-like
-        Times, values, and errors of the data points. These should be
-        broadcastable to the same shape. None should be `~astropy.units.Quantity`.
+        times, values, and errors of the data points. These should be
+        broadcastable to the same shape. None should be `~astropy.units.Quantity``.
     frequency : array-like
-        Frequencies (not angular frequencies) at which to calculate periodogram.
+        frequencies (not angular frequencies) at which to calculate periodogram
     normalization : str, optional
         Normalization to use for the periodogram.
         Options are 'standard', 'model', 'log', or 'psd'.
     fit_mean : bool, optional
-        If True, include a constant offset as part of the model at each
+        if True, include a constant offset as part of the model at each
         frequency. This can lead to more accurate results, especially in the
         case of incomplete phase coverage.
     center_data : bool, optional
-        If True, pre-center the data by subtracting the weighted mean
-        of the input data. This is especially important if ``fit_mean = False``.
+        if True, pre-center the data by subtracting the weighted mean
+        of the input data. This is especially important if ``fit_mean = False``
     nterms : int, optional
-        Number of Fourier terms in the fit.
+        Number of Fourier terms in the fit
 
     Returns
     -------
@@ -61,7 +54,7 @@ def lombscargle_chi2(  # ruff: ignore[PLR0917]
     if frequency.ndim != 1:
         raise ValueError("frequency should be one-dimensional")
 
-    w = dy**-2.0
+    w = dy ** -2.0
     w /= w.sum()
 
     # if fit_mean is true, centering the data now simplifies the math below.
@@ -80,13 +73,13 @@ def lombscargle_chi2(  # ruff: ignore[PLR0917]
 
     p = np.array([compute_power(f) for f in frequency])
 
-    if normalization == "psd":
+    if normalization == 'psd':
         p *= 0.5
-    elif normalization == "model":
-        p /= chi2_ref - p
-    elif normalization == "log":
+    elif normalization == 'model':
+        p /= (chi2_ref - p)
+    elif normalization == 'log':
         p = -np.log(1 - p / chi2_ref)
-    elif normalization == "standard":
+    elif normalization == 'standard':
         p /= chi2_ref
     else:
         raise ValueError(f"normalization='{normalization}' not recognized")

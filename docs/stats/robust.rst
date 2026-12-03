@@ -1,10 +1,5 @@
 .. _stats-robust:
 
-.. testsetup::
-
-    >>> import numpy as np
-    >>> np.random.seed(0)
-
 *****************************
 Robust Statistical Estimators
 *****************************
@@ -47,12 +42,12 @@ deviation of 0.2, but with outliers:
 
      >>> import numpy as np
      >>> import scipy.stats as stats
-     >>> rng = np.random.default_rng(0)
+     >>> np.random.seed(0)
      >>> x = np.arange(200)
      >>> y = np.zeros(200)
      >>> c = stats.bernoulli.rvs(0.35, size=x.shape)
-     >>> y += (rng.normal(0., 0.2, x.shape) +
-     ...       c * rng.normal(3.0, 5.0, x.shape))
+     >>> y += (np.random.normal(0., 0.2, x.shape) +
+     ...       c*np.random.normal(3.0, 5.0, x.shape))
 
 Now we can use :func:`~astropy.stats.sigma_clip` to perform sigma
 clipping on the data:
@@ -112,25 +107,9 @@ calculation:
 
      >>> from astropy.stats import sigma_clipped_stats
      >>> y.mean(), np.median(y), y.std()  # doctest: +FLOAT_CMP
-     (np.float64(0.7068938765410144), np.float64(0.013567387681385379), np.float64(3.599605215851649))
+     (0.86586417693378226, 0.03265864495523732, 3.2913811977676444)
      >>> sigma_clipped_stats(y, sigma=3, maxiters=10)  # doctest: +FLOAT_CMP
-     (np.float64(-0.0228473012826993), np.float64(-0.02356858871405204), np.float64(0.2079616996908159))
-
-
-:class:`~astropy.stats.SigmaClippedStats` is a
-convenience class that extends the functionality of
-:func:`~astropy.stats.sigma_clipped_stats`:
-
-.. doctest-requires:: scipy
-
-     >>> from astropy.stats import SigmaClippedStats
-     >>> stats = SigmaClippedStats(y, sigma=3, maxiters=10)
-     >>> stats.mean(), stats.median(), stats.std()  # doctest: +FLOAT_CMP
-     (np.float64(-0.0228473012826993), np.float64(-0.02356858871405204), np.float64(0.2079616996908159))
-     >>> stats.mode(), stats.var(), stats.mad_std()  # doctest: +FLOAT_CMP
-     (np.float64(-0.025011163576757534), np.float64(0.043248068538293126), np.float64(0.21277510956855722))
-     >>> stats.biweight_location(), stats.biweight_scale()  # doctest: +FLOAT_CMP
-     (np.float64(-0.0183718864859565), np.float64(0.21730062377965248))
+     (-0.0020337793767186197, -0.023632809025713953, 0.19514652532636906)
 
 :func:`~astropy.stats.sigma_clip` and
 :class:`~astropy.stats.SigmaClip` can be combined with other robust
@@ -145,22 +124,23 @@ statistics to provide improved outlier rejection as well.
     from astropy.stats import sigma_clip, mad_std
 
     # Generate fake data that has a mean of 0 and standard deviation of 0.2 with outliers
-    rng = np.random.default_rng(0)
+    np.random.seed(0)
     x = np.arange(200)
     y = np.zeros(200)
     c = stats.bernoulli.rvs(0.35, size=x.shape)
-    y += (rng.normal(0., 0.2, x.shape) +
-          c * rng.normal(3.0, 5.0, x.shape))
+    y += (np.random.normal(0., 0.2, x.shape) +
+          c*np.random.normal(3.0, 5.0, x.shape))
 
     filtered_data = sigma_clip(y, sigma=3, maxiters=1, stdfunc=mad_std)
 
     # plot the original and rejected data
-    fig, ax = plt.subplots(figsize=(8, 5))
-    ax.plot(x, y, '+', color='#1f77b4', label="original data")
-    ax.plot(x[filtered_data.mask], y[filtered_data.mask], 'x',
+    plt.figure(figsize=(8,5))
+    plt.plot(x, y, '+', color='#1f77b4', label="original data")
+    plt.plot(x[filtered_data.mask], y[filtered_data.mask], 'x',
              color='#d62728', label="rejected data")
-    ax.set(xlabel='x', ylabel='y')
-    ax.legend(loc=2, numpoints=1)
+    plt.xlabel('x')
+    plt.ylabel('y')
+    plt.legend(loc=2, numpoints=1)
 
 .. automodapi:: astropy.stats.sigma_clipping
 

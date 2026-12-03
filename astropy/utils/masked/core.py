@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 """
 Built-in mask mixin class.
@@ -15,31 +16,20 @@ The `Masked` class itself provides a base ``mask`` property,
 which can also be overridden if needed.
 
 """
-
-import abc
 import builtins
-import importlib
 
 import numpy as np
 
-from astropy.utils.compat import NUMPY_LT_2_5
+from astropy.utils.shapes import NDArrayShapeMethods
 from astropy.utils.data_info import ParentDtypeInfo
-from astropy.utils.shapes import NDArrayShapeMethods, ShapedLikeNDArray
 
-from .function_helpers import (
-    APPLY_TO_BOTH_FUNCTIONS,
-    DISPATCHED_FUNCTIONS,
-    MASKED_SAFE_FUNCTIONS,
-    UNSUPPORTED_FUNCTIONS,
-)
+from .function_helpers import (MASKED_SAFE_FUNCTIONS,
+                               APPLY_TO_BOTH_FUNCTIONS,
+                               DISPATCHED_FUNCTIONS,
+                               UNSUPPORTED_FUNCTIONS)
 
-__all__ = [
-    "MaskableShapedLikeNDArray",
-    "Masked",
-    "MaskedNDArray",
-    "combine_masks",
-    "get_data_and_mask",
-]
+
+__all__ = ['Masked', 'MaskedNDArray']
 
 
 get__doc__ = """Masked version of {0.__name__}.
@@ -47,102 +37,6 @@ get__doc__ = """Masked version of {0.__name__}.
 Except for the ability to pass in a ``mask``, parameters are
 as for `{0.__module__}.{0.__name__}`.
 """.format
-
-
-def get_data_and_mask(array):
-    """Split possibly masked array into unmasked and mask.
-
-    Parameters
-    ----------
-    array : array-like
-        Possibly masked item, judged by whether it has a ``mask`` attribute
-        (but ignored when a possible ``masked`` attribute is `False`).
-        If so, checks for having an ``unmasked`` attribute (as expected for
-        instances of `~astropy.utils.masked.Masked`), or uses the ``_data``
-        attribute if the input is an instance of `~numpy.ma.MaskedArray`.
-
-    Returns
-    -------
-    unmasked, mask : array-like
-        If the input array had no mask, this will be ``array, None``.
-
-    Raises
-    ------
-    AttributeError
-        If ``array`` has a ``mask`` but not an ``unmasked`` attribute, and
-        is not an instance of `~numpy.ma.MaskedArray`.
-    ValueError
-        If ``array`` is ``np.ma.masked`` (since it has no data).
-
-    """
-    mask = getattr(array, "mask", None)
-    if mask is None or not getattr(array, "masked", True):
-        return array, None
-
-    try:
-        return array.unmasked, mask
-    except AttributeError as exc:
-        if not isinstance(array, np.ma.MaskedArray):
-            raise AttributeError(
-                f"'{type(array).__name__}' object has a 'mask' attribute but not an "
-                "'unmasked' attribute (and is not an np.ma.MaskedArray instance)."
-            ) from None
-
-    if array is np.ma.masked:
-        raise ValueError("cannot handle np.ma.masked.")
-
-    # We use the private _data attribute here since MaskedColumn
-    # overrides the normal ".data".
-    return array._data, mask
-
-
-def combine_masks(masks, *, out=None, where=True, copy=True):
-    """Combine masks, possibly storing it in some output.
-
-    Parameters
-    ----------
-    masks : tuple of array of bool or False or None
-        Input masks.  Any that are `None` or `False` are ignored.
-        Should broadcast to each other.  For structured dtype,
-        an element is considered masked if any of the fields is.
-    out : array, optional
-        Possible output array to hold the result.
-    where : array of bool, optional
-        Which elements of the output array to fill.
-    copy : bool optional
-        Whether to ensure a copy is made. Only relevant if just a
-        single input mask is not `None`, and ``out`` is not given.
-
-    Returns
-    -------
-    mask : array
-        Combined mask.
-    """
-    # Simplify masks, by removing empty ones and combining possible fields.
-    masks = [
-        m if m.dtype.names is None else (m != np.zeros((), dtype=m.dtype))
-        for m in masks
-        if m is not None and m is not False
-    ]
-    if not masks:
-        if out is None:
-            return False
-        else:
-            # Use copyto to deal with broadcasting with `where`.
-            np.copyto(out, False, where=where)
-            return out
-
-    if len(masks) == 1:
-        if out is None:
-            return masks[0].copy() if copy else masks[0]
-        else:
-            np.copyto(out, masks[0], where=where)
-            return out
-
-    result = np.logical_or(masks[0], masks[1], out=out, where=where)
-    for mask in masks[2:]:
-        result = np.logical_or(result, mask, out=out, where=where)
-    return result
 
 
 class Masked(NDArrayShapeMethods):
@@ -158,7 +52,6 @@ class Masked(NDArrayShapeMethods):
         a subclass of the type of ``data``.
     mask : array-like of bool, optional
         The initial mask to assign.  If not given, taken from the data.
-        If the data already has a mask, the masks are combined.
     copy : bool
         Whether the data and mask should be copied. Default: `False`.
 
@@ -217,17 +110,15 @@ class Masked(NDArrayShapeMethods):
     # Subclasses can override this in case the class does not work
     # with this signature, or to provide a faster implementation.
     @classmethod
-    def from_unmasked(cls, data, mask=None, copy=None):
+    def from_unmasked(cls, data, mask=None, copy=False):
         """Create an instance from unmasked data and a mask."""
         return cls(data, mask=mask, copy=copy)
 
     @classmethod
-    def _get_masked_instance(cls, data, mask=None, copy=None):
-        data, data_mask = get_data_and_mask(data)
+    def _get_masked_instance(cls, data, mask=None, copy=False):
+        data, data_mask = cls._get_data_and_mask(data)
         if mask is None:
             mask = False if data_mask is None else data_mask
-        elif data_mask is not None:
-            mask = mask | data_mask
 
         masked_cls = cls._get_masked_cls(data.__class__)
         return masked_cls.from_unmasked(data, mask, copy)
@@ -265,14 +156,58 @@ class Masked(NDArrayShapeMethods):
 
             # Create (and therefore register) new Masked subclass for the
             # given data_cls.
-            masked_cls = type(
-                "Masked" + data_cls.__name__,
-                (data_cls, base_cls),
-                {},
-                data_cls=data_cls,
-            )
+            masked_cls = type('Masked' + data_cls.__name__,
+                              (data_cls, base_cls), {}, data_cls=data_cls)
 
         return masked_cls
+
+    @classmethod
+    def _get_data_and_mask(cls, data, allow_ma_masked=False):
+        """Split data into unmasked and mask, if present.
+
+        Parameters
+        ----------
+        data : array-like
+            Possibly masked item, judged by whether it has a ``mask`` attribute.
+            If so, checks for being an instance of `~astropy.utils.masked.Masked`
+            or `~numpy.ma.MaskedArray`, and gets unmasked data appropriately.
+        allow_ma_masked : bool, optional
+            Whether or not to process `~numpy.ma.masked`, i.e., an item that
+            implies no data but the presence of a mask.
+
+        Returns
+        -------
+        unmasked, mask : array-like
+            Unmasked will be `None` for `~numpy.ma.masked`.
+
+        Raises
+        ------
+        ValueError
+            If `~numpy.ma.masked` is passed in and ``allow_ma_masked`` is not set.
+
+        """
+        mask = getattr(data, 'mask', None)
+        if mask is not None:
+            try:
+                data = data.unmasked
+            except AttributeError:
+                if not isinstance(data, np.ma.MaskedArray):
+                    raise
+                if data is np.ma.masked:
+                    if allow_ma_masked:
+                        data = None
+                    else:
+                        raise ValueError('cannot handle np.ma.masked here.') from None
+                else:
+                    data = data.data
+
+        return data, mask
+
+    @classmethod
+    def _get_data_and_masks(cls, *args):
+        data_masks = [cls._get_data_and_mask(arg) for arg in args]
+        return (tuple(data for data, _ in data_masks),
+                tuple(mask for _, mask in data_masks))
 
     def _get_mask(self):
         """The mask.
@@ -283,12 +218,9 @@ class Masked(NDArrayShapeMethods):
         return self._mask
 
     def _set_mask(self, mask, copy=False):
-        self_dtype = getattr(self, "dtype", None)
-        mask_dtype = (
-            np.ma.make_mask_descr(self_dtype)
-            if self_dtype and self_dtype.names
-            else np.dtype("?")
-        )
+        self_dtype = getattr(self, 'dtype', None)
+        mask_dtype = (np.ma.make_mask_descr(self_dtype)
+                      if self_dtype and self_dtype.names else np.dtype('?'))
         ma = np.asanyarray(mask, dtype=mask_dtype)
         if ma.shape != self.shape:
             # This will fail (correctly) if not broadcastable.
@@ -345,75 +277,17 @@ class Masked(NDArrayShapeMethods):
             data = getattr(self.unmasked, method)(*args, **kwargs)
             mask = getattr(self.mask, method)(*args, **kwargs)
 
-        result = self.from_unmasked(data, mask, copy=None)
-        if "info" in self.__dict__:
+        result = self.from_unmasked(data, mask, copy=False)
+        if 'info' in self.__dict__:
             result.info = self.info
 
         return result
 
     def __setitem__(self, item, value):
-        if value is np.ma.masked or value is np.ma.nomask:
-            mask = value is np.ma.masked
-        else:
-            unmasked, mask = get_data_and_mask(value)
-            self.unmasked[item] = unmasked
+        value, mask = self._get_data_and_mask(value, allow_ma_masked=True)
+        if value is not None:
+            self.unmasked[item] = value
         self.mask[item] = mask
-
-
-class MaskableShapedLikeNDArray(ShapedLikeNDArray):
-    """Like ShapedLikeNDArray, but for classes that can work with masked data.
-
-    Defines default unmasked property as well as a filled method, and inherits
-    private class methods that help deal with masked inputs.
-
-    Any class using this must provide a masked property, which tells whether
-    the underlying data are Masked, as well as a mask property, which
-    generally should provide a read-only copy of the underlying mask.
-
-    """
-
-    @property
-    @abc.abstractmethod
-    def masked(self):
-        """Whether or not the instance uses masked values."""
-
-    @property
-    @abc.abstractmethod
-    def mask(self):
-        """The mask."""
-
-    @property
-    def unmasked(self):
-        """Get an instance without the mask.
-
-        Note that while one gets a new instance, the underlying data will be shared.
-
-        See Also
-        --------
-        filled : get a copy of the underlying data, with masked values filled in.
-        """
-        return self._apply(lambda x: getattr(x, "unmasked", x))
-
-    def filled(self, fill_value):
-        """Get a copy of the underlying data, with masked values filled in.
-
-        Parameters
-        ----------
-        fill_value : object
-            Value to replace masked values with.
-
-        Returns
-        -------
-        filled : instance
-            Copy of ``self`` with masked items replaced by ``fill_value``.
-
-        See Also
-        --------
-        unmasked : get an instance without the mask.
-        """
-        unmasked = self.unmasked.copy()
-        unmasked[self.mask] = fill_value
-        return unmasked
 
 
 class MaskedInfoBase:
@@ -426,13 +300,11 @@ class MaskedInfoBase:
         # which stores the info attribute values.
         if bound:
             # Specify how to serialize this object depending on context.
-            self.serialize_method = {
-                "fits": "null_value",
-                "ecsv": "null_value",
-                "hdf5": "data_mask",
-                "parquet": "data_mask",
-                None: "null_value",
-            }
+            self.serialize_method = {'fits': 'null_value',
+                                     'ecsv': 'null_value',
+                                     'hdf5': 'data_mask',
+                                     'parquet': 'data_mask',
+                                     None: 'null_value'}
 
 
 class MaskedNDArrayInfo(MaskedInfoBase, ParentDtypeInfo):
@@ -447,12 +319,12 @@ class MaskedNDArrayInfo(MaskedInfoBase, ParentDtypeInfo):
     # a NULL value within the data itself.  If serialize_method is 'data_mask'
     # then the mask is explicitly written out as a separate column if there
     # are any masked values.  This is the same as for MaskedColumn.
-    attr_names = ParentDtypeInfo.attr_names | {"serialize_method"}
+    attr_names = ParentDtypeInfo.attr_names | {'serialize_method'}
 
     # When `serialize_method` is 'data_mask', and data and mask are being written
     # as separate columns, use column names <name> and <name>.mask (instead
     # of default encoding as <name>.data and <name>.mask).
-    _represent_as_dict_primary_data = "data"
+    _represent_as_dict_primary_data = 'data'
 
     def _represent_as_dict(self):
         out = super()._represent_as_dict()
@@ -463,22 +335,19 @@ class MaskedNDArrayInfo(MaskedInfoBase, ParentDtypeInfo):
         # 'data_mask', that means to serialize using an explicit mask column.
         method = self.serialize_method[self._serialize_context]
 
-        if method == "data_mask":
-            out["data"] = masked_array.unmasked
+        if method == 'data_mask':
+            out['data'] = masked_array.unmasked
 
             if np.any(masked_array.mask):
                 # Only if there are actually masked elements do we add the ``mask`` column
-                out["mask"] = masked_array.mask
+                out['mask'] = masked_array.mask
 
-        elif method == "null_value":
-            out["data"] = np.ma.MaskedArray(
-                masked_array.unmasked, mask=masked_array.mask
-            )
+        elif method == 'null_value':
+            out['data'] = np.ma.MaskedArray(masked_array.unmasked,
+                                            mask=masked_array.mask)
 
         else:
-            raise ValueError(
-                'serialize method must be either "data_mask" or "null_value"'
-            )
+            raise ValueError('serialize method must be either "data_mask" or "null_value"')
 
         return out
 
@@ -487,13 +356,12 @@ class MaskedNDArrayInfo(MaskedInfoBase, ParentDtypeInfo):
         # as input, which is less useful here.
         # The map can contain either a MaskedColumn or a Column and a mask.
         # Extract the mask for the former case.
-        map.setdefault("mask", getattr(map["data"], "mask", False))
+        map.setdefault('mask', getattr(map['data'], 'mask', False))
         return self._parent_cls.from_unmasked(**map)
 
 
 class MaskedArraySubclassInfo(MaskedInfoBase):
     """Mixin class to create a subclasses such as MaskedQuantityInfo."""
-
     # This is used below in __init_subclass__, which also inserts a
     # 'serialize_method' attribute in attr_names.
 
@@ -503,7 +371,8 @@ class MaskedArraySubclassInfo(MaskedInfoBase):
         # in astropy.table.serialize.__construct_mixin_classes.
         out = super()._represent_as_dict()
         data_cls = self._parent._data_cls
-        out.setdefault("__class__", data_cls.__module__ + "." + data_cls.__name__)
+        out.setdefault('__class__',
+                       data_cls.__module__ + '.' + data_cls.__name__)
         return out
 
 
@@ -514,9 +383,8 @@ def _comparison_method(op):
     Needed since for string dtypes the base operators bypass __array_ufunc__
     and hence return unmasked results.
     """
-
     def _compare(self, other):
-        other_data, other_mask = get_data_and_mask(other)
+        other_data, other_mask = self._get_data_and_mask(other)
         result = getattr(self.unmasked, op)(other_data)
         if result is NotImplemented:
             return NotImplemented
@@ -554,9 +422,9 @@ class MaskedIterator:
     def __iter__(self):
         return self
 
-    def __getitem__(self, index):
-        out = self._dataiter.__getitem__(index)
-        mask = self._maskiter.__getitem__(index)
+    def __getitem__(self, indx):
+        out = self._dataiter.__getitem__(indx)
+        mask = self._maskiter.__getitem__(indx)
         # For single elements, ndarray.flat.__getitem__ returns scalars; these
         # need a new view as a Masked array.
         if not isinstance(out, np.ndarray):
@@ -566,11 +434,9 @@ class MaskedIterator:
         return self._masked.from_unmasked(out, mask, copy=False)
 
     def __setitem__(self, index, value):
-        if value is np.ma.masked or value is np.ma.nomask:
-            mask = value is np.ma.masked
-        else:
-            unmasked, mask = get_data_and_mask(value)
-            self._dataiter[index] = unmasked
+        data, mask = self._masked._get_data_and_mask(value, allow_ma_masked=True)
+        if data is not None:
+            self._dataiter[index] = data
         self._maskiter[index] = mask
 
     def __next__(self):
@@ -602,8 +468,7 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
         super().__init_subclass__(cls, **kwargs)
         # For all subclasses we should set a default __new__ that passes on
         # arguments other than mask to the data class, and then sets the mask.
-        if "__new__" not in cls.__dict__:
-
+        if '__new__' not in cls.__dict__:
             def __new__(newcls, *args, mask=None, **kwargs):
                 """Get data class instance from arguments and then set mask."""
                 # Need to explicitly mention classes outside of class definition.
@@ -613,25 +478,19 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
                 elif self._mask is None:
                     self.mask = False
                 return self
-
             cls.__new__ = __new__
 
-        if "info" not in cls.__dict__ and hasattr(cls._data_cls, "info"):
+        if 'info' not in cls.__dict__ and hasattr(cls._data_cls, 'info'):
             data_info = cls._data_cls.info
-            attr_names = data_info.attr_names | {"serialize_method"}
-            # Ensure the new info class uses the class's module.
-            # Without this, the DataInfoMeta metaclass incorrectly sets
-            # __module__ to its own.
-            new_info = type(
-                cls.__name__ + "Info",
-                (MaskedArraySubclassInfo, data_info.__class__),
-                dict(attr_names=attr_names, __module__=cls.__module__),
-            )
+            attr_names = data_info.attr_names | {'serialize_method'}
+            new_info = type(cls.__name__+'Info',
+                            (MaskedArraySubclassInfo, data_info.__class__),
+                            dict(attr_names=attr_names))
             cls.info = new_info()
 
     # The two pieces typically overridden.
     @classmethod
-    def from_unmasked(cls, data, mask=None, copy=None):
+    def from_unmasked(cls, data, mask=None, copy=False):
         # Note: have to override since __new__ would use ndarray.__new__
         # which expects the shape as its first argument, not an array.
         data = np.array(data, subok=True, copy=copy)
@@ -679,49 +538,40 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
 
         Like `numpy.ndarray.view`, but always returning a masked array subclass.
         """
-        if type is None and (
-            isinstance(dtype, builtins.type) and issubclass(dtype, np.ndarray)
-        ):
+        if type is None and (isinstance(dtype, builtins.type)
+                             and issubclass(dtype, np.ndarray)):
             return super().view(self._get_masked_cls(dtype))
 
         if dtype is None:
             return super().view(self._get_masked_cls(type))
 
         dtype = np.dtype(dtype)
-        result = super().view(dtype, self._get_masked_cls(type))
-        # Mask should be viewed in all but simplest case.
-        if (
-            dtype.itemsize != self.dtype.itemsize
-            or dtype.names
-            or dtype.shape
-            or self.dtype.names
-            or self.dtype.shape
-        ):
-            try:
-                result.mask = self.mask.view(np.ma.make_mask_descr(dtype))
-            except Exception as exc:
-                raise NotImplementedError(
-                    f"{self.__class__} cannot be viewed with a dtype "
-                    "with a different number of fields or size."
-                ) from None
+        if not (dtype.itemsize == self.dtype.itemsize
+                and (dtype.names is None
+                     or len(dtype.names) == len(self.dtype.names))):
+            raise NotImplementedError(
+                f"{self.__class__} cannot be viewed with a dtype with a "
+                f"with a different number of fields or size.")
 
-        return result
+        return super().view(dtype, self._get_masked_cls(type))
 
     def __array_finalize__(self, obj):
         # If we're a new object or viewing an ndarray, nothing has to be done.
         if obj is None or obj.__class__ is np.ndarray:
             return
 
-        # Logically, this should come from ndarray and hence do nothing, but
-        # just in case someone creates a new mixin, we run it.
-        super().__array_finalize__(obj)
+        # Logically, this should come from ndarray and hence be None, but
+        # just in case someone creates a new mixin, we check.
+        super_array_finalize = super().__array_finalize__
+        if super_array_finalize:  # pragma: no cover
+            super_array_finalize(obj)
 
         if self._mask is None:
             # Got here after, e.g., a view of another masked class.
             # Get its mask, or initialize ours.
-            self._set_mask(getattr(obj, "_mask", False))
+            self._set_mask(getattr(obj, '_mask', False))
 
-        if "info" in obj.__dict__:
+        if 'info' in obj.__dict__:
             self.info = obj.info
 
     @property
@@ -745,46 +595,33 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
 
     @shape.setter
     def shape(self, shape):
-        return self._set_shape(shape)
-
-    def _set_shape(self, shape):
         old_shape = self.shape
-        if NUMPY_LT_2_5:
-            self._mask.shape = shape
-        else:
-            self._mask._set_shape(shape)
+        self._mask.shape = shape
         # Reshape array proper in try/except just in case some broadcasting
         # or so causes it to fail.
         try:
-            if NUMPY_LT_2_5:
-                super(MaskedNDArray, type(self)).shape.__set__(self, shape)
-            else:
-                super()._set_shape(shape)
+            super(MaskedNDArray, type(self)).shape.__set__(self, shape)
         except Exception as exc:
-            if NUMPY_LT_2_5:
-                self._mask.shape = old_shape
-            else:
-                self._mask._set_shape(old_shape)
+            self._mask.shape = old_shape
             # Given that the mask reshaping succeeded, the only logical
             # reason for an exception is something like a broadcast error in
             # in __array_finalize__, or a different memory ordering between
             # mask and data.  For those, give a more useful error message;
             # otherwise just raise the error.
-            if "could not broadcast" in exc.args[0]:
+            if 'could not broadcast' in exc.args[0]:
                 raise AttributeError(
-                    "Incompatible shape for in-place modification. "
-                    "Use `.reshape()` to make a copy with the desired "
-                    "shape."
-                ) from None
+                    'Incompatible shape for in-place modification. '
+                    'Use `.reshape()` to make a copy with the desired '
+                    'shape.') from None
             else:  # pragma: no cover
                 raise
 
-    _eq_simple = _comparison_method("__eq__")
-    _ne_simple = _comparison_method("__ne__")
-    __lt__ = _comparison_method("__lt__")
-    __le__ = _comparison_method("__le__")
-    __gt__ = _comparison_method("__gt__")
-    __ge__ = _comparison_method("__ge__")
+    _eq_simple = _comparison_method('__eq__')
+    _ne_simple = _comparison_method('__ne__')
+    __lt__ = _comparison_method('__lt__')
+    __le__ = _comparison_method('__le__')
+    __gt__ = _comparison_method('__gt__')
+    __ge__ = _comparison_method('__ge__')
 
     def __eq__(self, other):
         if not self.dtype.names:
@@ -793,9 +630,8 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
         # For structured arrays, we treat this as a reduction over the fields,
         # where masked fields are skipped and thus do not influence the result.
         other = np.asanyarray(other, dtype=self.dtype)
-        result = np.stack(
-            [self[field] == other[field] for field in self.dtype.names], axis=-1
-        )
+        result = np.stack([self[field] == other[field]
+                           for field in self.dtype.names], axis=-1)
         return result.all(axis=-1)
 
     def __ne__(self, other):
@@ -805,206 +641,162 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
         # For structured arrays, we treat this as a reduction over the fields,
         # where masked fields are skipped and thus do not influence the result.
         other = np.asanyarray(other, dtype=self.dtype)
-        result = np.stack(
-            [self[field] != other[field] for field in self.dtype.names], axis=-1
-        )
+        result = np.stack([self[field] != other[field]
+                           for field in self.dtype.names], axis=-1)
         return result.any(axis=-1)
 
-    @staticmethod
-    def _get_data_and_masks(arrays):
-        """Extracts the data and masks from the given arrays.
+    def _combine_masks(self, masks, out=None):
+        masks = [m for m in masks if m is not None and m is not False]
+        if not masks:
+            return False
+        if len(masks) == 1:
+            if out is None:
+                return masks[0].copy()
+            else:
+                np.copyto(out, masks[0])
+                return out
 
-        Parameters
-        ----------
-        arrays : iterable of array
-            An iterable of arrays, possibly masked.
-
-        Returns
-        -------
-        datas, masks: tuple of array
-            Extracted data and mask arrays. For any input array without
-            a mask, the corresponding entry in ``masks`` is `None`.
-        """
-        data_masks = [get_data_and_mask(array) for array in arrays]
-        return tuple(zip(*data_masks))
+        out = np.logical_or(masks[0], masks[1], out=out)
+        for mask in masks[2:]:
+            np.logical_or(out, mask, out=out)
+        return out
 
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
-        # Get inputs and there masks.
-        unmasked, masks = self._get_data_and_masks(inputs)
-
-        # Deal with possible outputs and their masks.
-        out = kwargs.get("out")
+        out = kwargs.pop('out', None)
+        out_unmasked = None
         out_mask = None
-        if out is None:
-            out_masks = [None] * ufunc.nout
-        else:
-            out_unmasked, out_masks = self._get_data_and_masks(out)
-            kwargs["out"] = out_unmasked
+        if out is not None:
+            out_unmasked, out_masks = self._get_data_and_masks(*out)
             for d, m in zip(out_unmasked, out_masks):
                 if m is None:
                     # TODO: allow writing to unmasked output if nothing is masked?
                     if d is not None:
-                        raise TypeError("cannot write to unmasked output")
+                        raise TypeError('cannot write to unmasked output')
                 elif out_mask is None:
                     out_mask = m
 
-        # TODO: where is only needed for __call__ and reduce;
-        # this is very fast, but still worth separating out?
-        where = kwargs.get("where", True)
-        if where is True:
-            where_unmasked = True
-            where_mask = None
-        else:
-            where_unmasked, where_mask = get_data_and_mask(where)
-            kwargs["where"] = where_unmasked
-
-        # First calculate the unmasked result. This will also verify kwargs.
-        # It will raise if the arguments do not know how to deal with each other.
-        result = getattr(ufunc, method)(*unmasked, **kwargs)
+        unmasked, masks = self._get_data_and_masks(*inputs)
 
         if ufunc.signature:
             # We're dealing with a gufunc. For now, only deal with
             # np.matmul and gufuncs for which the mask of any output always
             # depends on all core dimension values of all inputs.
+            # Also ignore axes keyword for now...
             # TODO: in principle, it should be possible to generate the mask
             # purely based on the signature.
+            if 'axes' in kwargs:
+                raise NotImplementedError("Masked does not yet support gufunc "
+                                          "calls with 'axes'.")
             if ufunc is np.matmul:
                 # np.matmul is tricky and its signature cannot be parsed by
-                # _parse_gufunc_signature.  But we can calculate the mask
-                # with matmul by using that nan will propagate correctly.
-                # We use float16 to minimize the memory requirements.
-                nan_masks = []
-                for a, m in zip(unmasked, masks):
-                    nan_mask = np.zeros(a.shape, dtype=np.float16)
-                    if m is not None:
-                        nan_mask[m] = np.nan
-                    nan_masks.append(nan_mask)
-                m_kwargs = {
-                    k: v for k, v in kwargs.items() if k not in ("out", "where")
-                }
-                t = ufunc(*nan_masks, **m_kwargs)
-                mask = np.isnan(t, out=out_mask)
+                # _parse_gufunc_signature.
+                unmasked = np.atleast_1d(*unmasked)
+                mask0, mask1 = masks
+                masks = []
+                is_mat1 = unmasked[1].ndim >= 2
+                if mask0 is not None:
+                    masks.append(
+                        np.logical_or.reduce(mask0, axis=-1, keepdims=is_mat1))
+
+                if mask1 is not None:
+                    masks.append(
+                        np.logical_or.reduce(mask1, axis=-2, keepdims=True)
+                        if is_mat1 else
+                        np.logical_or.reduce(mask1))
+
+                mask = self._combine_masks(masks, out=out_mask)
 
             else:
                 # Parse signature with private numpy function. Note it
                 # cannot handle spaces in tuples, so remove those.
-                in_sig, out_sig = np.lib._function_base_impl._parse_gufunc_signature(
-                    ufunc.signature.replace(" ", "")
-                )
-                axes = kwargs.get("axes")
-                if axes is None:
-                    # Maybe axis was given? (Note: ufunc will not take both.)
-                    axes = [kwargs.get("axis")] * ufunc.nargs
-                elif len(axes) < ufunc.nargs:
-                    # All outputs have no core dimensions, which means axes
-                    # is not needed, but add None's for the zip below.
-                    axes = axes + [None] * (ufunc.nargs - len(axes))  # not inplace!
-                keepdims = kwargs.get("keepdims", False)
+                in_sig, out_sig = np.lib.function_base._parse_gufunc_signature(
+                    ufunc.signature.replace(' ', ''))
+                axis = kwargs.get('axis', -1)
+                keepdims = kwargs.get('keepdims', False)
                 in_masks = []
-                for sig, mask, axis in zip(in_sig, masks, axes[: ufunc.nin]):
+                for sig, mask in zip(in_sig, masks):
                     if mask is not None:
                         if sig:
-                            if axis is None:
-                                axis = tuple(range(-1, -1 - len(sig), -1))
                             # Input has core dimensions.  Assume that if any
                             # value in those is masked, the output will be
                             # masked too (TODO: for multiple core dimensions
                             # this may be too strong).
                             mask = np.logical_or.reduce(
-                                mask, axis=axis, keepdims=keepdims
-                            )
+                                mask, axis=axis, keepdims=keepdims)
                         in_masks.append(mask)
 
-                if ufunc.nout == 1 and out_sig[0] == ():
-                    # Special-case where possible in-place is easy.
-                    mask = combine_masks(in_masks, out=out_mask, copy=False)
-                else:
-                    # Here, some masks may need expansion, so we forego in-place.
-                    mask = combine_masks(in_masks, copy=False)
-                    result_masks = []
-                    for os, omask, axis in zip(out_sig, out_masks, axes[ufunc.nin :]):
-                        if os:
-                            # Output has core dimensions.  Assume all those
-                            # get the same mask.
-                            if axis is None:
-                                axis = tuple(range(-1, -1 - len(os), -1))
-                            result_mask = np.expand_dims(mask, axis)
-                        else:
-                            result_mask = mask
-                        if omask is not None:
-                            omask[...] = result_mask
-                        result_masks.append(result_mask)
+                mask = self._combine_masks(in_masks)
+                result_masks = []
+                for os in out_sig:
+                    if os:
+                        # Output has core dimensions.  Assume all those
+                        # get the same mask.
+                        result_mask = np.expand_dims(mask, axis)
+                    else:
+                        result_mask = mask
+                    result_masks.append(result_mask)
 
-                    mask = result_masks if ufunc.nout > 1 else result_masks[0]
+                mask = result_masks if len(result_masks) > 1 else result_masks[0]
 
-        elif method == "__call__":
+        elif method == '__call__':
             # Regular ufunc call.
-            # Combine the masks from the input, possibly selecting elements.
-            mask = combine_masks(masks, out=out_mask, where=where_unmasked)
-            # If relevant, also mask output elements for which where was masked.
-            if where_mask is not None:
-                mask |= where_mask
-            if out_mask is not None:
-                # Check for any additional explicitly given outputs.
-                for m in out_masks[1:]:
-                    if m is not None and m is not out_mask:
-                        m[...] = mask
+            mask = self._combine_masks(masks, out=out_mask)
 
-        elif method == "outer":
-            # Must have two inputs and one output, so also only one output mask.
-            # Adjust masks as will be done for data.
-            m0, m1 = masks
-            if m0 is not None and m0.ndim > 0:
-                m0 = m0[(...,) + (np.newaxis,) * np.ndim(unmasked[1])]
-            mask = combine_masks((m0, m1), out=out_mask)
+        elif method == 'outer':
+            # Must have two arguments; adjust masks as will be done for data.
+            assert len(masks) == 2
+            masks = [(m if m is not None else False) for m in masks]
+            mask = np.logical_or.outer(masks[0], masks[1], out=out_mask)
 
-        elif method in {"reduce", "accumulate"}:
+        elif method in {'reduce', 'accumulate'}:
             # Reductions like np.add.reduce (sum).
-            # Treat any masked where as if the input element was masked.
-            mask = combine_masks((masks[0], where_mask), copy=False)
-            if mask is False and out_mask is not None:
-                if where_unmasked is True:
-                    out_mask[...] = False
-                else:
-                    # This is too complicated, just fall through to below.
-                    mask = np.broadcast_to(False, inputs[0].shape)
-
-            if mask is not False:
+            if masks[0] is not None:
                 # By default, we simply propagate masks, since for
                 # things like np.sum, it makes no sense to do otherwise.
                 # Individual methods need to override as needed.
-                if method == "reduce":
-                    axis = kwargs.get("axis")
-                    keepdims = kwargs.get("keepdims", False)
-                    mask = np.logical_or.reduce(
-                        mask,
-                        where=where_unmasked,
-                        axis=axis,
-                        keepdims=keepdims,
-                        out=out_mask,
-                    )
-                    if where_unmasked is not True:
-                        # Mask also whole rows in which no elements were selected;
-                        # those will have been left as unmasked above.
-                        mask |= ~np.logical_or.reduce(
-                            where_unmasked, axis=axis, keepdims=keepdims
-                        )
+                # TODO: take care of 'out' too?
+                if method == 'reduce':
+                    axis = kwargs.get('axis', None)
+                    keepdims = kwargs.get('keepdims', False)
+                    where = kwargs.get('where', True)
+                    mask = np.logical_or.reduce(masks[0], where=where,
+                                                axis=axis, keepdims=keepdims,
+                                                out=out_mask)
+                    if where is not True:
+                        # Mask also whole rows that were not selected by where,
+                        # so would have been left as unmasked above.
+                        mask |= np.logical_and.reduce(masks[0], where=where,
+                                                      axis=axis, keepdims=keepdims)
 
                 else:
                     # Accumulate
-                    axis = kwargs.get("axis", 0)
-                    mask = np.logical_or.accumulate(mask, axis=axis, out=out_mask)
+                    axis = kwargs.get('axis', 0)
+                    mask = np.logical_or.accumulate(masks[0], axis=axis,
+                                                    out=out_mask)
 
-        elif method in {"reduceat", "at"}:  # pragma: no cover
-            raise NotImplementedError(
-                "masked instances cannot yet deal with 'reduceat' or 'at'."
-            )
+            elif out is not None:
+                mask = False
+
+            else:  # pragma: no cover
+                # Can only get here if neither input nor output was masked, but
+                # perhaps axis or where was masked (in numpy < 1.21 this is
+                # possible).  We don't support this.
+                return NotImplemented
+
+        elif method in {'reduceat', 'at'}:  # pragma: no cover
+            # TODO: implement things like np.add.accumulate (used for cumsum).
+            raise NotImplementedError("masked instances cannot yet deal with "
+                                      "'reduceat' or 'at'.")
+
+        if out_unmasked is not None:
+            kwargs['out'] = out_unmasked
+        result = getattr(ufunc, method)(*unmasked, **kwargs)
 
         if result is None:  # pragma: no cover
             # This happens for the "at" method.
             return result
 
-        if out is not None and ufunc.nout == 1:
+        if out is not None and len(out) == 1:
             out = out[0]
         return self._masked_result(result, mask, out)
 
@@ -1039,8 +831,8 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
             except NotImplementedError:
                 return self._not_implemented_or_raise(function, types)
 
-            if dispatched_result is None:
-                return None
+            if not isinstance(dispatched_result, tuple):
+                return dispatched_result
 
             result, mask, out = dispatched_result
 
@@ -1062,11 +854,11 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
         # knows what to do with us, for which we should return NotImplemented.
         # But if there is ndarray (or a non-Masked subclass of it) around,
         # it quite likely coerces, so we should just break.
-        if any(issubclass(t, np.ndarray) and not issubclass(t, Masked) for t in types):
-            raise TypeError(
-                f"the MaskedNDArray implementation cannot handle {function} "
-                "with the given arguments."
-            ) from None
+        if any(issubclass(t, np.ndarray) and not issubclass(t, Masked)
+               for t in types):
+            raise TypeError("the MaskedNDArray implementation cannot handle {} "
+                            "with the given arguments."
+                            .format(function)) from None
         else:
             return NotImplemented
 
@@ -1076,10 +868,8 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
                 out = (None,) * len(result)
             if not isinstance(mask, (list, tuple)):
                 mask = (mask,) * len(result)
-            return tuple(
-                self._masked_result(result_, mask_, out_)
-                for (result_, mask_, out_) in zip(result, mask, out)
-            )
+            return tuple(self._masked_result(result_, mask_, out_)
+                         for (result_, mask_, out_) in zip(result, mask, out))
 
         if out is None:
             # Note that we cannot count on result being the same class as
@@ -1090,20 +880,11 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
 
         # TODO: remove this sanity check once test cases are more complete.
         assert isinstance(out, Masked)
-        # For inplace, the mask will have been set already.
+        # If we have an output, the result was written in-place, so we should
+        # also write the mask in-place (if not done already in the code).
+        if out._mask is not mask:
+            out._mask[...] = mask
         return out
-
-    def __array_wrap__(self, obj, context=None, return_scalar=False):
-        if context is None:
-            # Functions like np.ediff1d call __array_wrap__ to turn the array
-            # into self's subclass.
-            return self.from_unmasked(*get_data_and_mask(obj))
-
-        raise NotImplementedError(
-            "__array_wrap__ should not be used with a context any more since all use "
-            "should go through array_function. Please raise an issue on "
-            "https://github.com/astropy/astropy"
-        )
 
     # Below are ndarray methods that need to be overridden as masked elements
     # need to be skipped and/or an initial value needs to be set.
@@ -1115,10 +896,10 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
         which can be determined using ``initial_func``.
 
         """
-        if "where" not in kwargs:
-            kwargs["where"] = ~self.mask
-        if initial_func is not None and "initial" not in kwargs:
-            kwargs["initial"] = initial_func(self.unmasked)
+        if 'where' not in kwargs:
+            kwargs['where'] = ~self.mask
+        if initial_func is not None and 'initial' not in kwargs:
+            kwargs['initial'] = initial_func(self.unmasked)
         return kwargs
 
     def trace(self, offset=0, axis1=0, axis2=1, dtype=None, out=None):
@@ -1128,19 +909,12 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
         return diagonal.sum(-1, dtype=dtype, out=out)
 
     def min(self, axis=None, out=None, **kwargs):
-        return super().min(
-            axis=axis, out=out, **self._reduce_defaults(kwargs, np.nanmax)
-        )
+        return super().min(axis=axis, out=out,
+                           **self._reduce_defaults(kwargs, np.nanmax))
 
     def max(self, axis=None, out=None, **kwargs):
-        return super().max(
-            axis=axis, out=out, **self._reduce_defaults(kwargs, np.nanmin)
-        )
-
-    def ptp(self, axis=None, out=None, **kwargs):
-        result = self.max(axis=axis, out=out, **kwargs)
-        result -= self.min(axis=axis, **kwargs)
-        return result
+        return super().max(axis=axis, out=out,
+                           **self._reduce_defaults(kwargs, np.nanmin))
 
     def nonzero(self):
         unmasked_nonzero = self.unmasked.nonzero()
@@ -1148,31 +922,31 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
             not_masked = ~self.mask[unmasked_nonzero]
             return tuple(u[not_masked] for u in unmasked_nonzero)
         else:
-            return unmasked_nonzero if not self.mask else np.nonzero([0])
+            return unmasked_nonzero if not self.mask else np.nonzero(0)
 
     def compress(self, condition, axis=None, out=None):
         if out is not None:
-            raise NotImplementedError("cannot yet give output")
-        return self._apply("compress", condition, axis=axis)
+            raise NotImplementedError('cannot yet give output')
+        return self._apply('compress', condition, axis=axis)
 
     def repeat(self, repeats, axis=None):
-        return self._apply("repeat", repeats, axis=axis)
+        return self._apply('repeat', repeats, axis=axis)
 
-    def choose(self, choices, out=None, mode="raise"):
+    def choose(self, choices, out=None, mode='raise'):
         # Let __array_function__ take care since choices can be masked too.
         return np.choose(self, choices, out=out, mode=mode)
 
-    def argmin(self, axis=None, out=None, *, keepdims=False):
-        # TODO: should this return a masked integer array, with masks
+    def argmin(self, axis=None, out=None):
+        # Todo: should this return a masked integer array, with masks
         # if all elements were masked?
         at_min = self == self.min(axis=axis, keepdims=True)
-        return at_min.filled(False).argmax(axis=axis, out=out, keepdims=keepdims)
+        return at_min.filled(False).argmax(axis=axis, out=out)
 
-    def argmax(self, axis=None, out=None, *, keepdims=False):
+    def argmax(self, axis=None, out=None):
         at_max = self == self.max(axis=axis, keepdims=True)
-        return at_max.filled(False).argmax(axis=axis, out=out, keepdims=keepdims)
+        return at_max.filled(False).argmax(axis=axis, out=out)
 
-    def argsort(self, axis=-1, kind=None, order=None, *, stable=None):
+    def argsort(self, axis=-1, kind=None, order=None):
         """Returns the indices that would sort an array.
 
         Perform an indirect sort along the given axis on both the array
@@ -1183,16 +957,13 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
         axis : int or None, optional
             Axis along which to sort.  The default is -1 (the last axis).
             If None, the flattened array is used.
-        kind : str or None, optional
-            The kind of sort.  Ignored; present only to allow subclasses to
-            work.
-        order : str or list of str, optional
+        kind : str or None, ignored.
+            The kind of sort.  Present only to allow subclasses to work.
+        order : str or list of str.
             For an array with fields defined, the fields to compare first,
             second, etc.  A single field can be specified as a string, and not
             all fields need be specified, but unspecified fields will still be
             used, in dtype order, to break ties.
-        stable : bool or None, optional, keyword-only
-            Sort stability. Ignored; present only to allow subclasses to work.
 
         Returns
         -------
@@ -1213,37 +984,29 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
             if order is None:
                 order = self.dtype.names
             else:
-                order = np._core._internal._newnames(self.dtype, order)
+                order = np.core._internal._newnames(self.dtype, order)
 
             keys = tuple(data[name] for name in order[::-1])
 
         elif order is not None:
-            raise ValueError("Cannot specify order when the array has no fields.")
+            raise ValueError('Cannot specify order when the array has no fields.')
 
         else:
             keys = (data,)
 
         return np.lexsort(keys, axis=axis)
 
-    def sort(self, axis=-1, kind=None, order=None, *, stable=False):
-        """Sort an array in-place. Refer to `numpy.sort` for full documentation.
-
-        Notes
-        -----
-        Masked items will be sorted to the end. The implementation
-        is via `numpy.lexsort` and thus ignores the ``kind`` and ``stable`` arguments;
-        they are present only so that subclasses can pass them on.
-        """
+    def sort(self, axis=-1, kind=None, order=None):
+        """Sort an array in-place. Refer to `numpy.sort` for full documentation."""
         # TODO: probably possible to do this faster than going through argsort!
-        argsort_kwargs = dict(kind=kind, order=order, stable=stable)
-        indices = self.argsort(axis, **argsort_kwargs)
+        indices = self.argsort(axis, kind=kind, order=order)
         self[:] = np.take_along_axis(self, indices, axis=axis)
 
-    def argpartition(self, kth, axis=-1, kind="introselect", order=None):
+    def argpartition(self, kth, axis=-1, kind='introselect', order=None):
         # TODO: should be possible to do this faster than with a full argsort!
         return self.argsort(axis=axis, order=order)
 
-    def partition(self, kth, axis=-1, kind="introselect", order=None):
+    def partition(self, kth, axis=-1, kind='introselect', order=None):
         # TODO: should be possible to do this faster than with a full argsort!
         return self.sort(axis=axis, order=None)
 
@@ -1266,8 +1029,8 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
         are ignored for clipping.  The mask of the input array is propagated.
         """
         # TODO: implement this at the ufunc level.
-        dmin, mmin = get_data_and_mask(min)
-        dmax, mmax = get_data_and_mask(max)
+        dmin, mmin = self._get_data_and_mask(min)
+        dmax, mmax = self._get_data_and_mask(max)
         if mmin is None and mmax is None:
             # Fast path for unmasked max, min.
             return super().clip(min, max, out=out, **kwargs)
@@ -1280,68 +1043,50 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
             np.minimum(out, dmax, out=out, where=True if mmax is None else ~mmax)
         return masked_out
 
-    def mean(self, axis=None, dtype=None, out=None, keepdims=False, *, where=True):
+    def mean(self, axis=None, dtype=None, out=None, keepdims=False):
         # Implementation based on that in numpy/core/_methods.py
         # Cast bool, unsigned int, and int to float64 by default,
         # and do float16 at higher precision.
         is_float16_result = False
         if dtype is None:
             if issubclass(self.dtype.type, (np.integer, np.bool_)):
-                dtype = np.dtype("f8")
+                dtype = np.dtype('f8')
             elif issubclass(self.dtype.type, np.float16):
-                dtype = np.dtype("f4")
+                dtype = np.dtype('f4')
                 is_float16_result = out is None
 
-        where = ~self.mask & where
-
-        result = self.sum(
-            axis=axis, dtype=dtype, out=out, keepdims=keepdims, where=where
-        )
-        n = np.add.reduce(where, axis=axis, keepdims=keepdims)
-
-        # catch the case when an axis is fully masked to prevent div by zero:
-        neq0 = n == 0
-        n += neq0
+        result = self.sum(axis=axis, dtype=dtype, out=out,
+                          keepdims=keepdims, where=~self.mask)
+        n = np.add.reduce(~self.mask, axis=axis, keepdims=keepdims)
         result /= n
-
-        # correct fully-masked slice results to what is expected for 0/0 division
-        result.unmasked[neq0] = np.nan
-
         if is_float16_result:
             result = result.astype(self.dtype)
         return result
 
-    def var(
-        self, axis=None, dtype=None, out=None, ddof=0, keepdims=False, *, where=True
-    ):
-        where_final = ~self.mask & where
-
+    def var(self, axis=None, dtype=None, out=None, ddof=0, keepdims=False):
         # Simplified implementation based on that in numpy/core/_methods.py
-        n = np.add.reduce(where_final, axis=axis, keepdims=keepdims)[...]
+        n = np.add.reduce(~self.mask, axis=axis, keepdims=keepdims)[...]
 
         # Cast bool, unsigned int, and int to float64 by default.
-        if dtype is None and issubclass(self.dtype.type, (np.integer, np.bool_)):
-            dtype = np.dtype("f8")
-        mean = self.mean(axis=axis, dtype=dtype, keepdims=True, where=where)
+        if dtype is None and issubclass(self.dtype.type,
+                                        (np.integer, np.bool_)):
+            dtype = np.dtype('f8')
+        mean = self.mean(axis=axis, dtype=dtype, keepdims=True)
 
         x = self - mean
         x *= x.conjugate()  # Conjugate just returns x if not complex.
 
-        result = x.sum(
-            axis=axis, dtype=dtype, out=out, keepdims=keepdims, where=where_final
-        )
+        result = x.sum(axis=axis, dtype=dtype, out=out,
+                       keepdims=keepdims, where=~x.mask)
         n -= ddof
         n = np.maximum(n, 0, out=n)
         result /= n
-        result._mask |= n == 0
+        result._mask |= (n == 0)
         return result
 
-    def std(
-        self, axis=None, dtype=None, out=None, ddof=0, keepdims=False, *, where=True
-    ):
-        result = self.var(
-            axis=axis, dtype=dtype, out=out, ddof=ddof, keepdims=keepdims, where=where
-        )
+    def std(self, axis=None, dtype=None, out=None, ddof=0, keepdims=False):
+        result = self.var(axis=axis, dtype=dtype, out=out, ddof=ddof,
+                          keepdims=keepdims)
         return np.sqrt(result, out=result)
 
     def __bool__(self):
@@ -1349,15 +1094,13 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
         result = super().__bool__()
         return result and not self.mask
 
-    def any(self, axis=None, out=None, keepdims=False, *, where=True):
-        return np.logical_or.reduce(
-            self, axis=axis, out=out, keepdims=keepdims, where=~self.mask & where
-        )
+    def any(self, axis=None, out=None, keepdims=False):
+        return np.logical_or.reduce(self, axis=axis, out=out,
+                                    keepdims=keepdims, where=~self.mask)
 
-    def all(self, axis=None, out=None, keepdims=False, *, where=True):
-        return np.logical_and.reduce(
-            self, axis=axis, out=out, keepdims=keepdims, where=~self.mask & where
-        )
+    def all(self, axis=None, out=None, keepdims=False):
+        return np.logical_and.reduce(self, axis=axis, out=out,
+                                     keepdims=keepdims, where=~self.mask)
 
     # Following overrides needed since somehow the ndarray implementation
     # does not actually call these.
@@ -1371,30 +1114,13 @@ class MaskedNDArray(Masked, np.ndarray, base_cls=np.ndarray, data_cls=np.ndarray
         string = super().__format__(format_spec)
         if self.shape == () and self.mask:
             n = min(3, max(1, len(string)))
-            return " " * (len(string) - n) + "\u2014" * n
+            return ' ' * (len(string)-n) + '\u2014' * n
         else:
             return string
-
-    def __hash__(self):
-        # Try to be somewhat like a numpy array scalar if possible.
-        if self.ndim == 0 and not self.mask:
-            return hash(self.unmasked[()])
-
-        # Will raise regular ndarray error.
-        return hash((self.unmasked, self.mask))
-
-
-class MaskedRecarrayInfo(MaskedNDArrayInfo):
-    # Ensure that we output a plain MaskedArray, not a masked_recarray.
-    def _represent_as_dict(self):
-        masked_ndarray = self._parent.view(np.ndarray)
-        return masked_ndarray.info._represent_as_dict()
 
 
 class MaskedRecarray(np.recarray, MaskedNDArray, data_cls=np.recarray):
     # Explicit definition since we need to override some methods.
-
-    info = MaskedRecarrayInfo()
 
     def __array_finalize__(self, obj):
         # recarray.__array_finalize__ does not do super, so we do it
@@ -1409,7 +1135,8 @@ class MaskedRecarray(np.recarray, MaskedNDArray, data_cls=np.recarray):
             if offset == info[1] and dtype == info[0]:
                 return self[field]
 
-        raise NotImplementedError("can only get existing field from structured dtype.")
+        raise NotImplementedError('can only get existing field from '
+                                  'structured dtype.')
 
     def setfield(self, val, dtype, offset=0):
         for field, info in self.dtype.fields.items():
@@ -1417,47 +1144,5 @@ class MaskedRecarray(np.recarray, MaskedNDArray, data_cls=np.recarray):
                 self[field] = val
                 return
 
-        raise NotImplementedError("can only set existing field from structured dtype.")
-
-    def __repr__(self):
-        cls_name = type(self).__name__
-        out = super().__repr__().splitlines()
-        prefix, _, rest = out[0].partition("(")
-        out0 = cls_name + "(" + rest
-        extra_space = (len(cls_name) - len(prefix)) * " "
-        return "\n".join([out0] + [extra_space + o for o in out[1:]])
-
-
-def __getattr__(key):
-    """Make commonly used Masked subclasses and their info classes importable for ASDF support.
-
-    Registered types associated with ASDF converters must be importable by
-    their fully qualified name. Masked classes are dynamically created and have
-    apparent names like ``astropy.utils.masked.core.MaskedQuantity`` although
-    they aren't actually attributes of this module. Customize module attribute
-    lookup so that certain commonly used Masked classes are importable. The same
-    is done for their dynamically created info classes.
-
-    See:
-    - https://asdf.readthedocs.io/en/latest/asdf/extending/converters.html#entry-point-performance-considerations
-    - https://github.com/astropy/asdf-astropy/pull/253
-    """
-    if key.startswith(Masked.__name__):
-        # TODO: avoid using a private attribute from table.
-        # Can we make this more beautiful?
-        from astropy.table.serialize import __construct_mixin_classes
-
-        base_class_name = key[len(Masked.__name__) :]
-        for base_class_qualname in __construct_mixin_classes:
-            module, _, name = base_class_qualname.rpartition(".")
-            is_info = name + "Info" == base_class_name
-            if name == base_class_name or is_info:
-                base_class = getattr(importlib.import_module(module), name)
-                # Try creating the masked class
-                masked_class = Masked(base_class)
-                # But only return it if it is a standard one, not one
-                # where we just used the ndarray fallback.
-                if base_class in Masked._masked_classes:
-                    return masked_class.info.__class__ if is_info else masked_class
-
-    raise AttributeError(f"module '{__name__}' has no attribute '{key}'")
+        raise NotImplementedError('can only set existing field from '
+                                  'structured dtype.')

@@ -1,131 +1,197 @@
-.. Hide the left hand sidebar on the home page because it's empty
-
-.. raw:: html
-
-    <style>
-
-    .bd-sidebar-secondary {
-      display: none;
-    }
-
-    .bd-header label.secondary-toggle {
-      display: none;
-    }
-    </style>
+.. Astropy documentation index file, created by
+   sphinx-quickstart on Tue Jul 26 02:59:34 2011.
+   You can adapt this file completely to your liking, but it should at least
+   contain the root `toctree` directive.
 
 :tocdepth: 3
 
-.. _astropy-docs-index:
+.. the "raw" directive below is used to hide the title in favor of just the logo being visible
+.. raw:: html
 
-#################################################
-astropy: A Community Python Library for Astronomy
-#################################################
+    <style media="screen" type="text/css">
+      h1 { display:none; }
+    </style>
 
-**Version**: |release| - :ref:`whatsnew-9.0`
+#####################
+Astropy Documentation
+#####################
 
-**Useful links**:
-:ref:`Installation <installing-astropy>` |
-`Issues & Ideas <https://github.com/astropy/astropy/issues>`__ |
-:ref:`astropy-org-help` |
-:ref:`astropy-org-contribute` |
-:ref:`astropy-org-about`
+.. |logo_svg| image:: _static/astropy_banner.svg
+
+.. |logo_png| image:: _static/astropy_banner_96.png
+
+.. raw:: html
+
+   <img src="_static/astropy_banner.svg" onerror="this.src='_static/astropy_banner_96.png'; this.onerror=null;" width="485"/>
+
+.. only:: latex
+
+    .. image:: _static/astropy_logo.pdf
 
 The ``astropy`` package contains key functionality and common tools needed for
 performing astronomy and astrophysics with Python.  It is at the core of the
-:ref:`Astropy Project <astropy-org-about>`, which aims to enable
-the community to develop a robust ecosystem of :ref:`astropy-org-affiliated`
+`Astropy Project <http://www.astropy.org/about.html>`_, which aims to enable
+the community to develop a robust ecosystem of `affiliated packages`_
 covering a broad range of needs for astronomical research, data
 processing, and data analysis.
 
-.. Important:: If you use Astropy for work presented in a publication
-   or talk please help the project via proper
-   :ref:`astropy-org-acknowledge`.  This also applies to use of
-   software or :ref:`astropy-org-affiliated` that depend on the astropy core
-   package.
+.. Important:: If you use Astropy for work presented in a publication or talk
+   please help the project via proper `citation or acknowledgement
+   <https://www.astropy.org/acknowledging.html>`_.  This also applies to use of
+   software or `affiliated packages`_ that depend on the astropy
+   core package.
+
+.. _getting-started:
+
+***************
+Getting Started
+***************
 
 .. toctree::
    :maxdepth: 1
-   :hidden:
 
-   index_getting_started
-   index_user_docs
-   index_dev
-   index_project_details
+   install
+   whatsnew/5.1
+   importing_astropy
+   Example Gallery <generated/examples/index>
+   Tutorials <https://learn.astropy.org/>
+   Get Help <http://www.astropy.org/help.html>
+   Contribute and Report Problems <http://www.astropy.org/contribute.html>
+   About the Astropy Project <http://www.astropy.org/about.html>
 
-.. grid:: 2
-    :gutter: 2
+.. _user-docs:
 
-    .. grid-item-card:: Getting Started
-        :link: index_getting_started
-        :link-type: doc
-        :text-align: center
+******************
+User Documentation
+******************
 
-        :material-outlined:`directions_run;8em;sd-text-secondary`
+Data structures and transformations
+-----------------------------------
 
-        New to Astropy? Check out the getting started guides. They contain an
-        introduction to astropy's main concepts and links to additional tutorials.
+.. toctree::
+   :maxdepth: 1
 
-    .. grid-item-card:: User Guide
-        :link: index_user_docs
-        :link-type: doc
-        :text-align: center
+   constants/index
+   units/index
+   nddata/index
+   table/index
+   time/index
+   timeseries/index
+   coordinates/index
+   wcs/index
+   modeling/index
+   uncertainty/index
 
-        :material-outlined:`menu_book;8em;sd-text-secondary`
+Files, I/O, and Communication
+-----------------------------
 
-        The user guide provides in-depth information on the key concepts
-        of astropy with useful background information and explanation.
+.. toctree::
+   :maxdepth: 1
 
-    .. grid-item-card:: Learn Astropy
-        :link: https://learn.astropy.org
-        :link-type: url
-        :text-align: center
+   io/unified
+   io/fits/index
+   io/ascii/index
+   io/votable/index
+   io/misc
+   samp/index
 
-        :material-outlined:`psychology;8em;sd-text-secondary`
+Computations and utilities
+--------------------------
 
-        Learn how to use Python for astronomy through tutorials and guides that cover
-        Astropy and other packages in the astronomy Python ecosystem.
+.. toctree::
+   :maxdepth: 1
 
-    .. grid-item-card:: Astropy Packages
-        :link: astropy-org-affiliated
-        :link-type: ref
-        :text-align: center
+   cosmology/index
+   convolution/index
+   visualization/index
+   stats/index
 
-        :material-outlined:`inventory_2;8em;sd-text-secondary`
+Nuts and bolts
+--------------
 
-        The Astropy Project ecosystem includes numerous `Coordinated
-        <https://www.astropy.org/affiliated/#coordinated-packages>`_ and `Affiliated
-        <https://www.astropy.org/affiliated/#affiliated-packages>`_ packages.
-        Coordinated packages are maintained by the Project.
+.. toctree::
+   :maxdepth: 1
 
-    .. grid-item-card:: Contributor's Guide
-        :link: index_dev
-        :link-type: doc
-        :text-align: center
+   config/index
+   io/registry
+   logging
+   warnings
+   utils/index
+   glossary
 
-        :material-outlined:`person_add;8em;sd-text-secondary`
+.. _developer-docs:
 
-        Saw a typo in the documentation? Want to improve
-        existing functionalities? The contributing guidelines will show
-        you how to improve astropy.
+***********************
+Developer Documentation
+***********************
 
-    .. grid-item-card:: Project Details
-        :link: index_project_details
-        :link-type: doc
-        :text-align: center
+The developer documentation contains instructions for how to contribute to
+Astropy or affiliated packages, install and test the development version,
+as well as coding, documentation, and testing guidelines.
 
-        :material-outlined:`more_horiz;8em;sd-text-secondary`
+{% if is_development %}
 
-        What's new in the latest release, changelog, and other project details.
+For the guiding vision of this process and the project
+as a whole, see :doc:`development/vision`.
 
-.. image:: https://github.com/astropy/repo_stats/blob/cache/cache/astropy_user_stats_light.png?raw=true
-    :class: only-light
-    :target: https://docs.astropy.org/en/latest/impact_health.html
-    :alt: Astropy User Statistics
+.. toctree::
+   :maxdepth: 1
 
-.. image:: https://github.com/astropy/repo_stats/blob/cache/cache/astropy_user_stats_dark.png?raw=true
-    :class: only-dark
-    :target: https://docs.astropy.org/en/latest/impact_health.html
-    :alt: Astropy User Statistics
+   development/workflow/development_workflow
+   development/workflow/get_devel_version
+   development/when_to_rebase
+   development/codeguide
+   development/docguide
+   development/style-guide
+   development/testguide
+   testhelpers
+   development/scripts
+   development/building
+   development/ccython
+   development/releasing
+   development/workflow/maintainer_workflow
+   development/astropy-package-template
+   changelog
+
+There are some additional tools, mostly of use for maintainers, in the
+`astropy/astropy-tools repository
+<https://github.com/astropy/astropy-tools>`__.
+
+{%else%}
+
+To read the developer documentation, you will need to go to the :ref:`latest
+developer version of the documentation
+<astropy-dev:developer-docs>`.
+
+.. toctree::
+   :maxdepth: 1
+
+   changelog
+
+{%endif%}
+
+.. _project-details:
+
+***************
+Project details
+***************
+
+.. toctree::
+   :maxdepth: 1
+
+   whatsnew/index
+   lts_policy
+   known_issues
+   credits
+   license
+
+*****
+Index
+*****
+
+* :ref:`genindex`
+* :ref:`modindex`
+* :ref:`search`
 
 .. _feedback@astropy.org: mailto:feedback@astropy.org
 .. _affiliated packages: https://www.astropy.org/affiliated/

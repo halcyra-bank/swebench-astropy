@@ -1,57 +1,34 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
-"""
-A set of standard astronomical equivalencies.
+"""A set of standard astronomical equivalencies."""
 
-The equivalency class and all equivalency functions defined here are also
-available in (and should be used through) the `astropy.units` namespace.
-
-"""
-
-import functools
-from typing import Final
+from collections import UserList
 
 # THIRD-PARTY
 import numpy as np
+import warnings
 
 # LOCAL
 from astropy.constants import si as _si
-from astropy.utils import deprecated_renamed_argument
-
-from . import astrophys, cgs, misc, si
-from .core import Unit, dimensionless_unscaled
-from .errors import UnitsError
+from astropy.utils.exceptions import AstropyDeprecationWarning
+from astropy.utils.misc import isiterable
+from . import si
+from . import cgs
+from . import astrophys
+from . import misc
 from .function import units as function_units
-from .photometric import maggy
-
-__all__ = [
-    "Equivalency",
-    "beam_angular_area",
-    "brightness_temperature",
-    "dimensionless_angles",
-    "doppler_optical",
-    "doppler_radio",
-    "doppler_redshift",
-    "doppler_relativistic",
-    "logarithmic",
-    "magnetic_flux_field",
-    "mass_energy",
-    "molar_mass_amu",
-    "parallax",
-    "pixel_scale",
-    "plate_scale",
-    "spectral",
-    "spectral_density",
-    "temperature",
-    "temperature_energy",
-    "thermodynamic_temperature",
-    "zero_point_flux",
-]
-
-km_per_s: Final = si.km / si.s
-ckms: Final = _si.c.to_value(km_per_s)
+from . import dimensionless_unscaled
+from .core import UnitsError, Unit
 
 
-class Equivalency(list):
+__all__ = ['parallax', 'spectral', 'spectral_density', 'doppler_radio',
+           'doppler_optical', 'doppler_relativistic', 'doppler_redshift', 'mass_energy',
+           'brightness_temperature', 'thermodynamic_temperature',
+           'beam_angular_area', 'dimensionless_angles', 'logarithmic',
+           'temperature', 'temperature_energy', 'molar_mass_amu',
+           'pixel_scale', 'plate_scale', "Equivalency"]
+
+
+class Equivalency(UserList):
     """
     A container for a units equivalency.
 
@@ -63,32 +40,26 @@ class Equivalency(list):
         Any positional or keyword arguments used to make the equivalency.
     """
 
-    def __init__(self, equiv_list, name="", kwargs=None):
-        super().__init__(equiv_list)
+    def __init__(self, equiv_list, name='', kwargs=None):
+        self.data = equiv_list
         self.name = [name]
-        self.kwargs = [kwargs] if kwargs is not None else [{}]
+        self.kwargs = [kwargs] if kwargs is not None else [dict()]
 
     def __add__(self, other):
         if isinstance(other, Equivalency):
-            # The super() returns a list, which is really a bit weird,
-            # but that means we have to pass it back through the initializer.
-            new = self.__class__(super().__add__(other))
-            # Avoid the change to list of the name and kwargs arguments.
-            new.name = self.name + other.name
-            new.kwargs = self.kwargs + other.kwargs
+            new = super().__add__(other)
+            new.name = self.name[:] + other.name
+            new.kwargs = self.kwargs[:] + other.kwargs
             return new
         else:
-            return super().__add__(other)  # Let list take care.
+            return self.data.__add__(other)
 
     def __eq__(self, other):
-        return (
-            isinstance(other, self.__class__)
-            and self.name == other.name
-            and self.kwargs == other.kwargs
-        )
+        return (isinstance(other, self.__class__) and
+                self.name == other.name and
+                self.kwargs == other.kwargs)
 
 
-@functools.cache
 def dimensionless_angles():
     """Allow angles to be equivalent to dimensionless (with 1 rad = 1 m/m = 1).
 
@@ -99,16 +70,14 @@ def dimensionless_angles():
     return Equivalency([(si.radian, None)], "dimensionless_angles")
 
 
-@functools.cache
 def logarithmic():
-    """Allow logarithmic units to be converted to dimensionless fractions."""
-    return Equivalency(
-        [(dimensionless_unscaled, function_units.dex, np.log10, lambda x: 10.0**x)],
-        "logarithmic",
-    )
+    """Allow logarithmic units to be converted to dimensionless fractions"""
+    return Equivalency([
+        (dimensionless_unscaled, function_units.dex,
+         np.log10, lambda x: 10.**x)
+    ], "logarithmic")
 
 
-@functools.cache
 def parallax():
     """
     Returns a list of equivalence pairs that handle the conversion
@@ -119,7 +88,7 @@ def parallax():
         x = np.asanyarray(x)
         d = 1 / x
 
-        if np.iterable(d):
+        if isiterable(d):
             d[d < 0] = np.nan
             return d
 
@@ -129,12 +98,11 @@ def parallax():
             else:
                 return d
 
-    return Equivalency(
-        [(si.arcsecond, astrophys.parsec, parallax_converter)], "parallax"
-    )
+    return Equivalency([
+        (si.arcsecond, astrophys.parsec, parallax_converter)
+    ], "parallax")
 
 
-@functools.cache
 def spectral():
     """
     Returns a list of equivalence pairs that handle spectral
@@ -149,33 +117,27 @@ def spectral():
         * angular - :math:`2 \\pi / \\lambda` (radian per meter)
 
     """
-    c = _si.c.value
-    h = _si.h.value
-    hc = h * c
+    hc = _si.h.value * _si.c.value
     two_pi = 2.0 * np.pi
-    inv_m_spec = si.m**-1
+    inv_m_spec = si.m ** -1
     inv_m_ang = si.radian / si.m
 
-    return Equivalency(
-        [
-            (si.m, si.Hz, lambda x: c / x),
-            (si.m, si.J, lambda x: hc / x),
-            (si.Hz, si.J, lambda x: h * x, lambda x: x / h),
-            (si.m, inv_m_spec, lambda x: 1.0 / x),
-            (si.Hz, inv_m_spec, lambda x: x / c, lambda x: c * x),
-            (si.J, inv_m_spec, lambda x: x / hc, lambda x: hc * x),
-            (inv_m_spec, inv_m_ang, lambda x: x * two_pi, lambda x: x / two_pi),
-            (si.m, inv_m_ang, lambda x: two_pi / x),
-            (si.Hz, inv_m_ang, lambda x: two_pi * x / c, lambda x: c * x / two_pi),
-            (si.J, inv_m_ang, lambda x: x * two_pi / hc, lambda x: hc * x / two_pi),
-        ],
-        "spectral",
-    )
+    return Equivalency([
+        (si.m, si.Hz, lambda x: _si.c.value / x),
+        (si.m, si.J, lambda x: hc / x),
+        (si.Hz, si.J, lambda x: _si.h.value * x, lambda x: x / _si.h.value),
+        (si.m, inv_m_spec, lambda x: 1.0 / x),
+        (si.Hz, inv_m_spec, lambda x: x / _si.c.value,
+         lambda x: _si.c.value * x),
+        (si.J, inv_m_spec, lambda x: x / hc, lambda x: hc * x),
+        (inv_m_spec, inv_m_ang, lambda x: x * two_pi, lambda x: x / two_pi),
+        (si.m, inv_m_ang, lambda x: two_pi / x),
+        (si.Hz, inv_m_ang, lambda x: two_pi * x / _si.c.value,
+         lambda x: _si.c.value * x / two_pi),
+        (si.J, inv_m_ang, lambda x: x * two_pi / hc, lambda x: hc * x / two_pi)
+    ], "spectral")
 
 
-@deprecated_renamed_argument(
-    "factor", None, since="7.0", alternative='"wav" as a "Quantity"'
-)
 def spectral_density(wav, factor=None):
     """
     Returns a list of equivalence pairs that handle spectral density
@@ -186,34 +148,33 @@ def spectral_density(wav, factor=None):
     wav : `~astropy.units.Quantity`
         `~astropy.units.Quantity` associated with values being converted
         (e.g., wavelength or frequency).
-    factor : array_like
-        If ``wav`` is a |Unit| instead of a |Quantity| then ``factor``
-        is the value ``wav`` will be multiplied with to convert it to
-        a |Quantity|.
 
-        .. deprecated:: 7.0
+    Notes
+    -----
+    The ``factor`` argument is left for backward-compatibility with the syntax
+    ``spectral_density(unit, factor)`` but users are encouraged to use
+    ``spectral_density(factor * unit)`` instead.
 
-            ``factor`` is deprecated. Pass in ``wav`` as a |Quantity|,
-            not as a |Unit|.
     """
     from .core import UnitBase
 
     if isinstance(wav, UnitBase):
         if factor is None:
-            raise ValueError("If `wav` is specified as a unit, `factor` should be set")
-        wav = factor * wav  # Convert to Quantity
+            raise ValueError(
+                'If `wav` is specified as a unit, `factor` should be set')
+        wav = factor * wav   # Convert to Quantity
     c_Aps = _si.c.to_value(si.AA / si.s)  # Angstrom/s
     h_cgs = _si.h.cgs.value  # erg * s
     hc = c_Aps * h_cgs
 
     # flux density
-    f_la = cgs.erg / si.angstrom / si.cm**2 / si.s
-    f_nu = cgs.erg / si.Hz / si.cm**2 / si.s
-    nu_f_nu = cgs.erg / si.cm**2 / si.s
+    f_la = cgs.erg / si.angstrom / si.cm ** 2 / si.s
+    f_nu = cgs.erg / si.Hz / si.cm ** 2 / si.s
+    nu_f_nu = cgs.erg / si.cm ** 2 / si.s
     la_f_la = nu_f_nu
-    phot_f_la = astrophys.photon / (si.cm**2 * si.s * si.AA)
-    phot_f_nu = astrophys.photon / (si.cm**2 * si.s * si.Hz)
-    la_phot_f_la = astrophys.photon / (si.cm**2 * si.s)
+    phot_f_la = astrophys.photon / (si.cm ** 2 * si.s * si.AA)
+    phot_f_nu = astrophys.photon / (si.cm ** 2 * si.s * si.Hz)
+    la_phot_f_la = astrophys.photon / (si.cm ** 2 * si.s)
 
     # luminosity density
     L_nu = cgs.erg / si.s / si.Hz
@@ -224,12 +185,12 @@ def spectral_density(wav, factor=None):
     phot_L_nu = astrophys.photon / (si.s * si.Hz)
 
     # surface brightness (flux equiv)
-    S_la = cgs.erg / si.angstrom / si.cm**2 / si.s / si.sr
-    S_nu = cgs.erg / si.Hz / si.cm**2 / si.s / si.sr
-    nu_S_nu = cgs.erg / si.cm**2 / si.s / si.sr
+    S_la = cgs.erg / si.angstrom / si.cm ** 2 / si.s / si.sr
+    S_nu = cgs.erg / si.Hz / si.cm ** 2 / si.s / si.sr
+    nu_S_nu = cgs.erg / si.cm ** 2 / si.s / si.sr
     la_S_la = nu_S_nu
-    phot_S_la = astrophys.photon / (si.cm**2 * si.s * si.AA * si.sr)
-    phot_S_nu = astrophys.photon / (si.cm**2 * si.s * si.Hz * si.sr)
+    phot_S_la = astrophys.photon / (si.cm ** 2 * si.s * si.AA * si.sr)
+    phot_S_nu = astrophys.photon / (si.cm ** 2 * si.s * si.Hz * si.sr)
 
     # surface brightness (luminosity equiv)
     SL_nu = cgs.erg / si.s / si.Hz / si.sr
@@ -239,112 +200,108 @@ def spectral_density(wav, factor=None):
     phot_SL_la = astrophys.photon / (si.s * si.AA * si.sr)
     phot_SL_nu = astrophys.photon / (si.s * si.Hz * si.sr)
 
-    def f_la_to_f_nu(x):
+    def converter(x):
         return x * (wav.to_value(si.AA, spectral()) ** 2 / c_Aps)
 
-    def f_la_from_f_nu(x):
+    def iconverter(x):
         return x / (wav.to_value(si.AA, spectral()) ** 2 / c_Aps)
 
-    def f_nu_to_nu_f_nu(x):
+    def converter_f_nu_to_nu_f_nu(x):
         return x * wav.to_value(si.Hz, spectral())
 
-    def f_nu_from_nu_f_nu(x):
+    def iconverter_f_nu_to_nu_f_nu(x):
         return x / wav.to_value(si.Hz, spectral())
 
-    def f_la_to_la_f_la(x):
+    def converter_f_la_to_la_f_la(x):
         return x * wav.to_value(si.AA, spectral())
 
-    def f_la_from_la_f_la(x):
+    def iconverter_f_la_to_la_f_la(x):
         return x / wav.to_value(si.AA, spectral())
 
-    def phot_f_la_to_f_la(x):
+    def converter_phot_f_la_to_f_la(x):
         return hc * x / wav.to_value(si.AA, spectral())
 
-    def phot_f_la_from_f_la(x):
+    def iconverter_phot_f_la_to_f_la(x):
         return x * wav.to_value(si.AA, spectral()) / hc
 
-    def phot_f_la_to_f_nu(x):
+    def converter_phot_f_la_to_f_nu(x):
         return h_cgs * x * wav.to_value(si.AA, spectral())
 
-    def phot_f_la_from_f_nu(x):
+    def iconverter_phot_f_la_to_f_nu(x):
         return x / (wav.to_value(si.AA, spectral()) * h_cgs)
 
-    def phot_f_la_to_phot_f_nu(x):
+    def converter_phot_f_la_phot_f_nu(x):
         return x * wav.to_value(si.AA, spectral()) ** 2 / c_Aps
 
-    def phot_f_la_from_phot_f_nu(x):
+    def iconverter_phot_f_la_phot_f_nu(x):
         return c_Aps * x / wav.to_value(si.AA, spectral()) ** 2
 
-    phot_f_nu_to_f_nu = phot_f_la_to_f_la
-    phot_f_nu_from_f_nu = phot_f_la_from_f_la
+    converter_phot_f_nu_to_f_nu = converter_phot_f_la_to_f_la
+    iconverter_phot_f_nu_to_f_nu = iconverter_phot_f_la_to_f_la
 
-    def phot_f_nu_to_f_la(x):
+    def converter_phot_f_nu_to_f_la(x):
         return x * hc * c_Aps / wav.to_value(si.AA, spectral()) ** 3
 
-    def phot_f_nu_from_f_la(x):
+    def iconverter_phot_f_nu_to_f_la(x):
         return x * wav.to_value(si.AA, spectral()) ** 3 / (hc * c_Aps)
 
     # for luminosity density
-    L_nu_to_nu_L_nu = f_nu_to_nu_f_nu
-    L_nu_from_nu_L_nu = f_nu_from_nu_f_nu
-    L_la_to_la_L_la = f_la_to_la_f_la
-    L_la_from_la_L_la = f_la_from_la_f_la
+    converter_L_nu_to_nu_L_nu = converter_f_nu_to_nu_f_nu
+    iconverter_L_nu_to_nu_L_nu = iconverter_f_nu_to_nu_f_nu
+    converter_L_la_to_la_L_la = converter_f_la_to_la_f_la
+    iconverter_L_la_to_la_L_la = iconverter_f_la_to_la_f_la
 
-    phot_L_la_to_L_la = phot_f_la_to_f_la
-    phot_L_la_from_L_la = phot_f_la_from_f_la
-    phot_L_la_to_L_nu = phot_f_la_to_f_nu
-    phot_L_la_from_L_nu = phot_f_la_from_f_nu
-    phot_L_la_to_phot_L_nu = phot_f_la_to_phot_f_nu
-    phot_L_la_from_phot_L_nu = phot_f_la_from_phot_f_nu
-    phot_L_nu_to_L_nu = phot_f_nu_to_f_nu
-    phot_L_nu_from_L_nu = phot_f_nu_from_f_nu
-    phot_L_nu_to_L_la = phot_f_nu_to_f_la
-    phot_L_nu_from_L_la = phot_f_nu_from_f_la
+    converter_phot_L_la_to_L_la = converter_phot_f_la_to_f_la
+    iconverter_phot_L_la_to_L_la = iconverter_phot_f_la_to_f_la
+    converter_phot_L_la_to_L_nu = converter_phot_f_la_to_f_nu
+    iconverter_phot_L_la_to_L_nu = iconverter_phot_f_la_to_f_nu
+    converter_phot_L_la_phot_L_nu = converter_phot_f_la_phot_f_nu
+    iconverter_phot_L_la_phot_L_nu = iconverter_phot_f_la_phot_f_nu
+    converter_phot_L_nu_to_L_nu = converter_phot_f_nu_to_f_nu
+    iconverter_phot_L_nu_to_L_nu = iconverter_phot_f_nu_to_f_nu
+    converter_phot_L_nu_to_L_la = converter_phot_f_nu_to_f_la
+    iconverter_phot_L_nu_to_L_la = iconverter_phot_f_nu_to_f_la
 
-    return Equivalency(
-        [
-            # flux
-            (f_la, f_nu, f_la_to_f_nu, f_la_from_f_nu),
-            (f_nu, nu_f_nu, f_nu_to_nu_f_nu, f_nu_from_nu_f_nu),
-            (f_la, la_f_la, f_la_to_la_f_la, f_la_from_la_f_la),
-            (phot_f_la, f_la, phot_f_la_to_f_la, phot_f_la_from_f_la),
-            (phot_f_la, f_nu, phot_f_la_to_f_nu, phot_f_la_from_f_nu),
-            (phot_f_la, phot_f_nu, phot_f_la_to_phot_f_nu, phot_f_la_from_phot_f_nu),
-            (phot_f_nu, f_nu, phot_f_nu_to_f_nu, phot_f_nu_from_f_nu),
-            (phot_f_nu, f_la, phot_f_nu_to_f_la, phot_f_nu_from_f_la),
-            # integrated flux
-            (la_phot_f_la, la_f_la, phot_f_la_to_f_la, phot_f_la_from_f_la),
-            # luminosity
-            (L_la, L_nu, f_la_to_f_nu, f_la_from_f_nu),
-            (L_nu, nu_L_nu, L_nu_to_nu_L_nu, L_nu_from_nu_L_nu),
-            (L_la, la_L_la, L_la_to_la_L_la, L_la_from_la_L_la),
-            (phot_L_la, L_la, phot_L_la_to_L_la, phot_L_la_from_L_la),
-            (phot_L_la, L_nu, phot_L_la_to_L_nu, phot_L_la_from_L_nu),
-            (phot_L_la, phot_L_nu, phot_L_la_to_phot_L_nu, phot_L_la_from_phot_L_nu),
-            (phot_L_nu, L_nu, phot_L_nu_to_L_nu, phot_L_nu_from_L_nu),
-            (phot_L_nu, L_la, phot_L_nu_to_L_la, phot_L_nu_from_L_la),
-            # surface brightness (flux equiv)
-            (S_la, S_nu, f_la_to_f_nu, f_la_from_f_nu),
-            (S_nu, nu_S_nu, f_nu_to_nu_f_nu, f_nu_from_nu_f_nu),
-            (S_la, la_S_la, f_la_to_la_f_la, f_la_from_la_f_la),
-            (phot_S_la, S_la, phot_f_la_to_f_la, phot_f_la_from_f_la),
-            (phot_S_la, S_nu, phot_f_la_to_f_nu, phot_f_la_from_f_nu),
-            (phot_S_la, phot_S_nu, phot_f_la_to_phot_f_nu, phot_f_la_from_phot_f_nu),
-            (phot_S_nu, S_nu, phot_f_nu_to_f_nu, phot_f_nu_from_f_nu),
-            (phot_S_nu, S_la, phot_f_nu_to_f_la, phot_f_nu_from_f_la),
-            # surface brightness (luminosity equiv)
-            (SL_la, SL_nu, f_la_to_f_nu, f_la_from_f_nu),
-            (SL_nu, nu_SL_nu, L_nu_to_nu_L_nu, L_nu_from_nu_L_nu),
-            (SL_la, la_SL_la, L_la_to_la_L_la, L_la_from_la_L_la),
-            (phot_SL_la, SL_la, phot_L_la_to_L_la, phot_L_la_from_L_la),
-            (phot_SL_la, SL_nu, phot_L_la_to_L_nu, phot_L_la_from_L_nu),
-            (phot_SL_la, phot_SL_nu, phot_L_la_to_phot_L_nu, phot_L_la_from_phot_L_nu),
-            (phot_SL_nu, SL_nu, phot_L_nu_to_L_nu, phot_L_nu_from_L_nu),
-            (phot_SL_nu, SL_la, phot_L_nu_to_L_la, phot_L_nu_from_L_la),
-        ],
-        "spectral_density",
-        {"wav": wav, "factor": factor},
-    )
+    return Equivalency([
+        # flux
+        (f_la, f_nu, converter, iconverter),
+        (f_nu, nu_f_nu, converter_f_nu_to_nu_f_nu, iconverter_f_nu_to_nu_f_nu),
+        (f_la, la_f_la, converter_f_la_to_la_f_la, iconverter_f_la_to_la_f_la),
+        (phot_f_la, f_la, converter_phot_f_la_to_f_la, iconverter_phot_f_la_to_f_la),
+        (phot_f_la, f_nu, converter_phot_f_la_to_f_nu, iconverter_phot_f_la_to_f_nu),
+        (phot_f_la, phot_f_nu, converter_phot_f_la_phot_f_nu, iconverter_phot_f_la_phot_f_nu),
+        (phot_f_nu, f_nu, converter_phot_f_nu_to_f_nu, iconverter_phot_f_nu_to_f_nu),
+        (phot_f_nu, f_la, converter_phot_f_nu_to_f_la, iconverter_phot_f_nu_to_f_la),
+        # integrated flux
+        (la_phot_f_la, la_f_la, converter_phot_f_la_to_f_la, iconverter_phot_f_la_to_f_la),
+        # luminosity
+        (L_la, L_nu, converter, iconverter),
+        (L_nu, nu_L_nu, converter_L_nu_to_nu_L_nu, iconverter_L_nu_to_nu_L_nu),
+        (L_la, la_L_la, converter_L_la_to_la_L_la, iconverter_L_la_to_la_L_la),
+        (phot_L_la, L_la, converter_phot_L_la_to_L_la, iconverter_phot_L_la_to_L_la),
+        (phot_L_la, L_nu, converter_phot_L_la_to_L_nu, iconverter_phot_L_la_to_L_nu),
+        (phot_L_la, phot_L_nu, converter_phot_L_la_phot_L_nu, iconverter_phot_L_la_phot_L_nu),
+        (phot_L_nu, L_nu, converter_phot_L_nu_to_L_nu, iconverter_phot_L_nu_to_L_nu),
+        (phot_L_nu, L_la, converter_phot_L_nu_to_L_la, iconverter_phot_L_nu_to_L_la),
+        # surface brightness (flux equiv)
+        (S_la, S_nu, converter, iconverter),
+        (S_nu, nu_S_nu, converter_f_nu_to_nu_f_nu, iconverter_f_nu_to_nu_f_nu),
+        (S_la, la_S_la, converter_f_la_to_la_f_la, iconverter_f_la_to_la_f_la),
+        (phot_S_la, S_la, converter_phot_f_la_to_f_la, iconverter_phot_f_la_to_f_la),
+        (phot_S_la, S_nu, converter_phot_f_la_to_f_nu, iconverter_phot_f_la_to_f_nu),
+        (phot_S_la, phot_S_nu, converter_phot_f_la_phot_f_nu, iconverter_phot_f_la_phot_f_nu),
+        (phot_S_nu, S_nu, converter_phot_f_nu_to_f_nu, iconverter_phot_f_nu_to_f_nu),
+        (phot_S_nu, S_la, converter_phot_f_nu_to_f_la, iconverter_phot_f_nu_to_f_la),
+        # surface brightness (luminosity equiv)
+        (SL_la, SL_nu, converter, iconverter),
+        (SL_nu, nu_SL_nu, converter_L_nu_to_nu_L_nu, iconverter_L_nu_to_nu_L_nu),
+        (SL_la, la_SL_la, converter_L_la_to_la_L_la, iconverter_L_la_to_la_L_la),
+        (phot_SL_la, SL_la, converter_phot_L_la_to_L_la, iconverter_phot_L_la_to_L_la),
+        (phot_SL_la, SL_nu, converter_phot_L_la_to_L_nu, iconverter_phot_L_la_to_L_nu),
+        (phot_SL_la, phot_SL_nu, converter_phot_L_la_phot_L_nu, iconverter_phot_L_la_phot_L_nu),
+        (phot_SL_nu, SL_nu, converter_phot_L_nu_to_L_nu, iconverter_phot_L_nu_to_L_nu),
+        (phot_SL_nu, SL_la, converter_phot_L_nu_to_L_la, iconverter_phot_L_nu_to_L_la),
+    ], "spectral_density", {'wav': wav, 'factor': factor})
 
 
 def doppler_radio(rest):
@@ -375,26 +332,41 @@ def doppler_radio(rest):
     >>> radio_velocity  # doctest: +FLOAT_CMP
     <Quantity -31.209092088877583 km / s>
     """
+
     assert_is_spectral_unit(rest)
-    rest_in = functools.partial(rest.to_value, equivalencies=spectral())
-    to_funcs = {
-        misc.eV: lambda x: (1 - x / rest_in(misc.eV)) * ckms,
-        si.Hz: lambda x: (1 - x / rest_in(si.Hz)) * ckms,
-        si.AA: lambda x: (1 - rest_in(si.AA) / x) * ckms,
-    }
-    from_funcs = {
-        misc.eV: lambda x: rest_in(misc.eV) * (1 - x / ckms),
-        si.Hz: lambda x: rest_in(si.Hz) * (1 - x / ckms),
-        si.AA: lambda x: rest_in(si.AA) / (1 - x / ckms),
-    }
-    return Equivalency(
-        [
-            (unit, km_per_s, to_func, from_funcs[unit])
-            for unit, to_func in to_funcs.items()
-        ],
-        "doppler_radio",
-        {"rest": rest},
-    )
+
+    ckms = _si.c.to_value('km/s')
+
+    def to_vel_freq(x):
+        restfreq = rest.to_value(si.Hz, equivalencies=spectral())
+        return (restfreq-x) / (restfreq) * ckms
+
+    def from_vel_freq(x):
+        restfreq = rest.to_value(si.Hz, equivalencies=spectral())
+        voverc = x/ckms
+        return restfreq * (1-voverc)
+
+    def to_vel_wav(x):
+        restwav = rest.to_value(si.AA, spectral())
+        return (x-restwav) / (x) * ckms
+
+    def from_vel_wav(x):
+        restwav = rest.to_value(si.AA, spectral())
+        return restwav * ckms / (ckms-x)
+
+    def to_vel_en(x):
+        resten = rest.to_value(si.eV, equivalencies=spectral())
+        return (resten-x) / (resten) * ckms
+
+    def from_vel_en(x):
+        resten = rest.to_value(si.eV, equivalencies=spectral())
+        voverc = x/ckms
+        return resten * (1-voverc)
+
+    return Equivalency([(si.Hz, si.km/si.s, to_vel_freq, from_vel_freq),
+                        (si.AA, si.km/si.s, to_vel_wav, from_vel_wav),
+                        (si.eV, si.km/si.s, to_vel_en, from_vel_en),
+                        ], "doppler_radio", {'rest': rest})
 
 
 def doppler_optical(rest):
@@ -425,26 +397,42 @@ def doppler_optical(rest):
     >>> optical_velocity  # doctest: +FLOAT_CMP
     <Quantity -31.20584348799674 km / s>
     """
+
     assert_is_spectral_unit(rest)
-    rest_in = functools.partial(rest.to_value, equivalencies=spectral())
-    to_funcs = {
-        misc.eV: lambda x: (rest_in(misc.eV) / x - 1) * ckms,
-        si.Hz: lambda x: (rest_in(si.Hz) / x - 1) * ckms,
-        si.AA: lambda x: (x / rest_in(si.AA) - 1) * ckms,
-    }
-    from_funcs = {
-        misc.eV: lambda x: rest_in(misc.eV) / (1 + x / ckms),
-        si.Hz: lambda x: rest_in(si.Hz) / (1 + x / ckms),
-        si.AA: lambda x: rest_in(si.AA) * (1 + x / ckms),
-    }
-    return Equivalency(
-        [
-            (unit, km_per_s, to_func, from_funcs[unit])
-            for unit, to_func in to_funcs.items()
-        ],
-        "doppler_optical",
-        {"rest": rest},
-    )
+
+    ckms = _si.c.to_value('km/s')
+
+    def to_vel_freq(x):
+        restfreq = rest.to_value(si.Hz, equivalencies=spectral())
+        return ckms * (restfreq-x) / x
+
+    def from_vel_freq(x):
+        restfreq = rest.to_value(si.Hz, equivalencies=spectral())
+        voverc = x/ckms
+        return restfreq / (1+voverc)
+
+    def to_vel_wav(x):
+        restwav = rest.to_value(si.AA, spectral())
+        return ckms * (x/restwav-1)
+
+    def from_vel_wav(x):
+        restwav = rest.to_value(si.AA, spectral())
+        voverc = x/ckms
+        return restwav * (1+voverc)
+
+    def to_vel_en(x):
+        resten = rest.to_value(si.eV, equivalencies=spectral())
+        return ckms * (resten-x) / x
+
+    def from_vel_en(x):
+        resten = rest.to_value(si.eV, equivalencies=spectral())
+        voverc = x/ckms
+        return resten / (1+voverc)
+
+    return Equivalency([(si.Hz, si.km/si.s, to_vel_freq, from_vel_freq),
+                        (si.AA, si.km/si.s, to_vel_wav, from_vel_wav),
+                        (si.eV, si.km/si.s, to_vel_en, from_vel_en),
+                        ], "doppler_optical", {'rest': rest})
 
 
 def doppler_relativistic(rest):
@@ -481,46 +469,45 @@ def doppler_relativistic(rest):
     >>> relativistic_wavelength = measured_velocity.to(u.mm, equivalencies=relativistic_CO_equiv)
     >>> relativistic_wavelength  # doctest: +FLOAT_CMP
     <Quantity 2.6116243681798923 mm>
-    """
+    """  # noqa: E501
+
     assert_is_spectral_unit(rest)
-    rest_in = functools.partial(rest.to_value, equivalencies=spectral())
+
+    ckms = _si.c.to_value('km/s')
 
     def to_vel_freq(x):
-        restfreq2 = rest_in(si.Hz) ** 2
-        return (restfreq2 - x**2) / (restfreq2 + x**2) * ckms
+        restfreq = rest.to_value(si.Hz, equivalencies=spectral())
+        return (restfreq**2-x**2) / (restfreq**2+x**2) * ckms
 
     def from_vel_freq(x):
-        voverc = x / ckms
-        return rest_in(si.Hz) * ((1 - voverc) / (1 + voverc)) ** 0.5
+        restfreq = rest.to_value(si.Hz, equivalencies=spectral())
+        voverc = x/ckms
+        return restfreq * ((1-voverc) / (1+(voverc)))**0.5
 
     def to_vel_wav(x):
-        restwav2 = rest_in(si.AA) ** 2
-        return (x**2 - restwav2) / (restwav2 + x**2) * ckms
+        restwav = rest.to_value(si.AA, spectral())
+        return (x**2-restwav**2) / (restwav**2+x**2) * ckms
 
     def from_vel_wav(x):
-        voverc = x / ckms
-        return rest_in(si.AA) * ((1 + voverc) / (1 - voverc)) ** 0.5
+        restwav = rest.to_value(si.AA, spectral())
+        voverc = x/ckms
+        return restwav * ((1+voverc) / (1-voverc))**0.5
 
     def to_vel_en(x):
-        resten2 = rest_in(misc.eV) ** 2
-        return (resten2 - x**2) / (resten2 + x**2) * ckms
+        resten = rest.to_value(si.eV, spectral())
+        return (resten**2-x**2) / (resten**2+x**2) * ckms
 
     def from_vel_en(x):
-        voverc = x / ckms
-        return rest_in(misc.eV) * ((1 - voverc) / (1 + voverc)) ** 0.5
+        resten = rest.to_value(si.eV, spectral())
+        voverc = x/ckms
+        return resten * ((1-voverc) / (1+(voverc)))**0.5
 
-    return Equivalency(
-        [
-            (si.Hz, km_per_s, to_vel_freq, from_vel_freq),
-            (si.AA, km_per_s, to_vel_wav, from_vel_wav),
-            (misc.eV, km_per_s, to_vel_en, from_vel_en),
-        ],
-        "doppler_relativistic",
-        {"rest": rest},
-    )
+    return Equivalency([(si.Hz, si.km/si.s, to_vel_freq, from_vel_freq),
+                        (si.AA, si.km/si.s, to_vel_wav, from_vel_wav),
+                        (si.eV, si.km/si.s, to_vel_en, from_vel_en),
+                        ], "doppler_relativistic", {'rest': rest})
 
 
-@functools.cache
 def doppler_redshift():
     """
     Returns the equivalence between Doppler redshift (unitless) and radial velocity.
@@ -542,36 +529,36 @@ def doppler_redshift():
         beta = rv / C_KMS
         return np.sqrt((1 + beta) / (1 - beta)) - 1
 
-    return Equivalency(
-        [(dimensionless_unscaled, rv_unit, convert_z_to_rv, convert_rv_to_z)],
-        "doppler_redshift",
-    )
+    return Equivalency([(dimensionless_unscaled, rv_unit, convert_z_to_rv, convert_rv_to_z)],
+                       "doppler_redshift")
 
 
-@functools.cache
 def molar_mass_amu():
     """
     Returns the equivalence between amu and molar mass.
     """
-    return Equivalency([(si.g / si.mol, misc.u)], "molar_mass_amu")
+    return Equivalency([
+        (si.g/si.mol, misc.u)
+    ], "molar_mass_amu")
 
 
-@functools.cache
 def mass_energy():
     """
     Returns a list of equivalence pairs that handle the conversion
     between mass and energy.
     """
-    c2 = _si.c.value**2
-    return Equivalency(
-        [
-            (si.kg, si.J, lambda x: x * c2, lambda x: x / c2),
-            (si.kg / si.m**2, si.J / si.m**2, lambda x: x * c2, lambda x: x / c2),
-            (si.kg / si.m**3, si.J / si.m**3, lambda x: x * c2, lambda x: x / c2),
-            (si.kg / si.s, si.J / si.s, lambda x: x * c2, lambda x: x / c2),
-        ],
-        "mass_energy",
-    )
+
+    return Equivalency([(si.kg, si.J, lambda x: x * _si.c.value ** 2,
+                         lambda x: x / _si.c.value ** 2),
+                        (si.kg / si.m ** 2, si.J / si.m ** 2,
+                         lambda x: x * _si.c.value ** 2,
+                         lambda x: x / _si.c.value ** 2),
+                        (si.kg / si.m ** 3, si.J / si.m ** 3,
+                         lambda x: x * _si.c.value ** 2,
+                         lambda x: x / _si.c.value ** 2),
+                        (si.kg / si.s, si.J / si.s, lambda x: x * _si.c.value ** 2,
+                         lambda x: x / _si.c.value ** 2),
+                        ], "mass_energy")
 
 
 def brightness_temperature(frequency, beam_area=None):
@@ -630,41 +617,44 @@ def brightness_temperature(frequency, beam_area=None):
         >>> surf_brightness = 1e6*u.MJy/u.sr
         >>> surf_brightness.to(u.K, equivalencies=u.brightness_temperature(500*u.GHz)) # doctest: +FLOAT_CMP
         <Quantity 130.1931904778803 K>
-    """
+    """  # noqa: E501
+    if frequency.unit.is_equivalent(si.sr):
+        if not beam_area.unit.is_equivalent(si.Hz):
+            raise ValueError("The inputs to `brightness_temperature` are "
+                             "frequency and angular area.")
+        warnings.warn("The inputs to `brightness_temperature` have changed. "
+                      "Frequency is now the first input, and angular area "
+                      "is the second, optional input.",
+                      AstropyDeprecationWarning)
+        frequency, beam_area = beam_area, frequency
+
     nu = frequency.to(si.GHz, spectral())
-    factor_Jy = (2 * _si.k_B * si.K * nu**2 / _si.c**2).to(astrophys.Jy).value
-    factor_K = (astrophys.Jy / (2 * _si.k_B * nu**2 / _si.c**2)).to(si.K).value
 
     if beam_area is not None:
         beam = beam_area.to_value(si.sr)
 
         def convert_Jy_to_K(x_jybm):
-            return x_jybm / beam / factor_Jy
+            factor = (2 * _si.k_B * si.K * nu**2 / _si.c**2).to(astrophys.Jy).value
+            return (x_jybm / beam / factor)
 
         def convert_K_to_Jy(x_K):
-            return x_K * beam / factor_K
+            factor = (astrophys.Jy / (2 * _si.k_B * nu**2 / _si.c**2)).to(si.K).value
+            return (x_K * beam / factor)
 
-        return Equivalency(
-            [
-                (astrophys.Jy, si.K, convert_Jy_to_K, convert_K_to_Jy),
-                (astrophys.Jy / astrophys.beam, si.K, convert_Jy_to_K, convert_K_to_Jy),
-            ],
-            "brightness_temperature",
-            {"frequency": frequency, "beam_area": beam_area},
-        )
+        return Equivalency([(astrophys.Jy, si.K, convert_Jy_to_K, convert_K_to_Jy),
+                            (astrophys.Jy/astrophys.beam, si.K, convert_Jy_to_K, convert_K_to_Jy)],
+                           "brightness_temperature", {'frequency': frequency, 'beam_area': beam_area})  # noqa: E501
     else:
-
         def convert_JySr_to_K(x_jysr):
-            return x_jysr / factor_Jy
+            factor = (2 * _si.k_B * si.K * nu**2 / _si.c**2).to(astrophys.Jy).value
+            return (x_jysr / factor)
 
         def convert_K_to_JySr(x_K):
-            return x_K / factor_K  # multiplied by 1x for 1 steradian
+            factor = (astrophys.Jy / (2 * _si.k_B * nu**2 / _si.c**2)).to(si.K).value
+            return (x_K / factor)  # multiplied by 1x for 1 steradian
 
-        return Equivalency(
-            [(astrophys.Jy / si.sr, si.K, convert_JySr_to_K, convert_K_to_JySr)],
-            "brightness_temperature",
-            {"frequency": frequency, "beam_area": beam_area},
-        )
+        return Equivalency([(astrophys.Jy/si.sr, si.K, convert_JySr_to_K, convert_K_to_JySr)],
+                           "brightness_temperature", {'frequency': frequency, 'beam_area': beam_area})  # noqa: E501
 
 
 def beam_angular_area(beam_area):
@@ -680,21 +670,16 @@ def beam_angular_area(beam_area):
         The area of the beam in angular area units (e.g., steradians)
         Must have angular area equivalent units.
     """
-    return Equivalency(
-        [
-            (astrophys.beam, Unit(beam_area)),
-            (astrophys.beam**-1, Unit(beam_area) ** -1),
-            (astrophys.Jy / astrophys.beam, astrophys.Jy / Unit(beam_area)),
-        ],
-        "beam_angular_area",
-        {"beam_area": beam_area},
-    )
+    return Equivalency([(astrophys.beam, Unit(beam_area)),
+                        (astrophys.beam**-1, Unit(beam_area)**-1),
+                        (astrophys.Jy/astrophys.beam, astrophys.Jy/Unit(beam_area))],
+                       "beam_angular_area", {'beam_area': beam_area})
 
 
 def thermodynamic_temperature(frequency, T_cmb=None):
     r"""Defines the conversion between Jy/sr and "thermodynamic temperature",
     :math:`T_{CMB}`, in Kelvins.  The thermodynamic temperature is a unit very
-    commonly used in cosmology. See eqn 8 in [1].
+    commonly used in cosmology. See eqn 8 in [1]
 
     :math:`K_{CMB} \equiv I_\nu / \left(2 k \nu^2 / c^2  f(\nu) \right)`
 
@@ -736,69 +721,52 @@ def thermodynamic_temperature(frequency, T_cmb=None):
 
     if T_cmb is None:
         from astropy.cosmology import default_cosmology
-
         T_cmb = default_cosmology.get().Tcmb0
 
     def f(nu, T_cmb=T_cmb):
         x = _si.h * nu / _si.k_B / T_cmb
-        return x**2 * np.exp(x) / np.expm1(x) ** 2
+        return x**2 * np.exp(x) / np.expm1(x)**2
 
     def convert_Jy_to_K(x_jybm):
         factor = (f(nu) * 2 * _si.k_B * si.K * nu**2 / _si.c**2).to_value(astrophys.Jy)
         return x_jybm / factor
 
     def convert_K_to_Jy(x_K):
-        factor = (astrophys.Jy / (f(nu) * 2 * _si.k_B * nu**2 / _si.c**2)).to_value(
-            si.K
-        )
+        factor = (astrophys.Jy / (f(nu) * 2 * _si.k_B * nu**2 / _si.c**2)).to_value(si.K)
         return x_K / factor
 
-    return Equivalency(
-        [(astrophys.Jy / si.sr, si.K, convert_Jy_to_K, convert_K_to_Jy)],
-        "thermodynamic_temperature",
-        {"frequency": frequency, "T_cmb": T_cmb},
-    )
+    return Equivalency([(astrophys.Jy/si.sr, si.K, convert_Jy_to_K, convert_K_to_Jy)],
+                       "thermodynamic_temperature", {'frequency': frequency, "T_cmb": T_cmb})
 
 
-@functools.cache
 def temperature():
-    """Convert degrees Celsius and degrees Fahrenheit here because
+    """Convert between Kelvin, Celsius, Rankine and Fahrenheit here because
     Unit and CompositeUnit cannot do addition or subtraction properly.
     """
-    from .imperial import deg_F as F
-
-    K = si.K
-    C = si.deg_C
-
-    return Equivalency(
-        [
-            (K, C, lambda x: x - 273.15, lambda x: x + 273.15),
-            (C, F, lambda x: x * 1.8 + 32.0, lambda x: (x - 32.0) / 1.8),
-            (K, F, lambda x: x * 1.8 - 459.67, lambda x: (x + 459.67) / 1.8),
-        ],
-        "temperature",
-    )
+    from .imperial import deg_F, deg_R
+    return Equivalency([
+        (si.K, si.deg_C, lambda x: x - 273.15, lambda x: x + 273.15),
+        (si.deg_C, deg_F, lambda x: x * 1.8 + 32.0, lambda x: (x - 32.0) / 1.8),
+        (si.K, deg_F, lambda x: (x - 273.15) * 1.8 + 32.0,
+         lambda x: ((x - 32.0) / 1.8) + 273.15),
+        (deg_R, deg_F, lambda x: x - 459.67, lambda x: x + 459.67),
+        (deg_R, si.deg_C, lambda x: (x - 491.67) * (5/9), lambda x: x * 1.8 + 491.67),
+        (deg_R, si.K, lambda x: x * (5/9), lambda x: x * 1.8)], "temperature")
 
 
-@functools.cache
 def temperature_energy():
     """Convert between Kelvin and keV(eV) to an equivalent amount."""
-    e = _si.e.value
-    k_B = _si.k_B.value
-    return Equivalency(
-        [(si.K, misc.eV, lambda x: x / (e / k_B), lambda x: x * (e / k_B))],
-        "temperature_energy",
-    )
+    return Equivalency([
+        (si.K, si.eV, lambda x: x / (_si.e.value / _si.k_B.value),
+         lambda x: x * (_si.e.value / _si.k_B.value))], "temperature_energy")
 
 
 def assert_is_spectral_unit(value):
     try:
         value.to(si.Hz, spectral())
     except (AttributeError, UnitsError) as ex:
-        raise UnitsError(
-            "The 'rest' value must be a spectral equivalent "
-            "(frequency, wavelength, or energy)."
-        )
+        raise UnitsError("The 'rest' value must be a spectral equivalent "
+                         "(frequency, wavelength, or energy).")
 
 
 def pixel_scale(pixscale):
@@ -811,6 +779,7 @@ def pixel_scale(pixscale):
     pixscale : `~astropy.units.Quantity`
         The pixel scale either in units of <unit>/pixel or pixel/<unit>.
     """
+
     decomposed = pixscale.unit.decompose()
     dimensions = dict(zip(decomposed.bases, decomposed.powers))
     pix_power = dimensions.get(misc.pix, 0)
@@ -821,12 +790,11 @@ def pixel_scale(pixscale):
         physical_unit = Unit(misc.pix / pixscale)
     else:
         raise UnitsError(
-            "The pixel scale unit must have pixel dimensionality of 1 or -1."
-        )
+                "The pixel scale unit must have"
+                " pixel dimensionality of 1 or -1.")
 
-    return Equivalency(
-        [(misc.pix, physical_unit)], "pixel_scale", {"pixscale": pixscale}
-    )
+    return Equivalency([(misc.pix, physical_unit)],
+                       "pixel_scale", {'pixscale': pixscale})
 
 
 def plate_scale(platescale):
@@ -839,72 +807,33 @@ def plate_scale(platescale):
     platescale : `~astropy.units.Quantity`
         The pixel scale either in units of distance/pixel or distance/angle.
     """
-    if platescale.unit.is_equivalent(si.arcsec / si.m):
-        platescale_val = platescale.to_value(si.radian / si.m)
-    elif platescale.unit.is_equivalent(si.m / si.arcsec):
-        platescale_val = (1 / platescale).to_value(si.radian / si.m)
+    if platescale.unit.is_equivalent(si.arcsec/si.m):
+        platescale_val = platescale.to_value(si.radian/si.m)
+    elif platescale.unit.is_equivalent(si.m/si.arcsec):
+        platescale_val = (1/platescale).to_value(si.radian/si.m)
     else:
-        raise UnitsError("The pixel scale must be in angle/distance or distance/angle")
+        raise UnitsError("The pixel scale must be in angle/distance or "
+                         "distance/angle")
 
-    return Equivalency(
-        [(si.m, si.radian, lambda d: d * platescale_val, lambda a: a / platescale_val)],
-        "plate_scale",
-        {"platescale": platescale},
-    )
-
-
-def magnetic_flux_field(mu_r=1):
-    r"""
-    Convert magnetic field between magnetic field strength :math:`(\mathbf{H})` and
-    magnetic flux density :math:`(\mathbf{B})` using the relationship:
-
-    .. math::
-
-        \mathbf{B} = \mu_r \mu_0 \mathbf{H}
-
-    where:
-        - :math:`\mu_0` is the vacuum permeability, a physical constant.
-        - :math:`\mu_r` is the relative permeability of the medium, a dimensionless
-          quantity.
-
-    The default setting (:math:`\mu_r=1`) represents conditions in a vacuum.
-
-    Parameters
-    ----------
-    mu_r : float, optional
-        The relative magnetic permeability of the medium. This is a dimensionless quantity
-        and has a default value of :math:`\mu_r=1` which corresponds to free space (vacuum).
-
-    Examples
-    --------
-    >>> import astropy.units as u
-    >>> H = 1 * u.Oe
-    >>> H.to(u.G, equivalencies=u.magnetic_flux_field())  # doctest: +FLOAT_CMP
-    <Quantity 1. G>
-    >>> H.to(u.G, equivalencies=u.magnetic_flux_field(mu_r=0.8))  # doctest: +FLOAT_CMP
-    <Quantity 0.8 G>
-    >>> B = 1 * u.T
-    >>> B.to(u.A / u.m, equivalencies=u.magnetic_flux_field())  # doctest: +FLOAT_CMP
-    <Quantity 795774.71502628 A / m>
-    >>> B.to(u.A / u.m, equivalencies=u.magnetic_flux_field(mu_r=0.8))  # doctest: +FLOAT_CMP
-    <Quantity 994718.39378285 A / m>
-
-    """
-    mu0 = _si.mu0.value
-    return Equivalency(
-        [(si.T, si.A / si.m, lambda x: x / (mu_r * mu0), lambda x: x * mu_r * mu0)],
-        "magnetic_flux_field",
-    )
+    return Equivalency([(si.m, si.radian, lambda d: d*platescale_val,
+                         lambda rad: rad/platescale_val)],
+                       "plate_scale", {'platescale': platescale})
 
 
-def zero_point_flux(flux0):
-    """
-    An equivalency for converting linear flux units ("maggys") defined relative
-    to a standard source into a standardized system.
+# -------------------------------------------------------------------------
 
-    Parameters
-    ----------
-    flux0 : `~astropy.units.Quantity`
-        The flux of a magnitude-0 object in the "maggy" system.
-    """
-    return Equivalency([(maggy, Unit(flux0))], "zero_point_flux")
+def __getattr__(attr):
+    if attr == "with_H0":
+        import warnings
+        from astropy.cosmology.units import with_H0
+        from astropy.utils.exceptions import AstropyDeprecationWarning
+
+        warnings.warn(
+            ("`with_H0` is deprecated from `astropy.units.equivalencies` "
+             "since astropy 5.0 and may be removed in a future version. "
+             "Use `astropy.cosmology.units.with_H0` instead."),
+            AstropyDeprecationWarning)
+
+        return with_H0
+
+    raise AttributeError(f"module {__name__!r} has no attribute {attr!r}.")

@@ -1,6 +1,6 @@
 /*============================================================================
-  WCSLIB 8.10 - an implementation of the FITS WCS standard.
-  Copyright (C) 1995-2026, Mark Calabretta
+  WCSLIB 7.9 - an implementation of the FITS WCS standard.
+  Copyright (C) 1995-2022, Mark Calabretta
 
   This file is part of WCSLIB.
 
@@ -18,8 +18,8 @@
   along with WCSLIB.  If not, see http://www.gnu.org/licenses.
 
   Author: Mark Calabretta, Australia Telescope National Facility, CSIRO.
-  http://www.atnf.csiro.au/computing/software/wcs
-  $Id: log.c,v 8.10 2026/09/27 05:44:33 mcalabre Exp $
+  http://www.atnf.csiro.au/people/Mark.Calabretta
+  $Id: log.c,v 7.9 2022/03/25 15:14:48 mcalabre Exp $
 *===========================================================================*/
 
 #include <math.h>
@@ -47,16 +47,22 @@ int logx2s(
   int stat[])
 
 {
+  register int ix;
+  register int *statp;
+  register const double *xp;
+  register double *logcp;
+
+
   if (crval <= 0.0) {
     return LOGERR_BAD_LOG_REF_VAL;
   }
 
-  const double *xp = x;
-  double *logcp = logc;
-  int *statp = stat;
-  for (int ix = 0; ix < nx; ix++, xp += sx, logcp += slogc, statp++) {
+  xp = x;
+  logcp = logc;
+  statp = stat;
+  for (ix = 0; ix < nx; ix++, xp += sx, logcp += slogc) {
     *logcp = crval * exp((*xp) / crval);
-    *statp = 0;
+    *(statp++) = 0;
   }
 
   return 0;
@@ -74,22 +80,28 @@ int logs2x(
   int stat[])
 
 {
+  int status;
+  register int ilogc;
+  register int *statp;
+  register const double *logcp;
+  register double *xp;
+
+
   if (crval <= 0.0) {
     return LOGERR_BAD_LOG_REF_VAL;
   }
 
-  double *xp = x;
-  const double *logcp = logc;
-  int *statp = stat;
-  int status = 0;
-  for (int ilogc = 0; ilogc < nlogc; ilogc++, logcp += slogc, xp += sx,
-       statp++) {
+  xp = x;
+  logcp = logc;
+  statp = stat;
+  status = 0;
+  for (ilogc = 0; ilogc < nlogc; ilogc++, logcp += slogc, xp += sx) {
     if (*logcp > 0.0) {
       *xp = crval * log(*logcp / crval);
-      *statp = 0;
+      *(statp++) = 0;
     } else {
+      *(statp++) = 1;
       status = LOGERR_BAD_WORLD;
-      *statp = 1;
     }
   }
 

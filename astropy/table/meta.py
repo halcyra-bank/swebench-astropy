@@ -1,19 +1,12 @@
-from __future__ import annotations
-
-import copy
 import json
 import textwrap
+import copy
 from collections import OrderedDict
-from collections.abc import Iterable, Iterator
-from typing import Any
 
 import numpy as np
 import yaml
 
-from ._typing import ColumnLike
-from .table import Table
-
-__all__ = ["get_header_from_yaml", "get_yaml_from_header", "get_yaml_from_table"]
+__all__ = ['get_header_from_yaml', 'get_yaml_from_header', 'get_yaml_from_table']
 
 
 class ColumnOrderList(list):
@@ -22,10 +15,10 @@ class ColumnOrderList(list):
     astropy table column attributes.
     """
 
-    def sort(self, *args: Any, **kwargs) -> None:
+    def sort(self, *args, **kwargs):
         super().sort()
 
-        column_keys = ["name", "unit", "datatype", "format", "description", "meta"]
+        column_keys = ['name', 'unit', 'datatype', 'format', 'description', 'meta']
         in_dict = dict(self)
         out_list = []
 
@@ -49,7 +42,7 @@ class ColumnDict(dict):
     in generating a YAML map representation that has a fixed order.
     """
 
-    def items(self) -> ColumnOrderList:
+    def items(self):
         """
         Return items as a ColumnOrderList, which sorts in the preferred
         way for column attributes.
@@ -57,13 +50,9 @@ class ColumnDict(dict):
         return ColumnOrderList(super().items())
 
 
-def _construct_odict(
-    load: yaml.SafeLoader, node: yaml.Node
-) -> Iterator[dict[Any, Any]]:
+def _construct_odict(load, node):
     """
-    Construct dict from !!omap in yaml safe load.
-
-    See ``get_header_from_yaml()`` for usage.
+    Construct OrderedDict from !!omap in yaml safe load.
 
     Source: https://gist.github.com/weaver/317164
     License: Unspecified
@@ -71,33 +60,41 @@ def _construct_odict(
     This is the same as SafeConstructor.construct_yaml_omap(),
     except the data type is changed to OrderedDict() and setitem is
     used instead of append in the loop
+
+    Examples
+    --------
+    ::
+
+      >>> yaml.load('''  # doctest: +SKIP
+      ... !!omap
+      ... - foo: bar
+      ... - mumble: quux
+      ... - baz: gorp
+      ... ''')
+      OrderedDict([('foo', 'bar'), ('mumble', 'quux'), ('baz', 'gorp')])
+
+      >>> yaml.load('''!!omap [ foo: bar, mumble: quux, baz : gorp ]''')  # doctest: +SKIP
+      OrderedDict([('foo', 'bar'), ('mumble', 'quux'), ('baz', 'gorp')])
     """
-    omap = {}
+    omap = OrderedDict()
     yield omap
     if not isinstance(node, yaml.SequenceNode):
         raise yaml.constructor.ConstructorError(
-            "while constructing an ordered map",
-            node.start_mark,
-            f"expected a sequence, but found {node.id}",
-            node.start_mark,
-        )
+            "while constructing an ordered map", node.start_mark,
+            f"expected a sequence, but found {node.id}", node.start_mark)
 
     for subnode in node.value:
         if not isinstance(subnode, yaml.MappingNode):
             raise yaml.constructor.ConstructorError(
-                "while constructing an ordered map",
-                node.start_mark,
+                "while constructing an ordered map", node.start_mark,
                 f"expected a mapping of length 1, but found {subnode.id}",
-                subnode.start_mark,
-            )
+                subnode.start_mark)
 
         if len(subnode.value) != 1:
             raise yaml.constructor.ConstructorError(
-                "while constructing an ordered map",
-                node.start_mark,
+                "while constructing an ordered map", node.start_mark,
                 f"expected a single mapping item, but found {len(subnode.value)} items",
-                subnode.start_mark,
-            )
+                subnode.start_mark)
 
         key_node, value_node = subnode.value[0]
         key = load.construct_object(key_node)
@@ -105,12 +102,7 @@ def _construct_odict(
         omap[key] = value
 
 
-def _repr_pairs(
-    dump: yaml.SafeDumper,
-    tag: str,
-    sequence: Iterable[tuple[Any, Any]],
-    flow_style: bool | None = None,
-) -> yaml.SequenceNode:
+def _repr_pairs(dump, tag, sequence, flow_style=None):
     """
     This is the same code as BaseRepresenter.represent_sequence(),
     but the value passed to dump.represent_data() in the loop is a
@@ -124,7 +116,7 @@ def _repr_pairs(
     if dump.alias_key is not None:
         dump.represented_objects[dump.alias_key] = node
     best_style = True
-    for key, val in sequence:
+    for (key, val) in sequence:
         item = dump.represent_data({key: val})
         if not (isinstance(item, yaml.ScalarNode) and not item.style):
             best_style = False
@@ -137,7 +129,7 @@ def _repr_pairs(
     return node
 
 
-def _repr_odict(dumper: yaml.SafeDumper, data: OrderedDict) -> yaml.SequenceNode:
+def _repr_odict(dumper, data):
     """
     Represent OrderedDict in yaml dump.
 
@@ -150,10 +142,10 @@ def _repr_odict(dumper: yaml.SafeDumper, data: OrderedDict) -> yaml.SequenceNode
     >>> yaml.dump(data, default_flow_style=True)  # doctest: +SKIP
     '!!omap [foo: bar, mumble: quux, baz: gorp]\\n'
     """
-    return _repr_pairs(dumper, "tag:yaml.org,2002:omap", data.items())
+    return _repr_pairs(dumper, 'tag:yaml.org,2002:omap', data.items())
 
 
-def _repr_column_dict(dumper: yaml.SafeDumper, data: ColumnDict) -> yaml.MappingNode:
+def _repr_column_dict(dumper, data):
     """
     Represent ColumnDict in yaml dump.
 
@@ -161,12 +153,10 @@ def _repr_column_dict(dumper: yaml.SafeDumper, data: ColumnDict) -> yaml.Mapping
     are written in a fixed order that makes sense for astropy table
     columns.
     """
-    return dumper.represent_mapping("tag:yaml.org,2002:map", data)
+    return dumper.represent_mapping('tag:yaml.org,2002:map', data)
 
 
-def _get_variable_length_array_shape(
-    col: ColumnLike,
-) -> tuple[tuple[int | None, ...], np.dtype]:
+def _get_variable_length_array_shape(col):
     """Check if object-type ``col`` is really a variable length list.
 
     That is true if the object consists purely of list of nested lists, where
@@ -180,23 +170,22 @@ def _get_variable_length_array_shape(
     be ``np.dtype(object)``.
 
     Parameters
-    ----------
+    ==========
     col : column-like
         Input table column, assumed to be object-type
 
     Returns
-    -------
+    =======
     shape : tuple
         Inferred variable length shape or None
     dtype : np.dtype
         Numpy dtype that applies to col
     """
-
     class ConvertError(ValueError):
-        """Local conversion error used below."""
+        """Local conversion error used below"""
 
     # Numpy types supported as variable-length arrays
-    np_classes = (np.floating, np.integer, np.bool_, np.str_)
+    np_classes = (np.floating, np.integer, np.bool_, np.unicode_)
 
     try:
         if len(col) == 0 or not all(isinstance(val, np.ndarray) for val in col):
@@ -219,16 +208,17 @@ def _get_variable_length_array_shape(
     return shape, dtype
 
 
-def _get_datatype_from_dtype(dtype: np.dtype) -> str:
-    """Return string version of ``dtype`` for writing to ECSV ``datatype``."""
+def _get_datatype_from_dtype(dtype):
+    """Return string version of ``dtype`` for writing to ECSV ``datatype``"""
     datatype = dtype.name
-    if datatype.startswith(("bytes", "str")):
-        datatype = "string"
-    datatype = datatype.removesuffix("_")  # string_ and bool_ lose the final _ for ECSV
+    if datatype.startswith(('bytes', 'str')):
+        datatype = 'string'
+    if datatype.endswith('_'):
+        datatype = datatype[:-1]  # string_ and bool_ lose the final _ for ECSV
     return datatype
 
 
-def _get_col_attributes(col: ColumnLike) -> ColumnDict:
+def _get_col_attributes(col):
     """
     Extract information from a column (apart from the values) that is required
     to fully serialize the column.
@@ -247,7 +237,7 @@ def _get_col_attributes(col: ColumnLike) -> ColumnDict:
     subtype = None  # Type of data for object columns serialized with JSON
     shape = col.shape[1:]  # Shape of multidim / variable length columns
 
-    if dtype.name == "object":
+    if dtype.name == 'object':
         if shape == ():
             # 1-d object type column might be a variable length array
             dtype = np.dtype(str)
@@ -265,30 +255,28 @@ def _get_col_attributes(col: ColumnLike) -> ColumnDict:
 
     # Set the output attributes
     attrs = ColumnDict()
-    attrs["name"] = col.info.name
-    attrs["datatype"] = datatype
-    for attr, nontrivial, xform in (
-        ("unit", lambda x: x is not None, str),
-        ("format", lambda x: x is not None, None),
-        ("description", lambda x: x is not None, None),
-        ("meta", lambda x: x, OrderedDict),
-    ):
+    attrs['name'] = col.info.name
+    attrs['datatype'] = datatype
+    for attr, nontrivial, xform in (('unit', lambda x: x is not None, str),
+                                    ('format', lambda x: x is not None, None),
+                                    ('description', lambda x: x is not None, None),
+                                    ('meta', lambda x: x, None)):
         col_attr = getattr(col.info, attr)
         if nontrivial(col_attr):
             attrs[attr] = xform(col_attr) if xform else col_attr
 
     if subtype:
-        attrs["subtype"] = _get_datatype_from_dtype(subtype)
+        attrs['subtype'] = _get_datatype_from_dtype(subtype)
         # Numpy 'object' maps to 'subtype' of 'json' in ECSV
-        if attrs["subtype"] == "object":
-            attrs["subtype"] = "json"
+        if attrs['subtype'] == 'object':
+            attrs['subtype'] = 'json'
     if shape:
-        attrs["subtype"] += json.dumps(list(shape), separators=(",", ":"))
+        attrs['subtype'] += json.dumps(list(shape), separators=(',', ':'))
 
     return attrs
 
 
-def get_yaml_from_table(table: Table) -> list[str]:
+def get_yaml_from_table(table):
     """
     Return lines with a YAML representation of header content from the ``table``.
 
@@ -302,14 +290,15 @@ def get_yaml_from_table(table: Table) -> list[str]:
     lines : list
         List of text lines with YAML header content
     """
-    header = {"cols": list(table.columns.values())}
+
+    header = {'cols': list(table.columns.values())}
     if table.meta:
-        header["meta"] = OrderedDict(table.meta)
+        header['meta'] = table.meta
 
     return get_yaml_from_header(header)
 
 
-def get_yaml_from_header(header: dict[str, Any]) -> list[str]:
+def get_yaml_from_header(header):
     """
     Return lines with a YAML representation of header content from a Table.
 
@@ -338,12 +327,7 @@ def get_yaml_from_header(header: dict[str, Any]) -> list[str]:
         Custom Dumper that represents OrderedDict as an !!omap object.
         """
 
-        def represent_mapping(
-            self,
-            tag: str,
-            mapping,
-            flow_style: bool | None = None,
-        ) -> yaml.MappingNode:
+        def represent_mapping(self, tag, mapping, flow_style=None):
             """
             This is a combination of the Python 2 and 3 versions of this method
             in the PyYAML library to allow the required key ordering via the
@@ -356,9 +340,9 @@ def get_yaml_from_header(header: dict[str, Any]) -> list[str]:
             if self.alias_key is not None:
                 self.represented_objects[self.alias_key] = node
             best_style = True
-            if hasattr(mapping, "items"):
+            if hasattr(mapping, 'items'):
                 mapping = mapping.items()
-                if hasattr(mapping, "sort"):
+                if hasattr(mapping, 'sort'):
                     mapping.sort()
                 else:
                     mapping = list(mapping)
@@ -372,9 +356,7 @@ def get_yaml_from_header(header: dict[str, Any]) -> list[str]:
                 node_value = self.represent_data(item_value)
                 if not (isinstance(node_key, yaml.ScalarNode) and not node_key.style):
                     best_style = False
-                if not (
-                    isinstance(node_value, yaml.ScalarNode) and not node_value.style
-                ):
+                if not (isinstance(node_value, yaml.ScalarNode) and not node_value.style):
                     best_style = False
                 value.append((node_key, node_value))
             if flow_style is None:
@@ -388,12 +370,11 @@ def get_yaml_from_header(header: dict[str, Any]) -> list[str]:
     TableDumper.add_representer(ColumnDict, _repr_column_dict)
 
     header = copy.copy(header)  # Don't overwrite original
-    header["datatype"] = [_get_col_attributes(col) for col in header["cols"]]
-    del header["cols"]
+    header['datatype'] = [_get_col_attributes(col) for col in header['cols']]
+    del header['cols']
 
-    lines = yaml.dump(
-        header, default_flow_style=None, Dumper=TableDumper, width=130
-    ).splitlines()
+    lines = yaml.dump(header, default_flow_style=None,
+                      Dumper=TableDumper, width=130).splitlines()
     return lines
 
 
@@ -401,7 +382,7 @@ class YamlParseError(Exception):
     pass
 
 
-def get_header_from_yaml(lines: list[str]) -> dict[str, Any]:
+def get_header_from_yaml(lines):
     """
     Get a header dict from input ``lines`` which should be valid YAML.  This
     input will typically be created by get_yaml_from_header.  The output is a
@@ -431,9 +412,9 @@ def get_header_from_yaml(lines: list[str]) -> dict[str, Any]:
         custom odict constructor.
         """
 
-    TableLoader.add_constructor("tag:yaml.org,2002:omap", _construct_odict)
+    TableLoader.add_constructor('tag:yaml.org,2002:omap', _construct_odict)
     # Now actually load the YAML data structure into `meta`
-    header_yaml = textwrap.dedent("\n".join(lines))
+    header_yaml = textwrap.dedent('\n'.join(lines))
     try:
         header = yaml.load(header_yaml, Loader=TableLoader)
     except Exception as err:

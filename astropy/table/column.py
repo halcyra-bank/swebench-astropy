@@ -1,39 +1,24 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
-from __future__ import annotations
 
 import itertools
 import warnings
 import weakref
-from collections.abc import Callable, Iterator, Mapping, Sequence
+
 from copy import deepcopy
-from typing import TYPE_CHECKING, Any, Literal, Self
 
 import numpy as np
-import numpy.typing as npt
 from numpy import ma
 
-from astropy.units import Quantity, StructuredUnit, Unit, UnitBase
-from astropy.units.typing import UnitLike
-from astropy.utils.compat import NUMPY_LT_2_5, NUMPY_LT_2_6
+from astropy.units import Unit, Quantity
 from astropy.utils.console import color_print
-from astropy.utils.data_info import BaseColumnInfo, dtype_info_name
-from astropy.utils.exceptions import AstropyDeprecationWarning
-from astropy.utils.masked import Masked
 from astropy.utils.metadata import MetaData
+from astropy.utils.data_info import BaseColumnInfo, dtype_info_name
 from astropy.utils.misc import dtype_bytes_or_chars
-
-from . import groups, pprint
+from . import groups
+from . import pprint
 
 # These "shims" provide __getitem__ implementations for Column and MaskedColumn
-from ._column_mixins import (
-    _ColumnGetitemShim,
-    _get_string_dtype,
-    _MaskedColumnGetitemShim,
-)
-from ._typing import ColumnFormat, ColumnLike, DataLike
-
-if TYPE_CHECKING:
-    from .table import Table
+from ._column_mixins import _ColumnGetitemShim, _MaskedColumnGetitemShim
 
 # Create a generic TableFormatter object for use by bare columns with no
 # parent table.
@@ -49,37 +34,28 @@ class StringTruncateWarning(UserWarning):
     This does not inherit from AstropyWarning because we want to use
     stacklevel=2 to show the user where the issue occurred in their code.
     """
+    pass
 
 
 # Always emit this warning, not just the first instance
-warnings.simplefilter("always", StringTruncateWarning)
+warnings.simplefilter('always', StringTruncateWarning)
 
 
-def _auto_names(n_cols: int) -> list[str]:
+def _auto_names(n_cols):
     from . import conf
-
     return [str(conf.auto_colname).format(i) for i in range(n_cols)]
 
 
 # list of one and two-dimensional comparison functions, which sometimes return
 # a Column class and sometimes a plain array. Used in __array_wrap__ to ensure
 # they only return plain (masked) arrays (see #1446 and #1685)
-_comparison_functions = {
-    np.greater,
-    np.greater_equal,
-    np.less,
-    np.less_equal,
-    np.not_equal,
-    np.equal,
-    np.isfinite,
-    np.isinf,
-    np.isnan,
-    np.sign,
-    np.signbit,
-}
+_comparison_functions = set(
+    [np.greater, np.greater_equal, np.less, np.less_equal,
+     np.not_equal, np.equal,
+     np.isfinite, np.isinf, np.isnan, np.sign, np.signbit])
 
 
-def col_copy(col: ColumnLike, copy_indices: bool = True) -> ColumnLike:
+def col_copy(col, copy_indices=True):
     """
     Mixin-safe version of Column.copy() (with copy_data=True).
 
@@ -97,11 +73,11 @@ def col_copy(col: ColumnLike, copy_indices: bool = True) -> ColumnLike:
     if isinstance(col, BaseColumn):
         return col.copy()
 
-    newcol = col.copy() if hasattr(col, "copy") else deepcopy(col)
+    newcol = col.copy() if hasattr(col, 'copy') else deepcopy(col)
     # If the column has info defined, we copy it and adjust any indices
     # to point to the copied column.  By guarding with the if statement,
     # we avoid side effects (of creating the default info instance).
-    if "info" in col.__dict__:
+    if 'info' in col.__dict__:
         newcol.info = col.info
         if copy_indices and col.info.indices:
             newcol.info.indices = deepcopy(col.info.indices)
@@ -127,22 +103,18 @@ class FalseArray(np.ndarray):
     shape : tuple
         Data shape
     """
-
-    def __new__(cls, shape: tuple[int, ...]) -> Self:
+    def __new__(cls, shape):
         obj = np.zeros(shape, dtype=bool).view(cls)
         return obj
 
-    def __setitem__(self, item, val) -> None:
+    def __setitem__(self, item, val):
         val = np.asarray(val)
         if np.any(val):
-            raise ValueError(
-                f"Cannot set any element of {type(self).__name__} class to True"
-            )
+            raise ValueError('Cannot set any element of {} class to True'
+                             .format(self.__class__.__name__))
 
 
-def _expand_string_array_for_values(
-    arr: npt.NDArray, values: npt.ArrayLike
-) -> npt.NDArray:
+def _expand_string_array_for_values(arr, values):
     """
     For string-dtype return a version of ``arr`` that is wide enough for ``values``.
     If ``arr`` is not string-dtype or does not need expansion then return ``arr``.
@@ -159,11 +131,7 @@ def _expand_string_array_for_values(
     arr_expanded : np.ndarray
 
     """
-    if arr.dtype.kind in ("U", "S") and values is not np.ma.masked:
-        # Starting with numpy 2.0, np.char.str_len() propagates the mask for
-        # masked data. We want masked values to be preserved so unmask
-        # `values` prior to counting string lengths.
-        values = np.asarray(values)
+    if arr.dtype.kind in ('U', 'S') and values is not np.ma.masked:
         # Find the length of the longest string in the new values.
         values_str_len = np.char.str_len(values).max()
 
@@ -178,29 +146,7 @@ def _expand_string_array_for_values(
     return arr
 
 
-def _contains_ma_masked(
-    values: list, ndim: int, np_ma_masked: np.ma.core.MaskedConstant
-) -> bool:
-    """Look for np.ma.masked in the regular N-d nested sequence.
-
-    This does not create a copy of `data`.
-    """
-    match ndim:
-        case int(neg) if neg < 0:
-            raise AssertionError
-        case 0:
-            return values is np_ma_masked
-        case 1:
-            return any(value is np_ma_masked for value in values)
-        case _:
-            return any(
-                _contains_ma_masked(value, ndim - 1, np_ma_masked) for value in values
-            )
-
-
-def _convert_sequence_data_to_array(
-    data: Sequence[Any], dtype: npt.DTypeLike | None = None
-) -> npt.NDArray | np.ma.MaskedArray:
+def _convert_sequence_data_to_array(data, dtype=None):
     """Convert N-d sequence-like data to ndarray or MaskedArray.
 
     This is the core function for converting Python lists or list of lists to a
@@ -233,12 +179,12 @@ def _convert_sequence_data_to_array(
     """
     np_ma_masked = np.ma.masked  # Avoid repeated lookups of this object
 
-    has_len_gt0 = hasattr(data, "__len__") and len(data) > 0
     # Special case of an homogeneous list of MaskedArray elements (see #8977).
     # np.ma.masked is an instance of MaskedArray, so exclude those values.
-    if has_len_gt0 and all(
-        isinstance(val, np.ma.MaskedArray) and val is not np_ma_masked for val in data
-    ):
+    if (hasattr(data, '__len__')
+        and len(data) > 0
+        and all(isinstance(val, np.ma.MaskedArray)
+                and val is not np_ma_masked for val in data)):
         np_data = np.ma.array(data, dtype=dtype)
         return np_data
 
@@ -247,29 +193,27 @@ def _convert_sequence_data_to_array(
     with warnings.catch_warnings(record=True) as warns:
         # Ensure this warning from numpy is always enabled and that it is not
         # converted to an error (which can happen during pytest).
-        warnings.filterwarnings(
-            "always", category=UserWarning, message=".*converting a masked element.*"
-        )
+        warnings.filterwarnings('always', category=UserWarning,
+                                message='.*converting a masked element.*')
         # FutureWarning in numpy 1.21. See https://github.com/astropy/astropy/issues/11291
         # and https://github.com/numpy/numpy/issues/18425.
-        warnings.filterwarnings(
-            "always",
-            category=FutureWarning,
-            message=".*Promotion of numbers and bools to strings.*",
-        )
-
-        has_unit = has_len_gt0 and any(hasattr(v, "unit") for v in data)
-
+        warnings.filterwarnings('always', category=FutureWarning,
+                                message='.*Promotion of numbers and bools to strings.*')
         try:
-            cls = Quantity if has_unit else np.array
-            np_data = cls(data, dtype=dtype)
+            np_data = np.array(data, dtype=dtype)
         except np.ma.MaskError:
             # Catches case of dtype=int with masked values, instead let it
             # convert to float
             np_data = np.array(data)
         except Exception:
-            dtype = object
-            np_data = np.array(data, dtype=dtype)
+            # Conversion failed for some reason, e.g. [2, 1*u.m] gives TypeError in Quantity.
+            # First try to interpret the data as Quantity. If that still fails then fall
+            # through to object
+            try:
+                np_data = Quantity(data, dtype)
+            except Exception:
+                dtype = object
+                np_data = np.array(data, dtype=dtype)
 
     if np_data.ndim == 0 or (np_data.ndim > 0 and len(np_data) == 0):
         # Implies input was a scalar or an empty list (e.g. initializing an
@@ -281,14 +225,27 @@ def _convert_sequence_data_to_array(
     # Other dtypes like string or complex can have masked values and the
     # np.array() conversion gives the wrong answer (e.g. converting np.ma.masked
     # to the string "0.0").
-    if len(warns) == 0 and np_data.dtype.kind in ("i", "f"):
+    if len(warns) == 0 and np_data.dtype.kind in ('i', 'f'):
         return np_data
 
     # Now we need to determine if there is an np.ma.masked anywhere in input data.
 
-    # Look for np.ma.masked in the regular N-d nested sequence without creating
-    # a copy of `data` in the common case where there are no masked elements.
-    has_masked = _contains_ma_masked(data, np_data.ndim, np_ma_masked)
+    # Make a statement like below to look for np.ma.masked in a nested sequence.
+    # Because np.array(data) succeeded we know that `data` has a regular N-d
+    # structure. Find ma_masked:
+    #   any(any(any(d2 is ma_masked for d2 in d1) for d1 in d0) for d0 in data)
+    # Using this eval avoids creating a copy of `data` in the more-usual case of
+    # no masked elements.
+    any_statement = 'd0 is ma_masked'
+    for ii in reversed(range(np_data.ndim)):
+        if ii == 0:
+            any_statement = f'any({any_statement} for d0 in data)'
+        elif ii == np_data.ndim - 1:
+            any_statement = f'any(d{ii} is ma_masked for d{ii} in d{ii-1})'
+        else:
+            any_statement = f'any({any_statement} for d{ii} in d{ii-1})'
+    context = {'ma_masked': np.ma.masked, 'data': data}
+    has_masked = eval(any_statement, context)
 
     # If there are any masks then explicitly change each one to a fill value and
     # set a mask boolean array. If not has_masked then we're done.
@@ -297,10 +254,10 @@ def _convert_sequence_data_to_array(
         data_filled = np.array(data, dtype=object)
 
         # Make type-appropriate fill value based on initial conversion.
-        if np_data.dtype.kind == "U":
-            fill = ""
-        elif np_data.dtype.kind == "S":
-            fill = b""
+        if np_data.dtype.kind == 'U':
+            fill = ''
+        elif np_data.dtype.kind == 'S':
+            fill = b''
         else:
             # Zero works for every numeric type.
             fill = 0
@@ -330,7 +287,7 @@ def _convert_sequence_data_to_array(
     return np_data
 
 
-def _make_compare(oper: str) -> Callable[[BaseColumn, Any], Any]:
+def _make_compare(oper):
     """
     Make Column comparison methods which encode the ``other`` object to utf-8
     in the case of a bytestring dtype for Py3+.
@@ -340,28 +297,32 @@ def _make_compare(oper: str) -> Callable[[BaseColumn, Any], Any]:
     oper : str
         Operator name
     """
+    swapped_oper = {'__eq__': '__eq__',
+                    '__ne__': '__ne__',
+                    '__gt__': '__lt__',
+                    '__lt__': '__gt__',
+                    '__ge__': '__le__',
+                    '__le__': '__ge__'}[oper]
 
-    def _compare(self: BaseColumn, other) -> Any:
+    def _compare(self, other):
         op = oper  # copy enclosed ref to allow swap below
 
-        # If other is a Quantity, we should let it do the work, since
-        # it can deal with our possible unit (which, for MaskedColumn,
-        # would get dropped below, as '.data' is accessed in super()).
-        if isinstance(other, Quantity):
-            return NotImplemented
+        # Special case to work around #6838.  Other combinations work OK,
+        # see tests.test_column.test_unicode_sandwich_compare().  In this
+        # case just swap self and other.
+        #
+        # This is related to an issue in numpy that was addressed in np 1.13.
+        # However that fix does not make this problem go away, but maybe
+        # future numpy versions will do so.  NUMPY_LT_1_13 to get the
+        # attention of future maintainers to check (by deleting or versioning
+        # the if block below).  See #6899 discussion.
+        # 2019-06-21: still needed with numpy 1.16.
+        if (isinstance(self, MaskedColumn) and self.dtype.kind == 'U'
+                and isinstance(other, MaskedColumn) and other.dtype.kind == 'S'):
+            self, other = other, self
+            op = swapped_oper
 
-        # If we are unicode and other is a column with bytes, defer to it for
-        # doing the unicode sandwich.  This avoids problems like those
-        # discussed in #6838 and #6899.
-        if (
-            self.dtype.kind == "U"
-            and isinstance(other, Column)
-            and other.dtype.kind == "S"
-        ):
-            return NotImplemented
-
-        # If we are bytes, encode other as needed.
-        if self.dtype.char == "S":
+        if self.dtype.char == 'S':
             other = self._encode_str(other)
 
         # Now just let the regular ndarray.__eq__, etc., take over.
@@ -379,111 +340,10 @@ class ColumnInfo(BaseColumnInfo):
     This is required when the object is used as a mixin column within a table,
     but can be used as a general way to store meta information.
     """
-
-    attr_names = BaseColumnInfo.attr_names | {"groups"}
-    _attrs_no_copy = BaseColumnInfo._attrs_no_copy | {"groups"}
-    attrs_from_parent = attr_names
+    attrs_from_parent = BaseColumnInfo.attr_names
     _supports_indexing = True
-    # For structured columns, data is used to store a dict of columns.
-    # Store entries in that dict as name.key instead of name.data.key.
-    _represent_as_dict_primary_data = "data"
 
-    def _represent_as_dict(self) -> dict[str, Any]:
-        result = super()._represent_as_dict()
-        names = self._parent.dtype.names
-        # For a regular column, we are done, but for a structured
-        # column, we use a SerializedColumns to store the pieces.
-        if names is None:
-            return result
-
-        from .serialize import SerializedColumn
-
-        data = SerializedColumn()
-        # If this column has a StructuredUnit, we split it and store
-        # it on the corresponding part. Otherwise, we just store it
-        # as an attribute below.  All other attributes we remove from
-        # the parts, so that we do not store them multiple times.
-        # (Note that attributes are not linked to the parent, so it
-        # is safe to reset them.)
-        # TODO: deal with (some of) this in Column.__getitem__?
-        # Alternatively: should we store info on the first part?
-        # TODO: special-case format somehow? Can we have good formats
-        # for structured columns?
-        unit = self.unit
-        if isinstance(unit, StructuredUnit) and len(unit) == len(names):
-            units = unit.values()
-            unit = None  # No need to store as an attribute as well.
-        else:
-            units = [None] * len(names)
-        for name, part_unit in zip(names, units):
-            part = self._parent.__class__(self._parent[name])
-            part.unit = part_unit
-            part.description = None
-            part.meta = {}
-            part.format = None
-            data[name] = part
-
-        # Create the attributes required to reconstruct the column.
-        result["data"] = data
-        # Store the shape if needed. Just like scalar data, a structured data
-        # column (e.g. with dtype `f8,i8`) can be multidimensional within each
-        # row and have a shape, and that needs to be distinguished from the
-        # case that each entry in the structure has the same shape (e.g.,
-        # distinguist a column with dtype='f8,i8' and 2 elements per row from
-        # one with dtype '2f8,2i8' and just one element per row).
-        if shape := self._parent.shape[1:]:
-            result["shape"] = list(shape)
-        # Also store the standard info attributes since these are
-        # stored on the parent and can thus just be passed on as
-        # arguments.  TODO: factor out with essentially the same
-        # code in serialize._represent_mixin_as_column.
-        if unit is not None and unit != "":
-            result["unit"] = unit
-        if self.format is not None:
-            result["format"] = self.format
-        if self.description is not None:
-            result["description"] = self.description
-        if self.meta:
-            result["meta"] = self.meta
-
-        return result
-
-    def _construct_from_dict(self, map: dict[str, Any]) -> BaseColumn:
-        if not isinstance(map.get("data"), dict):
-            return super()._construct_from_dict(map)
-
-        # Reconstruct a structured Column, by first making an empty column
-        # and then filling it with the structured data.
-        data = map.pop("data")
-        shape = tuple(map.pop("shape", ()))
-        # There are three elements in the shape of `part`:
-        # (table length, shape of structured column, shape of part like '3f8')
-        # The column `shape` only includes the second, so by adding one to its
-        # length to include the table length, we pick off a possible last bit.
-        dtype = np.dtype(
-            [
-                (name, part.dtype, part.shape[len(shape) + 1 :])
-                for name, part in data.items()
-            ]
-        )
-        units = tuple(col.info.unit for col in data.values())
-        if all(unit is not None for unit in units):
-            map["unit"] = StructuredUnit(units, dtype)
-        map.update(dtype=dtype, shape=shape, length=len(data[dtype.names[0]]))
-        # Construct the empty column from `map` (note: 'data' removed above).
-        result = super()._construct_from_dict(map)
-        # Fill it with the structured data.
-        for name in dtype.names:
-            result[name] = data[name]
-        return result
-
-    def new_like(
-        self,
-        cols: list[ColumnLike],
-        length: int,
-        metadata_conflicts: Literal["warn", "error", "silent"] = "warn",
-        name: str | None = None,
-    ) -> BaseColumn:
+    def new_like(self, cols, length, metadata_conflicts='warn', name=None):
         """
         Return a new Column instance which is consistent with the
         input ``cols`` and has ``length`` rows.
@@ -508,13 +368,12 @@ class ColumnInfo(BaseColumnInfo):
             New instance of this class consistent with ``cols``
 
         """
-        attrs = self.merge_cols_attributes(
-            cols, metadata_conflicts, name, ("meta", "unit", "format", "description")
-        )
+        attrs = self.merge_cols_attributes(cols, metadata_conflicts, name,
+                                           ('meta', 'unit', 'format', 'description'))
 
         return self._parent_cls(length=length, **attrs)
 
-    def get_sortable_arrays(self) -> list[npt.NDArray]:
+    def get_sortable_arrays(self):
         """
         Return a list of arrays which can be lexically sorted to represent
         the order of the parent column.
@@ -525,33 +384,20 @@ class ColumnInfo(BaseColumnInfo):
         -------
         arrays : list of ndarray
         """
-        col = self._parent
-        # For a structured array return each of the individual fields in order
-        if col.dtype.names:
-            return [col[name] for name in col.dtype.names]
         return [self._parent]
 
 
 class BaseColumn(_ColumnGetitemShim, np.ndarray):
-    meta = MetaData(default_factory=dict)
 
-    def __new__(  # ruff: ignore[PLR0917]
-        cls,
-        data: DataLike = None,
-        name: str | None = None,
-        dtype: npt.DTypeLike | None = None,
-        shape: tuple[int, ...] = (),
-        length: int = 0,
-        description: str | None = None,
-        unit: UnitLike | None = None,
-        format: ColumnFormat | None = None,
-        meta: Mapping[str, Any] | None = None,
-        copy: bool | None = None,
-        copy_indices: bool = True,
-    ) -> Self:
+    meta = MetaData()
+
+    def __new__(cls, data=None, name=None,
+                dtype=None, shape=(), length=0,
+                description=None, unit=None, format=None, meta=None,
+                copy=False, copy_indices=True):
         if data is None:
-            self_data = np.zeros((length,) + shape, dtype=dtype)
-        elif isinstance(data, BaseColumn) and hasattr(data, "_name"):
+            self_data = np.zeros((length,)+shape, dtype=dtype)
+        elif isinstance(data, BaseColumn) and hasattr(data, '_name'):
             # When unpickling a MaskedColumn, ``data`` will be a bare
             # BaseColumn with none of the expected attributes.  In this case
             # do NOT execute this block which initializes from ``data``
@@ -574,18 +420,16 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
             else:
                 self_data = Quantity(data, unit, dtype=dtype, copy=copy).value
             # If 'info' has been defined, copy basic properties (if needed).
-            if "info" in data.__dict__:
+            if 'info' in data.__dict__:
                 if description is None:
                     description = data.info.description
                 if format is None:
                     format = data.info.format
                 if meta is None:
                     meta = data.info.meta
-                if name is None:
-                    name = data.info.name
 
         else:
-            if np.dtype(dtype).char == "S":
+            if np.dtype(dtype).char == 'S':
                 data = cls._encode_str(data)
             self_data = np.array(data, dtype=dtype, copy=copy)
 
@@ -596,35 +440,32 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
         self._format = format
         self.description = description
         self.meta = meta
-        self.indices = deepcopy(getattr(data, "indices", [])) if copy_indices else []
+        self.indices = deepcopy(getattr(data, 'indices', [])) if copy_indices else []
         for index in self.indices:
             index.replace_col(data, self)
 
         return self
 
     @property
-    def data(self) -> npt.NDArray:
+    def data(self):
         return self.view(np.ndarray)
 
     @property
-    def value(self) -> npt.NDArray:
-        """
-        An alias for the existing ``data`` attribute.
-        """
+    def value(self):
         return self.data
 
     @property
-    def parent_table(self) -> Table | None:
+    def parent_table(self):
         # Note: It seems there are some cases where _parent_table is not set,
         # such after restoring from a pickled Column.  Perhaps that should be
         # fixed, but this is also okay for now.
-        if getattr(self, "_parent_table", None) is None:
+        if getattr(self, '_parent_table', None) is None:
             return None
         else:
             return self._parent_table()
 
     @parent_table.setter
-    def parent_table(self, table: Table | None) -> None:
+    def parent_table(self, table):
         if table is None:
             self._parent_table = None
         else:
@@ -632,12 +473,7 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
 
     info = ColumnInfo()
 
-    def copy(
-        self,
-        order: Literal["C", "F", "A", "K"] = "C",
-        data: npt.ArrayLike | None = None,
-        copy_data: bool = True,
-    ) -> Self:
+    def copy(self, order='C', data=None, copy_data=True):
         """
         Return a copy of the current instance.
 
@@ -688,15 +524,15 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
 
         return out
 
-    def __setstate__(self, state: tuple[Any, ...]) -> None:
+    def __setstate__(self, state):
         """
         Restore the internal state of the Column/MaskedColumn for pickling
         purposes.  This requires that the last element of ``state`` is a
         5-tuple that has Column-specific state values.
         """
         # Get the Column attributes
-        names = ("_name", "_unit", "_format", "description", "meta", "indices")
-        attrs = dict(zip(names, state[-1]))
+        names = ('_name', '_unit', '_format', 'description', 'meta', 'indices')
+        attrs = {name: val for name, val in zip(names, state[-1])}
 
         state = state[:-1]
 
@@ -714,7 +550,7 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
             setattr(self, name, val)
         self._parent_table = None
 
-    def __reduce__(self) -> tuple[Any, ...]:
+    def __reduce__(self):
         """
         Return a 3-tuple for pickling a Column.  Use the super-class
         functionality but then add in a 5-tuple of Column-specific values
@@ -724,41 +560,31 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
         reconstruct_func, reconstruct_func_args, state = super_class.__reduce__(self)
 
         # Define Column-specific attrs and meta that gets added to state.
-        column_state = (
-            self.name,
-            self.unit,
-            self.format,
-            self.description,
-            self.meta,
-            self.indices,
-        )
+        column_state = (self.name, self.unit, self.format, self.description,
+                        self.meta, self.indices)
         state = state + (column_state,)
 
         return reconstruct_func, reconstruct_func_args, state
 
-    def __array_finalize__(self, obj: npt.NDArray | None) -> None:
+    def __array_finalize__(self, obj):
         # Obj will be none for direct call to Column() creator
         if obj is None:
             return
 
-        super().__array_finalize__(obj)
+        if callable(super().__array_finalize__):
+            super().__array_finalize__(obj)
 
         # Self was created from template (e.g. obj[slice] or (obj * 2))
         # or viewcast e.g. obj.view(Column).  In either case we want to
         # init Column attributes for self from obj if possible.
         self.parent_table = None
-        if not hasattr(self, "indices"):  # may have been copied in __new__
+        if not hasattr(self, 'indices'):  # may have been copied in __new__
             self.indices = []
         self._copy_attrs(obj)
-        if "info" in getattr(obj, "__dict__", {}):
+        if 'info' in getattr(obj, '__dict__', {}):
             self.info = obj.info
 
-    def __array_wrap__(
-        self,
-        out_arr: npt.NDArray,
-        context: tuple | None = None,
-        return_scalar: bool = False,
-    ) -> Any:
+    def __array_wrap__(self, out_arr, context=None):
         """
         __array_wrap__ is called at the end of every ufunc.
 
@@ -769,41 +595,35 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
            like sum() or mean()), a Column still linking to a parent_table
            makes little sense, so we return the output viewed as the
            column content (ndarray or MaskedArray).
-           For this case, if numpy tells us to ``return_scalar`` (for numpy
-           >= 2.0, otherwise assume to be true), we use "[()]" to ensure we
+           For this case, we use "[()]" to select everything, and to ensure we
            convert a zero rank array to a scalar. (For some reason np.sum()
            returns a zero rank scalar array while np.mean() returns a scalar;
-           So the [()] is needed for this case.)
+           So the [()] is needed for this case.
 
         2) When the output is created by any function that returns a boolean
            we also want to consistently return an array rather than a column
            (see #1446 and #1685)
         """
-        out_arr = super().__array_wrap__(out_arr, context, return_scalar)
-
-        if self.shape != out_arr.shape or (
-            isinstance(out_arr, BaseColumn)
-            and (context is not None and context[0] in _comparison_functions)
-        ):
-            return out_arr.data[()] if return_scalar else out_arr.data
+        out_arr = super().__array_wrap__(out_arr, context)
+        if (self.shape != out_arr.shape
+            or (isinstance(out_arr, BaseColumn)
+                and (context is not None
+                     and context[0] in _comparison_functions))):
+            return out_arr.data[()]
         else:
             return out_arr
 
     @property
-    def name(self) -> str | None:
+    def name(self):
         """
         The name of this column.
         """
         return self._name
 
     @name.setter
-    def name(self, val: str | None) -> None:
-        if isinstance(val, str):
+    def name(self, val):
+        if val is not None:
             val = str(val)
-        elif val is not None:
-            raise TypeError(
-                f"Expected a str value, got {val} with type {type(val).__name__}"
-            )
 
         if self.parent_table is not None:
             table = self.parent_table
@@ -812,15 +632,17 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
         self._name = val
 
     @property
-    def format(self) -> ColumnFormat | None:
+    def format(self):
         """
         Format string for displaying values in this column.
         """
+
         return self._format
 
     @format.setter
-    def format(self, format_string: ColumnFormat | None) -> None:
-        prev_format = getattr(self, "_format", None)
+    def format(self, format_string):
+
+        prev_format = getattr(self, '_format', None)
 
         self._format = format_string  # set new format string
 
@@ -831,12 +653,12 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
             # revert to restore previous format if there was one
             self._format = prev_format
             raise ValueError(
-                f"Invalid format for column '{self.name}': could not display "
-                "values in this column using this format"
-            ) from err
+                "Invalid format for column '{}': could not display "
+                "values in this column using this format".format(
+                    self.name)) from err
 
     @property
-    def descr(self) -> tuple[str, str, tuple[int, ...]]:
+    def descr(self):
         """Array-interface compliant full description of the column.
 
         This returns a 3-tuple (name, type, shape) that can always be
@@ -844,7 +666,7 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
         """
         return (self.name, self.dtype.str, self.shape[1:])
 
-    def iter_str_vals(self) -> Iterator[str]:
+    def iter_str_vals(self):
         """
         Return an iterator that yields the string-formatted values of this
         column.
@@ -857,11 +679,11 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
         # Iterate over formatted values with no max number of lines, no column
         # name, no unit, and ignoring the returned header info in outs.
         _pformat_col_iter = self._formatter._pformat_col_iter
-        yield from _pformat_col_iter(
-            self, -1, show_name=False, show_unit=False, show_dtype=False, outs={}
-        )
+        for str_val in _pformat_col_iter(self, -1, show_name=False, show_unit=False,
+                                         show_dtype=False, outs={}):
+            yield str_val
 
-    def attrs_equal(self, col: ColumnLike) -> bool:
+    def attrs_equal(self, col):
         """Compare the column attributes of ``col`` to this object.
 
         The comparison attributes are: ``name``, ``unit``, ``dtype``,
@@ -878,40 +700,33 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
             True if all attributes are equal
         """
         if not isinstance(col, BaseColumn):
-            raise ValueError("Comparison `col` must be a Column or MaskedColumn object")
+            raise ValueError('Comparison `col` must be a Column or '
+                             'MaskedColumn object')
 
-        attrs = ("name", "unit", "dtype", "format", "description", "meta")
+        attrs = ('name', 'unit', 'dtype', 'format', 'description', 'meta')
         equal = all(getattr(self, x) == getattr(col, x) for x in attrs)
 
         return equal
 
     @property
-    def _formatter(self) -> pprint.TableFormatter:
+    def _formatter(self):
         return FORMATTER if (self.parent_table is None) else self.parent_table.formatter
 
-    def pformat(
-        self,
-        max_lines: int | None = -1,
-        show_name: bool = True,
-        show_unit: bool = False,
-        show_dtype: bool = False,
-        html: bool = False,
-    ) -> list[str]:
+    def pformat(self, max_lines=None, show_name=True, show_unit=False, show_dtype=False,
+                html=False):
         """Return a list of formatted string representation of column values.
 
-        If ``max_lines=None`` is supplied then the height of the
+        If no value of ``max_lines`` is supplied then the height of the
         screen terminal is used to set ``max_lines``.  If the terminal
         height cannot be determined then the default will be
         determined using the ``astropy.conf.max_lines`` configuration
         item. If a negative value of ``max_lines`` is supplied then
-        there is no line limit applied (default).
+        there is no line limit applied.
 
         Parameters
         ----------
-        max_lines : int or None
-            Maximum lines of output (header + data rows).
-            -1 (default) implies no limit, ``None`` implies using the
-            height of the current terminal.
+        max_lines : int
+            Maximum lines of output (header + data rows)
 
         show_name : bool
             Include column name. Default is True.
@@ -932,26 +747,15 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
 
         """
         _pformat_col = self._formatter._pformat_col
-        lines, outs = _pformat_col(
-            self,
-            max_lines,
-            show_name=show_name,
-            show_unit=show_unit,
-            show_dtype=show_dtype,
-            html=html,
-        )
+        lines, outs = _pformat_col(self, max_lines, show_name=show_name,
+                                   show_unit=show_unit, show_dtype=show_dtype,
+                                   html=html)
         return lines
 
-    def pprint(
-        self,
-        max_lines: int | None = None,
-        show_name: bool = True,
-        show_unit: bool = False,
-        show_dtype: bool = False,
-    ) -> None:
+    def pprint(self, max_lines=None, show_name=True, show_unit=False, show_dtype=False):
         """Print a formatted string representation of column values.
 
-        If ``max_lines=None`` (default) then the height of the
+        If no value of ``max_lines`` is supplied then the height of the
         screen terminal is used to set ``max_lines``.  If the terminal
         height cannot be determined then the default will be
         determined using the ``astropy.conf.max_lines`` configuration
@@ -970,30 +774,20 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
             Include a header row for unit. Default is False.
 
         show_dtype : bool
-            Include column dtype. Default is False.
+            Include column dtype. Default is True.
         """
         _pformat_col = self._formatter._pformat_col
-        lines, outs = _pformat_col(
-            self,
-            max_lines,
-            show_name=show_name,
-            show_unit=show_unit,
-            show_dtype=show_dtype,
-        )
+        lines, outs = _pformat_col(self, max_lines, show_name=show_name, show_unit=show_unit,
+                                   show_dtype=show_dtype)
 
-        n_header = outs["n_header"]
+        n_header = outs['n_header']
         for i, line in enumerate(lines):
             if i < n_header:
-                color_print(line, "red")
+                color_print(line, 'red')
             else:
                 print(line)
 
-    def more(
-        self,
-        max_lines: int | None = None,
-        show_name: bool = True,
-        show_unit: bool = False,
-    ) -> None:
+    def more(self, max_lines=None, show_name=True, show_unit=False):
         """Interactively browse column with a paging interface.
 
         Supported keys::
@@ -1021,12 +815,11 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
 
         """
         _more_tabcol = self._formatter._more_tabcol
-        _more_tabcol(
-            self, max_lines=max_lines, show_name=show_name, show_unit=show_unit
-        )
+        _more_tabcol(self, max_lines=max_lines, show_name=show_name,
+                     show_unit=show_unit)
 
     @property
-    def unit(self) -> UnitBase | None:
+    def unit(self):
         """
         The unit associated with this column.  May be a string or a
         `astropy.units.UnitBase` instance.
@@ -1037,72 +830,29 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
         return self._unit
 
     @unit.setter
-    def unit(self, unit: UnitLike | None) -> None:
+    def unit(self, unit):
         if unit is None:
             self._unit = None
         else:
-            self._unit = Unit(unit, parse_strict="silent")
+            self._unit = Unit(unit, parse_strict='silent')
 
     @unit.deleter
-    def unit(self) -> None:
+    def unit(self):
         self._unit = None
 
-    def searchsorted(
-        self,
-        v,
-        side: Literal["left", "right"] = "left",
-        sorter: npt.ArrayLike | None = None,
-    ) -> int | np.integer | npt.NDArray:
-        """
-        Find indices where elements of ``v`` should be inserted to maintain order.
-
-        This is equivalent to `numpy.searchsorted` applied to the column data.
-
-        Parameters
-        ----------
-        v : array-like
-            Values to insert into the column. A `~astropy.units.Quantity` is not
-            allowed, since the column ``unit`` is not used in the comparison.
-        side : {'left', 'right'}, optional
-            If 'left', the index of the first suitable location found is given.
-            If 'right', return the last such index.
-        sorter : 1-D array-like, optional
-            Optional array of integer indices that sort the column into
-            ascending order.
-
-        Returns
-        -------
-        indices : int or array of ints
-            Array of insertion points with the same shape as ``v``, or an
-            integer if ``v`` is a scalar.
-
-        Raises
-        ------
-        ValueError
-            If ``v`` is a `~astropy.units.Quantity`. For a unit-aware search use
-            ``col.quantity.searchsorted(v)`` or a `~astropy.table.QTable`.
-        """
-        # Not TypeError: np.searchsorted(col, v) calls this method via numpy's
-        # _wrapfunc, which catches TypeError and silently retries on plain arrays.
-        if isinstance(v, Quantity):
-            name = f" {self.info.name!r}" if self.info.name is not None else ""
-            raise ValueError(
-                f"cannot search Column{name} with a Quantity, since the column unit "
-                "is not used in the comparison; use col.quantity.searchsorted(...) "
-                "or a QTable for a unit-aware search"
-            )
-
+    def searchsorted(self, v, side='left', sorter=None):
         # For bytes type data, encode the `v` value as UTF-8 (if necessary) before
         # calling searchsorted. This prevents a factor of 1000 slowdown in
         # searchsorted in this case.
         a = self.data
-        if a.dtype.kind == "S" and not isinstance(v, bytes):
+        if a.dtype.kind == 'S' and not isinstance(v, bytes):
             v = np.asarray(v)
-            if v.dtype.kind == "U":
-                v = np.strings.encode(v, "utf-8")
+            if v.dtype.kind == 'U':
+                v = np.char.encode(v, 'utf-8')
         return np.searchsorted(a, v, side=side, sorter=sorter)
+    searchsorted.__doc__ = np.ndarray.searchsorted.__doc__
 
-    def convert_unit_to(self, new_unit: UnitLike, equivalencies: list = []) -> None:
+    def convert_unit_to(self, new_unit, equivalencies=[]):
         """
         Converts the values of the column in-place from the current
         unit to the given unit.
@@ -1127,30 +877,31 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
         """
         if self.unit is None:
             raise ValueError("No unit set on column")
-        self.data[:] = self.unit.to(new_unit, self.data, equivalencies=equivalencies)
+        self.data[:] = self.unit.to(
+            new_unit, self.data, equivalencies=equivalencies)
         self.unit = new_unit
 
     @property
-    def groups(self) -> groups.ColumnGroups:
-        if not hasattr(self, "_groups"):
+    def groups(self):
+        if not hasattr(self, '_groups'):
             self._groups = groups.ColumnGroups(self)
         return self._groups
 
-    def group_by(self, keys: Table | npt.NDArray) -> Self:
+    def group_by(self, keys):
         """
-        Group this column by the specified ``keys``.
+        Group this column by the specified ``keys``
 
         This effectively splits the column into groups which correspond to
         unique values of the ``keys`` grouping object.  The output is a new
         `Column` or `MaskedColumn` which contains a copy of this column but
         sorted by row according to ``keys``.
 
-        The ``keys`` input to ``group_by`` must be a `~astropy.table.Table`
-        or numpy array with the same length as this column.
+        The ``keys`` input to ``group_by`` must be a numpy array with the
+        same length as this column.
 
         Parameters
         ----------
-        keys : `~astropy.table.Table` or numpy array
+        keys : numpy array
             Key grouping object
 
         Returns
@@ -1160,26 +911,24 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
         """
         return groups.column_group_by(self, keys)
 
-    def _copy_groups(self, out: BaseColumn) -> None:
+    def _copy_groups(self, out):
         """
-        Copy current groups into a copy of self ``out``.
+        Copy current groups into a copy of self ``out``
         """
         if self.parent_table:
-            if hasattr(self.parent_table, "_groups"):
-                out._groups = groups.ColumnGroups(
-                    out, indices=self.parent_table._groups._indices
-                )
-        elif hasattr(self, "_groups"):
+            if hasattr(self.parent_table, '_groups'):
+                out._groups = groups.ColumnGroups(out, indices=self.parent_table._groups._indices)
+        elif hasattr(self, '_groups'):
             out._groups = groups.ColumnGroups(out, indices=self._groups._indices)
 
     # Strip off the BaseColumn-ness for repr and str so that
     # MaskedColumn.data __repr__ does not include masked_BaseColumn(data =
     # [1 2], ...).
-    def __repr__(self) -> str:
+    def __repr__(self):
         return np.asarray(self).__repr__()
 
     @property
-    def quantity(self) -> Quantity:
+    def quantity(self):
         """
         A view of this table column as a `~astropy.units.Quantity` object with
         units given by the Column's `unit` parameter.
@@ -1187,11 +936,9 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
         # the Quantity initializer is used here because it correctly fails
         # if the column's values are non-numeric (like strings), while .view
         # will happily return a quantity with gibberish for numerical values
-        return Quantity(
-            self, self.unit, copy=False, dtype=self.dtype, order="A", subok=True
-        )
+        return Quantity(self, self.unit, copy=False, dtype=self.dtype, order='A', subok=True)
 
-    def to(self, unit: UnitLike, equivalencies: list = [], **kwargs) -> Quantity:
+    def to(self, unit, equivalencies=[], **kwargs):
         """
         Converts this table column to a `~astropy.units.Quantity` object with
         the requested units.
@@ -1213,56 +960,42 @@ class BaseColumn(_ColumnGetitemShim, np.ndarray):
         """
         return self.quantity.to(unit, equivalencies)
 
-    def _copy_attrs(self, obj) -> None:
+    def _copy_attrs(self, obj):
         """
-        Copy key column attributes from ``obj`` to self.
+        Copy key column attributes from ``obj`` to self
         """
-        for attr in ("name", "unit", "_format", "description"):
+        for attr in ('name', 'unit', '_format', 'description'):
             val = getattr(obj, attr, None)
             setattr(self, attr, val)
 
         # Light copy of meta if it is not empty
-        obj_meta = getattr(obj, "meta", None)
+        obj_meta = getattr(obj, 'meta', None)
         if obj_meta:
             self.meta = obj_meta.copy()
 
     @staticmethod
-    def _encode_str(value) -> Any:
+    def _encode_str(value):
         """
-        Encode anything that is unicode-ish as utf-8.
-
-        Parameters
-        ----------
-        value : object
-            Value assigned to, compared with, or used to create a bytes column.
-
-        Returns
-        -------
-        value : object
-            ``value`` with any text encoded as utf-8 bytes; masked input stays
-            masked.
+        Encode anything that is unicode-ish as utf-8.  This method is only
+        called for Py3+.
         """
         if isinstance(value, str):
-            value = value.encode("utf-8")
+            value = value.encode('utf-8')
         elif isinstance(value, bytes) or value is np.ma.masked:
             pass
         else:
-            dtype = _get_string_dtype(value)
-            if dtype == "S":
-                # Nothing to encode, so skip the array conversion.
-                return value
-            arr = np.asarray(value, dtype=dtype)
-            if arr.dtype.char == "U":
-                arr = np.strings.encode(arr, encoding="utf-8")
+            arr = np.asarray(value)
+            if arr.dtype.char == 'U':
+                arr = np.char.encode(arr, encoding='utf-8')
                 if isinstance(value, np.ma.MaskedArray):
                     arr = np.ma.array(arr, mask=value.mask, copy=False)
-                value = arr
+            value = arr
 
         return value
 
-    def tolist(self) -> list:
-        if self.dtype.kind == "S":
-            return np.strings.decode(self, encoding="utf-8").tolist()
+    def tolist(self):
+        if self.dtype.kind == 'S':
+            return np.chararray.decode(self, encoding='utf-8').tolist()
         else:
             return super().tolist()
 
@@ -1293,12 +1026,6 @@ class Column(BaseColumn):
         accepts a single value and returns a string.
     meta : dict-like or None
         Meta-data associated with the column
-    copy : bool or None, optional
-        Copy the input ``data``.  If `True` always copy, if `False` never copy
-        (raising a `ValueError` if a copy cannot be avoided), and if `None`
-        (default) copy only if needed, following the `numpy.array` convention.
-    copy_indices : bool, optional
-        Copy any indices in the input ``data``. Default is True.
 
     Examples
     --------
@@ -1336,69 +1063,28 @@ class Column(BaseColumn):
 
       The default ``dtype`` is ``np.float64``.  The ``shape`` argument is the
       array shape of a single cell in the column.
-
-    To access the ``Column`` data as a raw `numpy.ndarray` object, you can use
-    one of the ``data`` or ``value`` attributes (which are equivalent)::
-
-        col.data
-        col.value
     """
 
-    def __new__(  # ruff: ignore[PLR0917]
-        cls,
-        data: DataLike = None,
-        name: str | None = None,
-        dtype: npt.DTypeLike | None = None,
-        shape: tuple[int, ...] = (),
-        length: int = 0,
-        description: str | None = None,
-        unit: UnitLike | None = None,
-        format: ColumnFormat | None = None,
-        meta: Mapping[str, Any] | None = None,
-        copy: bool | None = None,
-        copy_indices: bool = True,
-    ) -> Self:
+    def __new__(cls, data=None, name=None,
+                dtype=None, shape=(), length=0,
+                description=None, unit=None, format=None, meta=None,
+                copy=False, copy_indices=True):
+
         if isinstance(data, MaskedColumn) and np.any(data.mask):
-            raise TypeError(
-                "Cannot convert a MaskedColumn with masked value to a Column"
-            )
+            raise TypeError("Cannot convert a MaskedColumn with masked value to a Column")
 
         self = super().__new__(
-            cls,
-            data=data,
-            name=name,
-            dtype=dtype,
-            shape=shape,
-            length=length,
-            description=description,
-            unit=unit,
-            format=format,
-            meta=meta,
-            copy=copy,
-            copy_indices=copy_indices,
-        )
+            cls, data=data, name=name, dtype=dtype, shape=shape, length=length,
+            description=description, unit=unit, format=format, meta=meta,
+            copy=copy, copy_indices=copy_indices)
         return self
 
-    def __setattr__(self, item: str, value) -> None:
+    def __setattr__(self, item, value):
         if not isinstance(self, MaskedColumn) and item == "mask":
-            raise AttributeError(
-                "cannot set mask value to a column in non-masked Table"
-            )
-        if not NUMPY_LT_2_5 and item == "dtype":
-            warnings.warn(
-                "Setting the Column dtype attribute is deprecated since astropy 8.0.0 "
-                "and it will stop working in a future version. "
-                "As an alternative, you can create a view with a new dtype via "
-                "column.view(dtype=new_dtype). This follows a similar "
-                "deprecation in numpy 2.5.0.",
-                AstropyDeprecationWarning,
-                stacklevel=2,
-            )
-            self._set_dtype(value)
-        else:
-            super().__setattr__(item, value)
+            raise AttributeError("cannot set mask value to a column in non-masked Table")
+        super().__setattr__(item, value)
 
-        if item == "unit" and issubclass(self.dtype.type, np.number):
+        if item == 'unit' and issubclass(self.dtype.type, np.number):
             try:
                 converted = self.parent_table._convert_col_for_table(self)
             except AttributeError:  # Either no parent table or parent table is None
@@ -1407,7 +1093,7 @@ class Column(BaseColumn):
                 if converted is not self:
                     self.parent_table.replace_column(self.name, converted)
 
-    def _base_repr_(self, html: bool = False) -> str:
+    def _base_repr_(self, html=False):
         # If scalar then just convert to correct numpy type and use numpy repr
         if self.ndim == 0:
             return repr(self.item())
@@ -1415,51 +1101,48 @@ class Column(BaseColumn):
         descr_vals = [self.__class__.__name__]
         unit = None if self.unit is None else str(self.unit)
         shape = None if self.ndim <= 1 else self.shape[1:]
-        for attr, val in (
-            ("name", self.name),
-            ("dtype", dtype_info_name(self.dtype)),
-            ("shape", shape),
-            ("unit", unit),
-            ("format", self.format),
-            ("description", self.description),
-            ("length", len(self)),
-        ):
-            if val is not None:
-                descr_vals.append(f"{attr}={val!r}")
+        for attr, val in (('name', self.name),
+                          ('dtype', dtype_info_name(self.dtype)),
+                          ('shape', shape),
+                          ('unit', unit),
+                          ('format', self.format),
+                          ('description', self.description),
+                          ('length', len(self))):
 
-        descr = "<" + " ".join(descr_vals) + ">\n"
+            if val is not None:
+                descr_vals.append(f'{attr}={val!r}')
+
+        descr = '<' + ' '.join(descr_vals) + '>\n'
 
         if html:
             from astropy.utils.xml.writer import xml_escape
-
             descr = xml_escape(descr)
 
         data_lines, outs = self._formatter._pformat_col(
-            self, show_name=False, show_unit=False, show_length=False, html=html
-        )
+            self, show_name=False, show_unit=False, show_length=False, html=html)
 
-        out = descr + "\n".join(data_lines)
+        out = descr + '\n'.join(data_lines)
 
         return out
 
-    def _repr_html_(self) -> str:
+    def _repr_html_(self):
         return self._base_repr_(html=True)
 
-    def __repr__(self) -> str:
+    def __repr__(self):
         return self._base_repr_(html=False)
 
-    def __str__(self) -> str:
+    def __str__(self):
         # If scalar then just convert to correct numpy type and use numpy repr
         if self.ndim == 0:
             return str(self.item())
 
         lines, outs = self._formatter._pformat_col(self)
-        return "\n".join(lines)
+        return '\n'.join(lines)
 
-    def __bytes__(self) -> bytes:
-        return str(self).encode("utf-8")
+    def __bytes__(self):
+        return str(self).encode('utf-8')
 
-    def _check_string_truncate(self, value) -> None:
+    def _check_string_truncate(self, value):
         """
         Emit a warning if any elements of ``value`` will be truncated when
         ``value`` is assigned to self.
@@ -1476,15 +1159,14 @@ class Column(BaseColumn):
         self_str_len = dtype_bytes_or_chars(self.dtype)
 
         if value_str_len > self_str_len:
-            warnings.warn(
-                f"truncated right side string(s) longer than {self_str_len} "
-                "character(s) during assignment",
-                StringTruncateWarning,
-                stacklevel=3,
-            )
+            warnings.warn('truncated right side string(s) longer than {} '
+                          'character(s) during assignment'
+                          .format(self_str_len),
+                          StringTruncateWarning,
+                          stacklevel=3)
 
-    def __setitem__(self, index, value) -> None:
-        if self.dtype.char == "S":
+    def __setitem__(self, index, value):
+        if self.dtype.char == 'S':
             value = self._encode_str(value)
 
         # Issue warning for string assignment that truncates ``value``
@@ -1498,19 +1180,14 @@ class Column(BaseColumn):
         # order-of-magnitude speed-up. [#2994]
         self.data[index] = value
 
-    __eq__ = _make_compare("__eq__")
-    __ne__ = _make_compare("__ne__")
-    __gt__ = _make_compare("__gt__")
-    __lt__ = _make_compare("__lt__")
-    __ge__ = _make_compare("__ge__")
-    __le__ = _make_compare("__le__")
+    __eq__ = _make_compare('__eq__')
+    __ne__ = _make_compare('__ne__')
+    __gt__ = _make_compare('__gt__')
+    __lt__ = _make_compare('__lt__')
+    __ge__ = _make_compare('__ge__')
+    __le__ = _make_compare('__le__')
 
-    def insert(
-        self,
-        obj: int | slice | Sequence[int],
-        values: npt.ArrayLike,
-        axis: int | None = 0,
-    ) -> Self:
+    def insert(self, obj, values, axis=0):
         """
         Insert values before the given indices in the column and return
         a new `~astropy.table.Column` object.
@@ -1535,7 +1212,7 @@ class Column(BaseColumn):
             A copy of column with ``values`` and ``mask`` inserted.  Note that the
             insertion does not occur in-place: a new column is returned.
         """
-        if self.dtype.kind == "O":
+        if self.dtype.kind == 'O':
             # Even if values is array-like (e.g. [1,2,3]), insert as a single
             # object.  Numpy.insert instead inserts each element in an array-like
             # input individually.
@@ -1569,7 +1246,6 @@ class MaskedColumnInfo(ColumnInfo):
     but can be used as a general way to store meta information.  In this case
     it just adds the ``mask_val`` attribute.
     """
-
     # Add `serialize_method` attribute to the attrs that MaskedColumnInfo knows
     # about.  This allows customization of the way that MaskedColumn objects
     # get written to file depending on format.  The default is to use whatever
@@ -1577,37 +1253,30 @@ class MaskedColumnInfo(ColumnInfo):
     # a NULL value within the data itself.  If serialize_method is 'data_mask'
     # then the mask is explicitly written out as a separate column if there
     # are any masked values.  See also code below.
-    attr_names = ColumnInfo.attr_names | {"serialize_method"}
+    attr_names = ColumnInfo.attr_names | {'serialize_method'}
 
     # When `serialize_method` is 'data_mask', and data and mask are being written
     # as separate columns, use column names <name> and <name>.mask (instead
     # of default encoding as <name>.data and <name>.mask).
-    _represent_as_dict_primary_data = "data"
+    _represent_as_dict_primary_data = 'data'
 
     mask_val = np.ma.masked
 
-    def __init__(self, bound: bool = False) -> None:
+    def __init__(self, bound=False):
         super().__init__(bound)
 
         # If bound to a data object instance then create the dict of attributes
         # which stores the info attribute values.
         if bound:
             # Specify how to serialize this object depending on context.
-            self.serialize_method = {
-                "fits": "null_value",
-                "ecsv": "null_value",
-                "hdf5": "data_mask",
-                "parquet": "data_mask",
-                None: "null_value",
-            }
+            self.serialize_method = {'fits': 'null_value',
+                                     'ecsv': 'null_value',
+                                     'hdf5': 'data_mask',
+                                     'parquet': 'data_mask',
+                                     None: 'null_value'}
 
-    def _represent_as_dict(self) -> dict[str, Any]:
+    def _represent_as_dict(self):
         out = super()._represent_as_dict()
-        # If we are a structured masked column, then our parent class,
-        # ColumnInfo, will already have set up a dict with masked parts,
-        # which will be serialized later, so no further work needed here.
-        if self._parent.dtype.names is not None:
-            return out
 
         col = self._parent
 
@@ -1615,25 +1284,23 @@ class MaskedColumnInfo(ColumnInfo):
         # 'data_mask', that means to serialize using an explicit mask column.
         method = self.serialize_method[self._serialize_context]
 
-        if method == "data_mask":
+        if method == 'data_mask':
             # Note: a driver here is a performance issue in #8443 where repr() of a
             # np.ma.MaskedArray value is up to 10 times slower than repr of a normal array
             # value.  So regardless of whether there are masked elements it is useful to
             # explicitly define this as a serialized column and use col.data.data (ndarray)
             # instead of letting it fall through to the "standard" serialization machinery.
-            out["data"] = col.data.data
+            out['data'] = col.data.data
 
             if np.any(col.mask):
                 # Only if there are actually masked elements do we add the ``mask`` column
-                out["mask"] = col.mask
+                out['mask'] = col.mask
 
-        elif method == "null_value":
+        elif method == 'null_value':
             pass
 
         else:
-            raise ValueError(
-                'serialize method must be either "data_mask" or "null_value"'
-            )
+            raise ValueError('serialize method must be either "data_mask" or "null_value"')
 
         return out
 
@@ -1649,9 +1316,8 @@ class MaskedColumn(Column, _MaskedColumnGetitemShim, ma.MaskedArray):
         Column name and key for reference within Table
     mask : list, ndarray or None
         Boolean mask for which True indicates missing or invalid data
-    fill_value : scalar or None
-        Value used when filling masked column elements.  Must be compatible
-        with the column ``dtype``.
+    fill_value : float, int, str, or None
+        Value used when filling masked column elements
     dtype : `~numpy.dtype`-like
         Data type for column
     shape : tuple or ()
@@ -1669,12 +1335,6 @@ class MaskedColumn(Column, _MaskedColumnGetitemShim, ma.MaskedArray):
         accepts a single value and returns a string.
     meta : dict-like or None
         Meta-data associated with the column
-    copy : bool or None, optional
-        Copy the input ``data``.  If `True` always copy, if `False` never copy
-        (raising a `ValueError` if a copy cannot be avoided), and if `None`
-        (default) copy only if needed, following the `numpy.array` convention.
-    copy_indices : bool, optional
-        Copy any indices in the input ``data``. Default is True.
 
     Examples
     --------
@@ -1715,42 +1375,19 @@ class MaskedColumn(Column, _MaskedColumnGetitemShim, ma.MaskedArray):
 
       The default ``dtype`` is ``np.float64``.  The ``shape`` argument is the
       array shape of a single cell in the column.
-
-    To access the ``Column`` data as a raw `numpy.ma.MaskedArray` object, you can
-    use one of the ``data`` or ``value`` attributes (which are equivalent)::
-
-        col.data
-        col.value
     """
-
     info = MaskedColumnInfo()
 
-    def __new__(  # ruff: ignore[PLR0917]
-        cls,
-        data: DataLike = None,
-        name: str | None = None,
-        mask: npt.ArrayLike | None = None,
-        fill_value=None,
-        dtype: npt.DTypeLike | None = None,
-        shape: tuple[int, ...] = (),
-        length: int = 0,
-        description: str | None = None,
-        unit: UnitLike | None = None,
-        format: ColumnFormat | None = None,
-        meta: Mapping[str, Any] | None = None,
-        copy: bool | None = None,
-        copy_indices: bool = True,
-    ) -> Self:
+    def __new__(cls, data=None, name=None, mask=None, fill_value=None,
+                dtype=None, shape=(), length=0,
+                description=None, unit=None, format=None, meta=None,
+                copy=False, copy_indices=True):
+
         if mask is None:
             # If mask is None then we need to determine the mask (if any) from the data.
             # The naive method is looking for a mask attribute on data, but this can fail,
             # see #8816.  Instead use ``MaskedArray`` to do the work.
-            # Use an object array so that inferring the mask does not convert mixed
-            # bytes and text (which can raise UnicodeDecodeError).
-            mask_dtype = None
-            if isinstance(data, (list, tuple)) and np.dtype(dtype).kind in "SUO":
-                mask_dtype = object
-            mask = ma.MaskedArray(data, dtype=mask_dtype).mask
+            mask = ma.MaskedArray(data).mask
             if mask is np.ma.nomask:
                 # Handle odd-ball issue with np.ma.nomask (numpy #13758), and see below.
                 mask = False
@@ -1773,35 +1410,22 @@ class MaskedColumn(Column, _MaskedColumnGetitemShim, ma.MaskedArray):
 
         # First just pass through all args and kwargs to BaseColumn, then wrap that object
         # with MaskedArray.
-        self_data = BaseColumn(
-            data,
-            dtype=dtype,
-            shape=shape,
-            length=length,
-            name=name,
-            unit=unit,
-            format=format,
-            description=description,
-            meta=meta,
-            copy=copy,
-            copy_indices=copy_indices,
-        )
+        self_data = BaseColumn(data, dtype=dtype, shape=shape, length=length, name=name,
+                               unit=unit, format=format, description=description,
+                               meta=meta, copy=copy, copy_indices=copy_indices)
         self = ma.MaskedArray.__new__(cls, data=self_data, mask=mask)
         # The above process preserves info relevant for Column, but this does
         # not include serialize_method (and possibly other future attributes)
         # relevant for MaskedColumn, so we set info explicitly.
-        if "info" in getattr(data, "__dict__", {}):
+        if 'info' in getattr(data, '__dict__', {}):
             self.info = data.info
 
         # Note: do not set fill_value in the MaskedArray constructor because this does not
         # go through the fill_value workarounds.
-        if fill_value is None:
-            data_fill_value = getattr(data, "fill_value", None)
-            if (
-                data_fill_value is not None
-                and data_fill_value != np.ma.default_fill_value(data.dtype)
-            ):
-                fill_value = np.array(data_fill_value, self.dtype)[()]
+        if fill_value is None and getattr(data, 'fill_value', None) is not None:
+            # Coerce the fill_value to the correct type since `data` may be a
+            # different dtype than self.
+            fill_value = np.array(data.fill_value, self.dtype)[()]
         self.fill_value = fill_value
 
         self.parent_table = None
@@ -1812,76 +1436,15 @@ class MaskedColumn(Column, _MaskedColumnGetitemShim, ma.MaskedArray):
 
         return self
 
-    def __array_finalize__(self, obj: npt.NDArray | None) -> None:
-        super().__array_finalize__(obj)
-
-        # MaskedArray.__array_finalize__ (via _update_from) copies the attributes of
-        # ``obj`` into self.__dict__ and into ``self._optinfo``, a dict that numpy then
-        # re-applies to every MaskedArray derived from self, e.g. in __getitem__ and
-        # comparisons.  ``indices`` must not travel that way: a slice of a slice would
-        # silently pick up the original column's index and deep-copy it, sorted data
-        # and all, on every further slice (see #16089).  The ``indices`` attribute set
-        # on self above is fine: it is either a fresh [] or, in MaskedColumn.__new__,
-        # the list from the bare BaseColumn template.
-        if obj is not None:
-            self._optinfo.pop("indices", None)
-
-    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
-        out = super().__deepcopy__(memo)
-
-        # MaskedArray.__deepcopy__ copies self.__dict__ entries directly via
-        # deepcopy(), bypassing the DataInfo descriptor.  That leaves a raw
-        # deep-copied MaskedColumnInfo in out.__dict__["info"] which has
-        # _attrs (e.g. serialize_method) but lacks bound-only slot state such
-        # as _format_funcs.  Re-assigning through the descriptor (DataInfo.__set__)
-        # creates a fresh bound MaskedColumnInfo, copies across the _attrs from
-        # the raw object, and sets _format_funcs = {} as expected.
-        #
-        # See https://github.com/astropy/astropy/pull/19466 for more details.
-        if "info" in out.__dict__:
-            out.info = self.info
-
-        return out
-
-    def __array_wrap__(
-        self,
-        out_arr: npt.NDArray,
-        context: tuple | None = None,
-        return_scalar: bool = False,
-    ) -> Any:
-        out_arr = super().__array_wrap__(out_arr, context, return_scalar)
-
-        if NUMPY_LT_2_6:
-            # Workaround for a numpy.ma bug, fixed upstream by
-            # https://github.com/numpy/numpy/pull/32423: MaskedArray's
-            # _update_from copied the input's raw `_fill_value` into the
-            # output without checking it was still valid for the output's
-            # dtype.  Mirror the fix numpy made to _update_from here.
-            fill_value = getattr(out_arr, "_fill_value", None)
-            out_dtype = getattr(out_arr, "dtype", None)
-            if (
-                fill_value is not None
-                and out_dtype is not None
-                and out_dtype != self.dtype
-            ):
-                try:
-                    out_arr._fill_value = ma.core._check_fill_value(
-                        fill_value, out_dtype
-                    )
-                except (TypeError, ValueError, OverflowError):
-                    out_arr._fill_value = None
-
-        return out_arr
-
     @property
-    def fill_value(self) -> Any:
+    def fill_value(self):
         return self.get_fill_value()  # defer to native ma.MaskedArray method
 
     @fill_value.setter
-    def fill_value(self, val) -> None:
+    def fill_value(self, val):
         """Set fill value both in the masked column view and in the parent table
-        if it exists.  Setting one or the other alone doesn't work.
-        """
+        if it exists.  Setting one or the other alone doesn't work."""
+
         # another ma bug workaround: If the value of fill_value for a string array is
         # requested but not yet set then it gets created as 'N/A'.  From this point onward
         # any new fill_values are truncated to 3 characters.  Note that this does not
@@ -1901,7 +1464,7 @@ class MaskedColumn(Column, _MaskedColumnGetitemShim, ma.MaskedArray):
         self.set_fill_value(val)  # defer to native ma.MaskedArray method
 
     @property
-    def data(self) -> np.ma.MaskedArray:
+    def data(self):
         """The plain MaskedArray data held by this column."""
         out = self.view(np.ma.MaskedArray)
         # By default, a MaskedArray view will set the _baseclass to be the
@@ -1910,18 +1473,7 @@ class MaskedColumn(Column, _MaskedColumnGetitemShim, ma.MaskedArray):
         out._baseclass = np.ndarray
         return out
 
-    @property
-    def quantity(self) -> Quantity:
-        """
-        Return view of this table column as a masked `~astropy.units.Quantity`.
-
-        The result is a `~astropy.utils.masked.Masked` quantity that shares
-        the unit, data, and the mask with this column, even if no elements are
-        masked.
-        """
-        return Masked(super().quantity, mask=self.mask, copy=False)
-
-    def filled(self, fill_value=None) -> Column:
+    def filled(self, fill_value=None):
         """Return a copy of self, with masked values filled with a given value.
 
         Parameters
@@ -1942,27 +1494,14 @@ class MaskedColumn(Column, _MaskedColumnGetitemShim, ma.MaskedArray):
 
         data = super().filled(fill_value)
         # Use parent table definition of Column if available
-        column_cls = (
-            self.parent_table.Column if (self.parent_table is not None) else Column
-        )
+        column_cls = self.parent_table.Column if (self.parent_table is not None) else Column
 
-        out = column_cls(
-            name=self.name,
-            data=data,
-            unit=self.unit,
-            format=self.format,
-            description=self.description,
-            meta=deepcopy(self.meta),
-        )
+        out = column_cls(name=self.name, data=data, unit=self.unit,
+                         format=self.format, description=self.description,
+                         meta=deepcopy(self.meta))
         return out
 
-    def insert(
-        self,
-        obj: int | slice | Sequence[int],
-        values: npt.ArrayLike,
-        mask: npt.ArrayLike | None = None,
-        axis: int | None = 0,
-    ) -> Self:
+    def insert(self, obj, values, mask=None, axis=0):
         """
         Insert values along the given axis before the given indices and return
         a new `~astropy.table.MaskedColumn` object.
@@ -1992,7 +1531,7 @@ class MaskedColumn(Column, _MaskedColumnGetitemShim, ma.MaskedArray):
         """
         self_ma = self.data  # self viewed as MaskedArray
 
-        if self.dtype.kind == "O":
+        if self.dtype.kind == 'O':
             # Even if values is array-like (e.g. [1,2,3]), insert as a single
             # object.  Numpy.insert instead inserts each element in an array-like
             # input individually.
@@ -2003,9 +1542,9 @@ class MaskedColumn(Column, _MaskedColumnGetitemShim, ma.MaskedArray):
             new_data = np.insert(self_ma.data, obj, values, axis=axis)
 
         if mask is None:
-            mask = getattr(values, "mask", np.ma.nomask)
+            mask = getattr(values, 'mask', np.ma.nomask)
             if mask is np.ma.nomask:
-                if self.dtype.kind == "O":
+                if self.dtype.kind == 'O':
                     mask = False
                 else:
                     mask = np.zeros(np.shape(values), dtype=bool)
@@ -2021,20 +1560,14 @@ class MaskedColumn(Column, _MaskedColumnGetitemShim, ma.MaskedArray):
 
         return out
 
-    def convert_unit_to(self, new_unit: UnitLike, equivalencies: list = []) -> None:
-        # This is a workaround to fix gh-9521
-        super().convert_unit_to(new_unit, equivalencies)
-        self._basedict["_unit"] = new_unit
-        self._optinfo["_unit"] = new_unit
-
-    def _copy_attrs_slice(self, out: BaseColumn) -> BaseColumn:
+    def _copy_attrs_slice(self, out):
         # Fixes issue #3023: when calling getitem with a MaskedArray subclass
         # the original object attributes are not copied.
         if out.__class__ is self.__class__:
             # TODO: this part is essentially the same as what is done in
             # __array_finalize__ and could probably be called directly in our
             # override of __getitem__ in _columns_mixins.pyx). Refactor?
-            if "info" in self.__dict__:
+            if 'info' in self.__dict__:
                 out.info = self.info
             out.parent_table = None
             # we need this because __getitem__ does a shallow copy of indices
@@ -2043,9 +1576,9 @@ class MaskedColumn(Column, _MaskedColumnGetitemShim, ma.MaskedArray):
             out._copy_attrs(self)
         return out
 
-    def __setitem__(self, index, value) -> None:
+    def __setitem__(self, index, value):
         # Issue warning for string assignment that truncates ``value``
-        if self.dtype.char == "S":
+        if self.dtype.char == 'S':
             value = self._encode_str(value)
 
         if issubclass(self.dtype.type, np.character):
@@ -2056,7 +1589,7 @@ class MaskedColumn(Column, _MaskedColumnGetitemShim, ma.MaskedArray):
             # Check for string truncation after filling masked items with
             # empty (zero-length) string.  Note that filled() does not make
             # a copy if there are no masked items.
-            self._check_string_truncate(value.filled(""))
+            self._check_string_truncate(value.filled(''))
 
         # update indices
         self.info.adjust_indices(index, value, len(self))
@@ -2069,3 +1602,4 @@ class MaskedColumn(Column, _MaskedColumnGetitemShim, ma.MaskedArray):
     more = BaseColumn.more
     pprint = BaseColumn.pprint
     pformat = BaseColumn.pformat
+    convert_unit_to = BaseColumn.convert_unit_to

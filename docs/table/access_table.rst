@@ -40,7 +40,6 @@ to update the original table data or properties. See also the section on
   t['a'][1]    # Row 1 of column 'a'
   t[1]         # Row 1
   t[1]['a']    # Column 'a' of row 1
-  t[1][1:]     # Row 1, columns b and c
   t[2:5]       # Table object with rows 2:5
   t[[1, 3, 4]]  # Table object with rows 1, 3, 4 (copy)
   t[np.array([1, 3, 4])]  # Table object with rows 1, 3, 4 (copy)
@@ -178,7 +177,7 @@ Accessing Properties
 
 The code below shows accessing the table columns as a |TableColumns| object,
 getting the column names, table metadata, and number of table rows. The table
-metadata is a :class:`dict` by default.
+metadata is an `~collections.OrderedDict` by default.
 ::
 
   >>> t.columns
@@ -210,7 +209,7 @@ column with a numerical index::
 
 
   >>> t['a'][1]  # Row 1 of column 'a'
-  np.int32(3)
+  3
 
 When a table column is printed, it is formatted according to the ``format``
 attribute (see :ref:`table_format_string`). Note the difference between the
@@ -237,7 +236,7 @@ Likewise a table row and a column from that row can be selected::
      3.000     4     5
 
   >>> t[1]['a']  # Column 'a' of row 1
-  np.int32(3)
+  3
 
 A |Row| object has the same columns and metadata as its parent table::
 
@@ -316,53 +315,17 @@ structured array by creating a copy or reference with :func:`numpy.array`::
   >>> data = np.array(t, copy=False)  # reference to data in t
 
 
-Possibly missing columns
-^^^^^^^^^^^^^^^^^^^^^^^^
-
-In some cases it might not be guaranteed that a column is present in a table,
-but there does exist a good default value that can be used if it is not. The
-columns of a |Table| can be represented as a :class:`dict` subclass instance
-through the ``columns`` attribute, which means that a replacement for missing
-columns can be provided using the :meth:`dict.get` method::
-
-    >>> t.columns.get("b", np.zeros(len(t)))
-    <Column name='b' dtype='int32' length=5>
-     1
-     4
-     7
-    10
-    13
-    >>> t.columns.get("x", np.zeros(len(t)))
-    array([0., 0., 0., 0., 0.])
-
-In case of a single |Row| it is possible to use its
-:meth:`~astropy.table.Row.get` method without having to go through
-``columns``::
-
-    >>> row = t[2]
-    >>> row.get("c", -1)
-    np.int32(8)
-    >>> row.get("y", -1)
-    -1
-
-
 Table Equality
 --------------
 
 We can check table data equality using two different methods:
 
-- The ``==`` comparison operators. In the general case, this returns a 1D array
-  with ``dtype=bool`` mapping each row to ``True`` if and only if the *entire row*
-  matches. For incomparable data (different ``dtype`` or unbroadcastable lengths),
-  a boolean ``False`` is returned.
-  This is in contrast to the behavior of ``numpy`` where trying to compare
-  structured arrays might raise exceptions.
+- The ``==`` comparison operator. This returns a `True` or `False` for
+  each row if the *entire row* matches. This is the same as the behavior of
+  ``numpy`` structured arrays.
 - Table :meth:`~astropy.table.Table.values_equal` to compare table values
   element-wise. This returns a boolean `True` or `False` for each table
   *element*, so you get a `~astropy.table.Table` of values.
-
-.. note:: both methods will report equality *after* broadcasting, which
-  matches ``numpy`` array comparison.
 
 Examples
 ^^^^^^^^
@@ -445,9 +408,6 @@ To print a formatted table::
 
   >>> arr = np.arange(3000).reshape(100, 30)  # 100 rows x 30 columns array
   >>> t = Table(arr)
-  >>> from astropy.table import conf
-  >>> conf.max_width = 80
-  >>> conf.max_lines = 20
   >>> print(t)
   col0 col1 col2 col3 col4 col5 col6 ... col23 col24 col25 col26 col27 col28 col29
   ---- ---- ---- ---- ---- ---- ---- ... ----- ----- ----- ----- ----- ----- -----
@@ -462,6 +422,7 @@ To print a formatted table::
    240  241  242  243  244  245  246 ...   263   264   265   266   267   268   269
    270  271  272  273  274  275  276 ...   293   294   295   296   297   298   299
    ...  ...  ...  ...  ...  ...  ... ...   ...   ...   ...   ...   ...   ...   ...
+  2670 2671 2672 2673 2674 2675 2676 ...  2693  2694  2695  2696  2697  2698  2699
   2700 2701 2702 2703 2704 2705 2706 ...  2723  2724  2725  2726  2727  2728  2729
   2730 2731 2732 2733 2734 2735 2736 ...  2753  2754  2755  2756  2757  2758  2759
   2760 2761 2762 2763 2764 2765 2766 ...  2783  2784  2785  2786  2787  2788  2789
@@ -474,7 +435,7 @@ To print a formatted table::
   2970 2971 2972 2973 2974 2975 2976 ...  2993  2994  2995  2996  2997  2998  2999
   Length = 100 rows
 
-  .. EXAMPLE END
+.. EXAMPLE END
 
 more() method
 ^^^^^^^^^^^^^
@@ -501,8 +462,8 @@ pprint() method
 In order to fully control the print output use the `Table.pprint()
 <astropy.table.Table.pprint>` or `Column.pprint()
 <astropy.table.Column.pprint>` methods. These have keyword arguments
-``max_lines``, ``max_width``, ``show_name``, ``show_unit``, and
-``show_dtype``, with meanings as shown below::
+``max_lines``, ``max_width``, ``show_name``, and ``show_unit``, with meanings
+as shown below::
 
   >>> arr = np.arange(3000, dtype=float).reshape(100, 30)
   >>> t = Table(arr)
@@ -537,16 +498,6 @@ In order to fully control the print output use the `Table.pprint()
            ... ...          ...
   2.940000e+03 ...       2969.0
   2.970000e+03 ...       2999.0
-  Length = 100 rows
-
-  >>> t.pprint(max_lines=8, max_width=40, show_dtype=True)
-      col0       col1  ...    col29
-      km2              ... kg sec m**-2
-    float64    float64 ...   float64
-  ------------ ------- ... ------------
-  0.000000e+00     1.0 ...         29.0
-           ...     ... ...          ...
-  2.970000e+03  2971.0 ...       2999.0
   Length = 100 rows
 
 In order to force printing all values regardless of the output length or width
@@ -785,92 +736,33 @@ and last value of each row element and indicates the array dimensions in the
 column name header::
 
   >>> t = Table()
-  >>> arr = [ np.array([[ 1.,  2.],
-  ...                   [10., 20.]]),
-  ...         np.array([[ 3.,  4.],
-  ...                   [30., 40.]]),
-  ...         np.array([[ 5.,  6.],
-  ...                   [50., 60.]]) ]
+  >>> arr = [ np.array([[ 1,  2],
+  ...                   [10, 20]]),
+  ...         np.array([[ 3,  4],
+  ...                   [30, 40]]),
+  ...         np.array([[ 5,  6],
+  ...                   [50, 60]]) ]
   >>> t['a'] = arr
   >>> t['a'].shape
   (3, 2, 2)
   >>> t.pprint()
-       a
-  -----------
-  1.0 .. 20.0
-  3.0 .. 40.0
-  5.0 .. 60.0
+  a [2,2]
+  -------
+  1 .. 20
+  3 .. 40
+  5 .. 60
 
-
-There are two ways to see all of the data values for a multidimensional column. First,
-you can set the ``astropy.table.conf.format_size_threshold`` configuration option
-to a value greater than or equal to the number of items in each column row (4 in this
-case). This respects any formatting options that are defined for the column.
-
-.. code-block:: python
-
-  >>> from astropy.table import conf
-  >>> with conf.set_temp("format_size_threshold", 4):
-  ...     t.pprint()
-  ...
-         a
-  -----------------------
-  [[1.0 2.0] [10.0 20.0]]
-  [[3.0 4.0] [30.0 40.0]]
-  [[5.0 6.0] [50.0 60.0]]
-
-A second option is to print the column as a ``numpy`` array which uses the
-standard ``numpy`` mechanism for printing the array::
+In order to see all of the data values for a multidimensional column use the
+column representation. This uses the standard ``numpy`` mechanism for printing
+any array::
 
   >>> t['a'].data
-  array([[[ 1.,  2.],
-          [10., 20.]],
-         [[ 3.,  4.],
-          [30., 40.]],
-         [[ 5.,  6.],
-          [50., 60.]]])
-
-.. _format_stuctured_array_columns:
-
-Structured array columns
-^^^^^^^^^^^^^^^^^^^^^^^^
-
-.. EXAMPLE START: Creating a formatted Astropy Table with a Structured Column
-
-For columns which are structured arrays, the format string must be a string
-that uses `"new style" format strings
-<https://docs.python.org/3/library/string.html#format-string-syntax>`_  with
-parameter substitutions corresponding to the field names in the structured
-array. Consider the example below including a column of parameters values where
-the value, min and max are stored in the in the column as fields named ``val``,
-``min``, and ``max``. By default the field values are shown as a tuple::
-
-    >>> pars = np.array(
-    ...   [(1.2345678, -20, 3),
-    ...    (12.345678, 4.5678, 33)],
-    ...   dtype=[('val', 'f8'), ('min', 'f8'), ('max', 'f8')]
-    ... )
-    >>> t = Table()
-    >>> t['a'] = [1, 2]
-    >>> t['par'] = pars
-    >>> print(t)
-     a     par [val, min, max]
-    --- -------------------------
-      1   (1.2345678, -20.0, 3.0)
-      2 (12.345678, 4.5678, 33.0)
-
-
-However, setting the format string appropriately allows formatting each of the
-field values and controlling the overall output::
-
-    >>> t['par'].info.format = '{val:6.2f} ({min:5.1f}, {max:5.1f})'
-    >>> print(t)
-     a   par [val, min, max]
-    --- ---------------------
-      1   1.23 (-20.0,   3.0)
-      2  12.35 (  4.6,  33.0)
-
-.. EXAMPLE END
+  array([[[ 1,  2],
+          [10, 20]],
+         [[ 3,  4],
+          [30, 40]],
+         [[ 5,  6],
+          [50, 60]]])
 
 .. _columns_with_units:
 
@@ -915,19 +807,6 @@ changes to the :attr:`~astropy.table.Column.quantity` property::
   45000.0
   50000.0
   60000.0
-
-For a |MaskedColumn|, the :attr:`~astropy.table.MaskedColumn.quantity` property
-and the :meth:`~astropy.table.Column.to` method return a masked |Quantity|
-(see :ref:`utils-masked`), so masked elements stay masked. The
-:attr:`~astropy.table.MaskedColumn.quantity` view shares the mask as well as
-the data with the column::
-
-  >>> from astropy.table import MaskedColumn
-  >>> mc = MaskedColumn([1., 2., 3.], unit=u.m, mask=[False, False, True])
-  >>> mc.quantity
-  <MaskedQuantity [1., 2., ——] m>
-  >>> mc.to(u.cm)
-  <MaskedQuantity [100., 200.,  ———] cm>
 
 Even without explicit conversion, columns with units can be treated like a
 |Quantity| in *some* arithmetic expressions (see the warning below for caveats

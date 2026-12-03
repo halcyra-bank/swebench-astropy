@@ -1,28 +1,22 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
 import pickle
-from collections import defaultdict
-from gc import get_objects
 
-import numpy as np
 import pytest
-from numpy.testing import assert_allclose, assert_array_equal
+import numpy as np
+from numpy.testing import assert_array_equal
 
-from astropy import units as u
-from astropy.nddata.ccddata import CCDData
-from astropy.nddata.compat import NDDataArray
+from astropy.nddata.nduncertainty import (StdDevUncertainty,
+                             VarianceUncertainty,
+                             InverseVariance,
+                             NDUncertainty,
+                             IncompatibleUncertaintiesException,
+                             MissingDataAssociationException,
+                             UnknownUncertainty)
 from astropy.nddata.nddata import NDData
-from astropy.nddata.nduncertainty import (
-    IncompatibleUncertaintiesException,
-    InverseVariance,
-    MissingDataAssociationException,
-    NDUncertainty,
-    StdDevUncertainty,
-    UnknownUncertainty,
-    VarianceUncertainty,
-    _move_preserved_axes_first,
-    _unravel_preserved_axes,
-)
+from astropy.nddata.compat import NDDataArray
+from astropy.nddata.ccddata import CCDData
+from astropy import units as u
 
 # Regarding setter tests:
 # No need to test setters since the uncertainty is considered immutable after
@@ -47,9 +41,10 @@ from astropy.nddata.nduncertainty import (
 
 
 class FakeUncertainty(NDUncertainty):
+
     @property
     def uncertainty_type(self):
-        return "fake"
+        return 'fake'
 
     def _data_unit_to_uncertainty_unit(self, value):
         return None
@@ -75,18 +70,11 @@ uncertainty_types_to_be_tested = [
     StdDevUncertainty,
     VarianceUncertainty,
     InverseVariance,
-    UnknownUncertainty,
+    UnknownUncertainty
 ]
 
-uncertainty_types_with_conversion_support = (
-    StdDevUncertainty,
-    VarianceUncertainty,
-    InverseVariance,
-)
-uncertainty_types_without_conversion_support = (FakeUncertainty, UnknownUncertainty)
 
-
-@pytest.mark.parametrize("UncertClass", uncertainty_types_to_be_tested)
+@pytest.mark.parametrize(('UncertClass'), uncertainty_types_to_be_tested)
 def test_init_fake_with_list(UncertClass):
     fake_uncert = UncertClass([1, 2, 3])
     assert_array_equal(fake_uncert.array, np.array([1, 2, 3]))
@@ -98,7 +86,7 @@ def test_init_fake_with_list(UncertClass):
     assert fake_uncert.unit is u.adu
 
 
-@pytest.mark.parametrize("UncertClass", uncertainty_types_to_be_tested)
+@pytest.mark.parametrize(('UncertClass'), uncertainty_types_to_be_tested)
 def test_init_fake_with_ndarray(UncertClass):
     uncert = np.arange(100).reshape(10, 10)
     fake_uncert = UncertClass(uncert)
@@ -115,7 +103,7 @@ def test_init_fake_with_ndarray(UncertClass):
     assert fake_uncert.unit is u.adu
 
 
-@pytest.mark.parametrize("UncertClass", uncertainty_types_to_be_tested)
+@pytest.mark.parametrize(('UncertClass'), uncertainty_types_to_be_tested)
 def test_init_fake_with_quantity(UncertClass):
     uncert = np.arange(10).reshape(2, 5) * u.adu
     fake_uncert = UncertClass(uncert)
@@ -134,7 +122,7 @@ def test_init_fake_with_quantity(UncertClass):
     assert fake_uncert.unit is u.m  # It took the explicit one
 
 
-@pytest.mark.parametrize("UncertClass", uncertainty_types_to_be_tested)
+@pytest.mark.parametrize(('UncertClass'), uncertainty_types_to_be_tested)
 def test_init_fake_with_fake(UncertClass):
     uncert = np.arange(5).reshape(5, 1)
     fake_uncert1 = UncertClass(uncert)
@@ -160,10 +148,10 @@ def test_init_fake_with_fake(UncertClass):
     assert fake_uncert2.unit is u.cm
 
 
-@pytest.mark.parametrize("UncertClass", uncertainty_types_to_be_tested)
+@pytest.mark.parametrize(('UncertClass'), uncertainty_types_to_be_tested)
 def test_init_fake_with_somethingElse(UncertClass):
     # What about a dict?
-    uncert = {"rdnoise": 2.9, "gain": 0.6}
+    uncert = {'rdnoise': 2.9, 'gain': 0.6}
     fake_uncert = UncertClass(uncert)
     assert fake_uncert.array == uncert
     # We can pass a unit too but since we cannot do uncertainty propagation
@@ -194,13 +182,13 @@ def test_init_fake_with_StdDevUncertainty():
 
 def test_uncertainty_type():
     fake_uncert = FakeUncertainty([10, 2])
-    assert fake_uncert.uncertainty_type == "fake"
+    assert fake_uncert.uncertainty_type == 'fake'
     std_uncert = StdDevUncertainty([10, 2])
-    assert std_uncert.uncertainty_type == "std"
+    assert std_uncert.uncertainty_type == 'std'
     var_uncert = VarianceUncertainty([10, 2])
-    assert var_uncert.uncertainty_type == "var"
+    assert var_uncert.uncertainty_type == 'var'
     ivar_uncert = InverseVariance([10, 2])
-    assert ivar_uncert.uncertainty_type == "ivar"
+    assert ivar_uncert.uncertainty_type == 'ivar'
 
 
 def test_uncertainty_correlated():
@@ -213,6 +201,9 @@ def test_uncertainty_correlated():
 def test_for_leak_with_uncertainty():
     # Regression test for memory leak because of cyclic references between
     # NDData and uncertainty
+    from collections import defaultdict
+    from gc import get_objects
+
     def test_leak(func, specific_objects=None):
         """Function based on gc.get_objects to determine if any object or
         a specific object leaks.
@@ -279,7 +270,7 @@ def test_stddevuncertainty_pickle():
         uncertainty_restored.parent_nddata
 
 
-@pytest.mark.parametrize("UncertClass", uncertainty_types_to_be_tested)
+@pytest.mark.parametrize(('UncertClass'), uncertainty_types_to_be_tested)
 def test_quantity(UncertClass):
     fake_uncert = UncertClass([1, 2, 3], unit=u.adu)
     assert isinstance(fake_uncert.quantity, u.Quantity)
@@ -290,42 +281,41 @@ def test_quantity(UncertClass):
     assert fake_uncert_nounit.quantity.unit.is_equivalent(u.dimensionless_unscaled)
 
 
-@pytest.mark.parametrize(
-    "UncertClass", [VarianceUncertainty, StdDevUncertainty, InverseVariance]
-)
+@pytest.mark.parametrize(('UncertClass'),
+                         [VarianceUncertainty,
+                          StdDevUncertainty,
+                          InverseVariance])
 def test_setting_uncertainty_unit_results_in_unit_object(UncertClass):
     v = UncertClass([1, 1])
-    v.unit = "electron"
+    v.unit = 'electron'
     assert isinstance(v.unit, u.UnitBase)
 
 
-@pytest.mark.parametrize("NDClass", [NDData, NDDataArray, CCDData])
-@pytest.mark.parametrize(
-    "UncertClass", [VarianceUncertainty, StdDevUncertainty, InverseVariance]
-)
-def test_changing_unit_to_value_inconsistent_with_parent_fails(NDClass, UncertClass):
-    ndd1 = NDClass(1, unit="adu")
+@pytest.mark.parametrize('NDClass', [NDData, NDDataArray, CCDData])
+@pytest.mark.parametrize(('UncertClass'),
+                         [VarianceUncertainty,
+                          StdDevUncertainty,
+                          InverseVariance])
+def test_changing_unit_to_value_inconsistent_with_parent_fails(NDClass,
+                                                               UncertClass):
+    ndd1 = NDClass(1, unit='adu')
     v = UncertClass(1)
     # Sets the uncertainty unit to whatever makes sense with this data.
     ndd1.uncertainty = v
 
     with pytest.raises(u.UnitConversionError):
         # Nothing special about 15 except no one would ever use that unit
-        v.unit = ndd1.unit**15
+        v.unit = ndd1.unit ** 15
 
 
-@pytest.mark.parametrize("NDClass", [NDData, NDDataArray, CCDData])
-@pytest.mark.parametrize(
-    "UncertClass, expected_unit",
-    [
-        (VarianceUncertainty, u.adu**2),
-        (StdDevUncertainty, u.adu),
-        (InverseVariance, 1 / u.adu**2),
-    ],
-)
-def test_assigning_uncertainty_to_parent_gives_correct_unit(
-    NDClass, UncertClass, expected_unit
-):
+@pytest.mark.parametrize('NDClass', [NDData, NDDataArray, CCDData])
+@pytest.mark.parametrize(('UncertClass, expected_unit'),
+                         [(VarianceUncertainty, u.adu ** 2),
+                          (StdDevUncertainty, u.adu),
+                          (InverseVariance, 1 / u.adu ** 2)])
+def test_assigning_uncertainty_to_parent_gives_correct_unit(NDClass,
+                                                            UncertClass,
+                                                            expected_unit):
     # Does assigning a unitless uncertainty to an NDData result in the
     # expected unit?
     ndd = NDClass([1, 1], unit=u.adu)
@@ -334,18 +324,14 @@ def test_assigning_uncertainty_to_parent_gives_correct_unit(
     assert v.unit == expected_unit
 
 
-@pytest.mark.parametrize("NDClass", [NDData, NDDataArray, CCDData])
-@pytest.mark.parametrize(
-    "UncertClass, expected_unit",
-    [
-        (VarianceUncertainty, u.adu**2),
-        (StdDevUncertainty, u.adu),
-        (InverseVariance, 1 / u.adu**2),
-    ],
-)
-def test_assigning_uncertainty_with_unit_to_parent_with_unit(
-    NDClass, UncertClass, expected_unit
-):
+@pytest.mark.parametrize('NDClass', [NDData, NDDataArray, CCDData])
+@pytest.mark.parametrize(('UncertClass, expected_unit'),
+                         [(VarianceUncertainty, u.adu ** 2),
+                          (StdDevUncertainty, u.adu),
+                          (InverseVariance, 1 / u.adu ** 2)])
+def test_assigning_uncertainty_with_unit_to_parent_with_unit(NDClass,
+                                                             UncertClass,
+                                                             expected_unit):
     # Does assigning an uncertainty with an appropriate unit to an NDData
     # with a unit work?
     ndd = NDClass([1, 1], unit=u.adu)
@@ -354,11 +340,13 @@ def test_assigning_uncertainty_with_unit_to_parent_with_unit(
     assert v.unit == expected_unit
 
 
-@pytest.mark.parametrize("NDClass", [NDData, NDDataArray, CCDData])
-@pytest.mark.parametrize(
-    "UncertClass", [(VarianceUncertainty), (StdDevUncertainty), (InverseVariance)]
-)
-def test_assigning_uncertainty_with_bad_unit_to_parent_fails(NDClass, UncertClass):
+@pytest.mark.parametrize('NDClass', [NDData, NDDataArray, CCDData])
+@pytest.mark.parametrize(('UncertClass'),
+                         [(VarianceUncertainty),
+                          (StdDevUncertainty),
+                          (InverseVariance)])
+def test_assigning_uncertainty_with_bad_unit_to_parent_fails(NDClass,
+                                                             UncertClass):
     # Does assigning an uncertainty with a non-matching unit to an NDData
     # with a unit work?
     ndd = NDClass([1, 1], unit=u.adu)
@@ -366,65 +354,3 @@ def test_assigning_uncertainty_with_bad_unit_to_parent_fails(NDClass, UncertClas
     v = UncertClass([1, 1], unit=u.second)
     with pytest.raises(u.UnitConversionError):
         ndd.uncertainty = v
-
-
-@pytest.mark.parametrize("UncertClass", uncertainty_types_with_conversion_support)
-def test_self_conversion_via_variance_supported(UncertClass):
-    uncert = np.arange(1, 11).reshape(2, 5) * u.adu
-    start_uncert = UncertClass(uncert)
-    final_uncert = start_uncert.represent_as(UncertClass)
-    assert_array_equal(start_uncert.array, final_uncert.array)
-    assert start_uncert.unit == final_uncert.unit
-
-
-@pytest.mark.parametrize(
-    "UncertClass,to_variance_func",
-    list(
-        zip(
-            uncertainty_types_with_conversion_support,
-            (lambda x: x**2, lambda x: x, lambda x: 1 / x),
-        )
-    ),
-)
-def test_conversion_to_from_variance_supported(UncertClass, to_variance_func):
-    uncert = np.arange(1, 11).reshape(2, 5) * u.adu
-    start_uncert = UncertClass(uncert)
-    var_uncert = start_uncert.represent_as(VarianceUncertainty)
-    final_uncert = var_uncert.represent_as(UncertClass)
-    assert_allclose(to_variance_func(start_uncert.array), var_uncert.array)
-    assert_array_equal(start_uncert.array, final_uncert.array)
-    assert start_uncert.unit == final_uncert.unit
-
-
-@pytest.mark.parametrize("UncertClass", uncertainty_types_without_conversion_support)
-def test_self_conversion_via_variance_not_supported(UncertClass):
-    uncert = np.arange(1, 11).reshape(2, 5) * u.adu
-    start_uncert = UncertClass(uncert)
-    with pytest.raises(TypeError):
-        final_uncert = start_uncert.represent_as(UncertClass)
-
-
-def test_reshape_ndarray_methods():
-    shape = (6, 5, 4, 3, 2)
-    preserve_axes = (1, 2)
-    arr = np.arange(np.prod(shape)).reshape(shape)
-    reshaped_arr = _move_preserved_axes_first(arr, preserve_axes)
-    new_shape = reshaped_arr.shape
-
-    # first entry will be product of two preserved axes:
-    assert new_shape[0] == np.prod(np.array(shape)[np.array(preserve_axes)])
-
-    # remaining entries unchanged:
-    shape_unchanged_axes = np.array(shape)[
-        np.array([i for i in range(len(shape)) if i not in preserve_axes])
-    ]
-    assert np.all(np.equal(new_shape[1:], shape_unchanged_axes))
-
-    # now confirm that after collapsing along first axis, what's left
-    # can be unraveled to the shape of the preserved axes:
-    summed = np.sum(reshaped_arr, axis=tuple(range(1, len(shape) - 1)))
-    assert summed.shape[0] == new_shape[0]
-
-    unravelled = _unravel_preserved_axes(arr, summed, preserve_axes)
-    shape_preserved = np.array(shape)[np.array(preserve_axes)]
-    assert np.all(np.equal(unravelled.shape, shape_preserved))

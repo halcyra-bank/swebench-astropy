@@ -36,9 +36,8 @@ we provide three methods for fitting splines to data:
                                           SplineSmoothingFitter,
                                           SplineExactKnotsFitter)
 
-    rng = np.random.default_rng()
     x = np.linspace(-3, 3, 50)
-    y = np.exp(-x**2) + 0.1 * rng.standard_normal(50)
+    y = np.exp(-x**2) + 0.1 * np.random.randn(50)
     xs = np.linspace(-3, 3, 1000)
     t = [-1, 0, 1]
     spl = Spline1D()
@@ -52,12 +51,11 @@ we provide three methods for fitting splines to data:
     fitter = SplineExactKnotsFitter()
     spl3 = fitter(spl, x, y, t=t)
 
-    fig, ax = plt.subplots()
-    ax.plot(x, y, 'ro', label="Data")
-    ax.plot(xs, spl1(xs), 'b-', label="Interpolating")
-    ax.plot(xs, spl2(xs), 'g-', label="Smoothing")
-    ax.plot(xs, spl3(xs), 'k-', label="Exact Knots")
-    ax.legend()
+    plt.plot(x, y, 'ro', label="Data")
+    plt.plot(xs, spl1(xs), 'b-', label="Interpolating")
+    plt.plot(xs, spl2(xs), 'g-', label="Smoothing")
+    plt.plot(xs, spl3(xs), 'k-', label="Exact Knots")
+    plt.legend()
     plt.show()
 
 Note that by default, splines have `degree <astropy.modeling.spline.Spline1D.degree>` 3.
