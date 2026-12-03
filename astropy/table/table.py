@@ -1243,6 +1243,15 @@ class Table:
         # mixin class
         if (not isinstance(data, Column) and not data_is_mixin
                 and isinstance(data, np.ndarray) and len(data.dtype) > 1):
+            warnings.warn(
+                "Adding a structured numpy.ndarray to an astropy Table currently "
+                "converts it to an NdarrayMixin. In astropy 5.2 this will change "
+                "so that the structured array is added as a Column instead. To "
+                "get the future behavior now, wrap the input as Column(data) "
+                "explicitly.",
+                FutureWarning,
+                stacklevel=5,
+            )
             data = data.view(NdarrayMixin)
             data_is_mixin = True
 
