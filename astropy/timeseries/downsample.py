@@ -1,128 +1,40 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
 import warnings
-from itertools import pairwise
 
 import numpy as np
-
 from astropy import units as u
 from astropy.time import Time, TimeDelta
-from astropy.timeseries.binned import BinnedTimeSeries
-from astropy.timeseries.sampled import TimeSeries
 from astropy.utils.exceptions import AstropyUserWarning
-from astropy.utils.masked import Masked, get_data_and_mask
 
-__all__ = ["aggregate_downsample"]
+from astropy.timeseries.sampled import TimeSeries
+from astropy.timeseries.binned import BinnedTimeSeries
 
-
-def nanmean_reduceat(data, indices):
-    """Calculate nanmean on pieces of data given by the reduceat-like indices.
-
-    Will skip both masked elements and those equal to nan.
-
-    The output for any fully-masked pieces is set to nan (and will be masked
-    if the input was masked).
-
-    Parameters
-    ----------
-    data : `~numpy.ndarray` or `~astropy.utils.masked.Masked`
-        The data to average, possibly masked.
-    indices : array-like
-        The indices at which each piece starts, as for `numpy.ufunc.reduceat`.
-
-    Returns
-    -------
-    result : `~numpy.ndarray` or `~astropy.utils.masked.Masked`
-        The mean of each piece, ignoring NaN and masked values.
-    """
-    unmasked, data_mask = get_data_and_mask(data)
-    mask = np.isnan(unmasked)
-    if data_mask is not None:
-        mask |= data_mask
-
-    if mask.any():  # If there are NaNs or masked elements
-        # Create a writeable copy and set masked/NaN elements to zero.
-        unmasked = unmasked.copy()
-        unmasked[mask] = 0
-        counts = np.add.reduceat(~mask, indices)
-        out_mask = counts <= 0
-    else:
-        # Derive counts from indices
-        counts = np.diff(indices, append=len(data))
-        out_mask = None
-
-    result = np.add.reduceat(unmasked, indices) / np.maximum(counts, 1)
-    if out_mask is not None:
-        result[out_mask] = np.nan
-    if data_mask is not None:  # Had masked input.
-        # use of Masked is needed for case data is astropy.utils.masked.core.MaskedNDArray,
-        # to avoid a TypeError from MaskedNDArray
-        cls = Masked if isinstance(data, Masked) else data.__class__
-        result = cls(result, mask=out_mask, copy=False)
-    return result
+__all__ = ['aggregate_downsample']
 
 
 def reduceat(array, indices, function):
     """
     Manual reduceat functionality for cases where Numpy functions don't have a reduceat.
     It will check if the input function has a reduceat and call that if it does.
-
-    Parameters
-    ----------
-    array : array-like
-        The data to reduce.
-    indices : array-like
-        The indices at which each piece starts, as for `numpy.ufunc.reduceat`.
-    function : callable
-        The function used to reduce each piece of ``array`` to a single value.
-
-    Returns
-    -------
-    result : `~numpy.ndarray`
-        The reduced value for each piece.
     """
     if len(indices) == 0:
-        return np.zeros_like(array, shape=(0,))
-    elif function is nanmean_reduceat:
-        return function(array, indices)
-    elif hasattr(function, "reduceat"):
-        return function.reduceat(array, indices)
+        return np.array([])
+    elif hasattr(function, 'reduceat'):
+        return np.array(function.reduceat(array, indices))
     else:
-        result = [
-            function(array[start:stop] if start < stop else array[start])
-            for start, stop in pairwise(list(indices) + [len(array)])
-        ]
-        return np.block(result)
+        result = []
+        for i in range(len(indices) - 1):
+            if indices[i+1] <= indices[i]+1:
+                result.append(function(array[indices[i]]))
+            else:
+                result.append(function(array[indices[i]:indices[i+1]]))
+        result.append(function(array[indices[-1]:]))
+        return np.array(result)
 
 
-def _to_relative_longdouble(time: Time, rel_base: Time) -> np.longdouble:
-    # Convert the time objects into plain ndarray
-    # so that they be used to make various operations faster, including
-    # - `np.searchsorted()`
-    # - time comparison.
-    #
-    # Relative time in seconds with np.longdouble type is used to:
-    # - a consistent format for search, irrespective of the format/scale of the inputs,
-    # - retain the best precision possible
-    rel = (time - rel_base).to_value(format="sec", subfmt="long")
-    # `np.searchsorted` does not support masked arrays, so for a masked ``time``
-    # return a plain ndarray. Callers ensure that no element is actually masked,
-    # but just in case, use NaN for masked elements: all comparisons with NaN are
-    # False, so such elements would not fall in any bin.
-    if isinstance(rel, Masked):
-        rel = rel.filled(np.nan)
-    return rel
-
-
-def aggregate_downsample(
-    time_series,
-    *,
-    time_bin_size=None,
-    time_bin_start=None,
-    time_bin_end=None,
-    n_bins=None,
-    aggregate_func=None,
-):
+def aggregate_downsample(time_series, *, time_bin_size=None, time_bin_start=None,
+                         time_bin_end=None, n_bins=None, aggregate_func=None):
     """
     Downsample a time series by binning values into bins with a fixed size or
     custom sizes, using a single function to combine the values in the bin.
@@ -162,19 +74,18 @@ def aggregate_downsample(
         parameter will be ignored.
     aggregate_func : callable, optional
         The function to use for combining points in the same bin. Defaults
-        to an internal implementation of nanmean.
+        to np.nanmean.
 
     Returns
     -------
     binned_time_series : :class:`~astropy.timeseries.BinnedTimeSeries`
         The downsampled time series.
     """
+
     if not isinstance(time_series, TimeSeries):
         raise TypeError("time_series should be a TimeSeries")
 
-    if time_bin_size is not None and not isinstance(
-        time_bin_size, (u.Quantity, TimeDelta)
-    ):
+    if time_bin_size is not None and not isinstance(time_bin_size, (u.Quantity, TimeDelta)):
         raise TypeError("'time_bin_size' should be a Quantity or a TimeDelta")
 
     if time_bin_start is not None and not isinstance(time_bin_start, (Time, TimeDelta)):
@@ -182,10 +93,6 @@ def aggregate_downsample(
 
     if time_bin_end is not None and not isinstance(time_bin_end, (Time, TimeDelta)):
         time_bin_end = Time(time_bin_end)
-
-    # Rows with a masked time cannot be assigned to any bin, so drop them.
-    if time_series.time.masked and np.any(time_series.time.mask):
-        time_series = time_series[~time_series.time.mask]
 
     # Use the table sorted by time
     ts_sorted = time_series.iloc[:]
@@ -202,10 +109,8 @@ def aggregate_downsample(
     if time_bin_size is None and time_bin_end is None:
         if time_bin_start.isscalar:
             if n_bins is None:
-                raise TypeError(
-                    "With single 'time_bin_start' either 'n_bins', "
-                    "'time_bin_size' or time_bin_end' must be provided"
-                )
+                raise TypeError("With single 'time_bin_start' either 'n_bins', "
+                                "'time_bin_size' or time_bin_end' must be provided")
             else:
                 # `nbins` defaults to the number needed to fit all points
                 time_bin_size = time_duration / n_bins * u.s
@@ -218,7 +123,7 @@ def aggregate_downsample(
                 # Determine the number of bins
                 if n_bins is None:
                     bin_size_sec = time_bin_size.to_value(u.s)
-                    n_bins = int(np.ceil(time_duration / bin_size_sec))
+                    n_bins = int(np.ceil(time_duration/bin_size_sec))
         elif time_bin_end is not None:
             if not time_bin_end.isscalar:
                 # Convert start time to an array and populate using `time_bin_end`
@@ -229,33 +134,23 @@ def aggregate_downsample(
 
     # Check for overlapping bins, and warn if they are present
     if time_bin_end is not None:
-        if (
-            not time_bin_end.isscalar
-            and not time_bin_start.isscalar
-            and np.any(time_bin_start[1:] < time_bin_end[:-1])
-        ):
-            warnings.warn(
-                "Overlapping bins should be avoided since they "
-                "can lead to double-counting of data during binning.",
-                AstropyUserWarning,
-            )
+        if (not time_bin_end.isscalar and not time_bin_start.isscalar and
+                np.any(time_bin_start[1:] < time_bin_end[:-1])):
+            warnings.warn("Overlapping bins should be avoided since they "
+                          "can lead to double-counting of data during binning.",
+                          AstropyUserWarning)
 
-    binned = BinnedTimeSeries(
-        time_bin_size=time_bin_size,
-        time_bin_start=time_bin_start,
-        time_bin_end=time_bin_end,
-        n_bins=n_bins,
-    )
+    binned = BinnedTimeSeries(time_bin_size=time_bin_size,
+                              time_bin_start=time_bin_start,
+                              time_bin_end=time_bin_end,
+                              n_bins=n_bins)
 
     if aggregate_func is None:
-        aggregate_func = nanmean_reduceat
+        aggregate_func = np.nanmean
 
     # Start and end times of the binned timeseries
     bin_start = binned.time_bin_start
     bin_end = binned.time_bin_end
-    for name, bin_edge in (("time_bin_start", bin_start), ("time_bin_end", bin_end)):
-        if bin_edge.masked and np.any(bin_edge.mask):
-            raise ValueError(f"'{name}' must not contain masked values")
 
     # Set `n_bins` to match the length of `time_bin_start` if
     # `n_bins` is unspecified or if `time_bin_start` is an iterable
@@ -263,45 +158,23 @@ def aggregate_downsample(
         n_bins = len(bin_start)
 
     # Find the subset of the table that is inside the union of all bins
-    # - output: `keep` a mask to create the subset
-    # - use relative time in seconds `np.longdouble`` in in creating `keep` to speed up
-    #   (`Time` object comparison is rather slow)
-    # - tiny sacrifice on precision (< 0.01ns on 64 bit platform)
-    rel_base = ts_sorted.time[0]
-    rel_bin_start = _to_relative_longdouble(bin_start, rel_base)
-    rel_bin_end = _to_relative_longdouble(bin_end, rel_base)
-    rel_ts_sorted_time = _to_relative_longdouble(ts_sorted.time, rel_base)
-    keep = (rel_ts_sorted_time >= rel_bin_start[0]) & (
-        rel_ts_sorted_time <= rel_bin_end[-1]
-    )
+    keep = ((ts_sorted.time >= bin_start[0]) & (ts_sorted.time <= bin_end[-1]))
 
-    # Find out indices to be removed because of noncontiguous bins
-    #
-    # Only need to check when adjacent bins have gaps, i.e.,
-    # bin_start[ind + 1] > bin_end[ind]
-    # - see: https://github.com/astropy/astropy/issues/13058#issuecomment-1090846697
-    #   on thoughts on how to reduce the number of times to loop
-    noncontiguous_bins_indices = np.where(rel_bin_start[1:] > rel_bin_end[:-1])[0]
-    for ind in noncontiguous_bins_indices:
-        delete_indices = np.where(
-            np.logical_and(
-                rel_ts_sorted_time > rel_bin_end[ind],
-                rel_ts_sorted_time < rel_bin_start[ind + 1],
-            )
-        )
+    # Find out indices to be removed because of uncontiguous bins
+    for ind in range(n_bins-1):
+        delete_indices = np.where(np.logical_and(ts_sorted.time > bin_end[ind],
+                                                 ts_sorted.time < bin_start[ind+1]))
         keep[delete_indices] = False
 
-    rel_subset_time = rel_ts_sorted_time[keep]
+    subset = ts_sorted[keep]
 
     # Figure out which bin each row falls in by sorting with respect
     # to the bin end times
-    indices = np.searchsorted(rel_bin_end, rel_subset_time)
+    indices = np.searchsorted(bin_end, ts_sorted.time[keep])
 
     # For time == bin_start[i+1] == bin_end[i], let bin_start takes precedence
-    if len(indices) and np.all(rel_bin_start[1:] >= rel_bin_end[:-1]):
-        indices_start = np.searchsorted(
-            rel_subset_time, rel_bin_start[rel_bin_start <= rel_ts_sorted_time[-1]]
-        )
+    if len(indices) and np.all(bin_start[1:] >= bin_end[:-1]):
+        indices_start = np.searchsorted(subset.time, bin_start[bin_start <= ts_sorted.time[-1]])
         indices[indices_start] = np.arange(len(indices_start))
 
     # Determine rows where values are defined
@@ -315,38 +188,28 @@ def aggregate_downsample(
     unique_indices = np.unique(indices)
 
     # Add back columns
-    subset = ts_sorted[keep]
+
     for colname in subset.colnames:
-        if colname == "time":
+
+        if colname == 'time':
             continue
 
         values = subset[colname]
 
         # FIXME: figure out how to avoid the following, if possible
         if not isinstance(values, (np.ndarray, u.Quantity)):
-            warnings.warn(
-                "Skipping column {0} since it has a mix-in type", AstropyUserWarning
-            )
+            warnings.warn("Skipping column {0} since it has a mix-in type", AstropyUserWarning)
             continue
 
-        # TODO: This was written before MaskedQuantity were possible.
-        # Should we return that by default, instead of using np.nan?
         if isinstance(values, u.Quantity):
-            data = np.full_like(values, np.nan, shape=(n_bins,))
-            # Pass ndarray (`values.value`) instead of Quantity (`values`)
-            # reduceat() to avoid significant performance hit for cases
-            # aggregate_func does not have optimized reduceat, e.g., np.nanmean.
-            data[unique_indices] = u.Quantity(
-                reduceat(values.value, groups, aggregate_func), values.unit, copy=False
-            )
+            data = u.Quantity(np.repeat(np.nan,  n_bins), unit=values.unit)
+            data[unique_indices] = u.Quantity(reduceat(values.value, groups, aggregate_func),
+                                              values.unit, copy=False)
         else:
             data = np.ma.zeros(n_bins, dtype=values.dtype)
+            data.mask = 1
             data[unique_indices] = reduceat(values, groups, aggregate_func)
-
-        if hasattr(data, "mask"):
-            omitted = np.ones(data.shape, bool)
-            omitted[unique_indices] = False
-            data.mask |= omitted
+            data.mask[unique_indices] = 0
 
         binned[colname] = data
 

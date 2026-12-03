@@ -24,6 +24,7 @@ implementation.
 
 import abc
 import inspect
+import operator
 import warnings
 from functools import reduce, wraps
 from importlib.metadata import entry_points
@@ -31,40 +32,19 @@ from importlib.metadata import entry_points
 import numpy as np
 
 from astropy.units import Quantity
-from astropy.utils.decorators import deprecated_renamed_argument
-from astropy.utils.exceptions import AstropyDeprecationWarning, AstropyUserWarning
+from astropy.utils.decorators import deprecated
+from astropy.utils.exceptions import AstropyUserWarning
 
-from ._fitting_parallel import FitInfoArrayContainer, parallel_fit_dask
 from .optimizers import DEFAULT_ACC, DEFAULT_EPS, DEFAULT_MAXITER, SLSQP, Simplex
-from .spline import (
-    SplineExactKnotsFitter,
-    SplineInterpolateFitter,
-    SplineSmoothingFitter,
-    SplineSplrepFitter,
-)
+from .spline import (  # noqa: F401
+    SplineExactKnotsFitter, SplineInterpolateFitter, SplineSmoothingFitter, SplineSplrepFitter)
 from .statistic import leastsquare
 from .utils import _combine_equivalency_dict, poly_map_domain
 
-__all__ = [
-    "DogBoxLSQFitter",
-    "FitInfoArrayContainer",
-    "Fitter",
-    "FittingWithOutlierRemoval",
-    "JointFitter",
-    "LMLSQFitter",
-    "LevMarLSQFitter",
-    "LinearLSQFitter",
-    "ModelLinearityError",
-    "ModelsError",
-    "SLSQPLSQFitter",
-    "SimplexLSQFitter",
-    "SplineExactKnotsFitter",
-    "SplineInterpolateFitter",
-    "SplineSmoothingFitter",
-    "SplineSplrepFitter",
-    "TRFLSQFitter",
-    "parallel_fit_dask",
-]
+__all__ = ['LinearLSQFitter', 'LevMarLSQFitter', 'TRFLSQFitter',
+           'DogBoxLSQFitter', 'LMLSQFitter',
+           'FittingWithOutlierRemoval', 'SLSQPLSQFitter', 'SimplexLSQFitter',
+           'JointFitter', 'Fitter', 'ModelLinearityError', "ModelsError"]
 
 
 # Statistic functions implemented in `astropy.modeling.statistic.py
@@ -76,12 +56,12 @@ OPTIMIZERS = [Simplex, SLSQP]
 
 class NonFiniteValueError(RuntimeError):
     """
-    Error raised when attempting to a non-finite value.
+    Error raised when attempting to a non-finite value
     """
 
 
-class Covariance:
-    """Class for covariance matrix calculated by fitter."""
+class Covariance():
+    """Class for covariance matrix calculated by fitter. """
 
     def __init__(self, cov_matrix, param_names):
         self.cov_matrix = cov_matrix
@@ -91,41 +71,35 @@ class Covariance:
         # Print and label lower triangle of covariance matrix
         # Print rows for params up to `max_lines`, round floats to 'round_val'
         longest_name = max(len(x) for x in self.param_names)
-        ret_str = "parameter variances / covariances \n"
-        fstring = f"{'': <{longest_name}}| {{0}}\n"
+        ret_str = 'parameter variances / covariances \n'
+        fstring = f'{"": <{longest_name}}| {{0}}\n'
         for i, row in enumerate(self.cov_matrix):
-            if i <= max_lines - 1:
+            if i <= max_lines-1:
                 param = self.param_names[i]
-                ret_str += fstring.replace(" " * len(param), param, 1).format(
-                    repr(np.round(row[: i + 1], round_val))[7:-2]
-                )
+                ret_str += (fstring.replace(' '*len(param), param, 1)
+                            .format(repr(np.round(row[:i+1], round_val))[7:-2]))
             else:
-                ret_str += "..."
-        return ret_str.rstrip()
+                ret_str += '...'
+        return(ret_str.rstrip())
 
     def __repr__(self):
-        return self.pprint(max_lines=10, round_val=3)
+        return(self.pprint(max_lines=10, round_val=3))
 
     def __getitem__(self, params):
         # index covariance matrix by parameter names or indices
         if len(params) != 2:
-            raise ValueError("Covariance must be indexed by two values.")
+            raise ValueError('Covariance must be indexed by two values.')
         if all(isinstance(item, str) for item in params):
-            i1, i2 = (
-                self.param_names.index(params[0]),
-                self.param_names.index(params[1]),
-            )
+            i1, i2 = self.param_names.index(params[0]), self.param_names.index(params[1])
         elif all(isinstance(item, int) for item in params):
             i1, i2 = params
         else:
-            raise TypeError(
-                "Covariance can be indexed by two parameter names or integer indices."
-            )
-        return self.cov_matrix[i1][i2]
+            raise TypeError('Covariance can be indexed by two parameter names or integer indices.')
+        return(self.cov_matrix[i1][i2])
 
 
-class StandardDeviations:
-    """Class for fitting uncertainties."""
+class StandardDeviations():
+    """ Class for fitting uncertainties."""
 
     def __init__(self, cov_matrix, param_names):
         self.param_names = param_names
@@ -139,20 +113,18 @@ class StandardDeviations:
 
     def pprint(self, max_lines, round_val):
         longest_name = max(len(x) for x in self.param_names)
-        ret_str = "standard deviations\n"
+        ret_str = 'standard deviations\n'
         for i, std in enumerate(self.stds):
-            if i <= max_lines - 1:
+            if i <= max_lines-1:
                 param = self.param_names[i]
-                ret_str += (
-                    f"{param}{' ' * (longest_name - len(param))}| "
-                    f"{np.round(std, round_val)}\n"
-                )
+                ret_str += (f"{param}{' ' * (longest_name - len(param))}| "
+                            f"{np.round(std, round_val)}\n")
             else:
-                ret_str += "..."
-        return ret_str.rstrip()
+                ret_str += '...'
+        return(ret_str.rstrip())
 
     def __repr__(self):
-        return self.pprint(max_lines=10, round_val=3)
+        return(self.pprint(max_lines=10, round_val=3))
 
     def __getitem__(self, param):
         if isinstance(param, str):
@@ -160,24 +132,38 @@ class StandardDeviations:
         elif isinstance(param, int):
             i = param
         else:
-            raise TypeError(
-                "Standard deviation can be indexed by parameter name or integer."
-            )
-        return self.stds[i]
+            raise TypeError('Standard deviation can be indexed by parameter name or integer.')
+        return(self.stds[i])
 
 
 class ModelsError(Exception):
-    """Base class for model exceptions."""
+    """Base class for model exceptions"""
 
 
 class ModelLinearityError(ModelsError):
-    """Raised when a non-linear model is passed to a linear fitter."""
+    """ Raised when a non-linear model is passed to a linear fitter."""
 
 
 class UnsupportedConstraintError(ModelsError, ValueError):
     """
     Raised when a fitter does not support a type of constraint.
     """
+
+
+class _FitterMeta(abc.ABCMeta):
+    """
+    Currently just provides a registry for all Fitter classes.
+    """
+
+    registry = set()
+
+    def __new__(mcls, name, bases, members):
+        cls = super().__new__(mcls, name, bases, members)
+
+        if not inspect.isabstract(cls) and not name.startswith('_'):
+            mcls.registry.add(cls)
+
+        return cls
 
 
 def fitter_unit_support(func):
@@ -187,27 +173,25 @@ def fitter_unit_support(func):
     quantities itself. This is done by temporarily removing units from all
     parameters then adding them back once the fitting has completed.
     """
-
     @wraps(func)
     def wrapper(self, model, x, y, z=None, **kwargs):
-        equivalencies = kwargs.pop("equivalencies", None)
+        equivalencies = kwargs.pop('equivalencies', None)
 
-        data_has_units = (
-            isinstance(x, Quantity)
-            or isinstance(y, Quantity)
-            or isinstance(z, Quantity)
-        )
+        data_has_units = (isinstance(x, Quantity) or
+                          isinstance(y, Quantity) or
+                          isinstance(z, Quantity))
 
         model_has_units = model._has_units
 
         if data_has_units or model_has_units:
+
             if model._supports_unit_fitting:
+
                 # We now combine any instance-level input equivalencies with user
                 # specified ones at call-time.
 
                 input_units_equivalencies = _combine_equivalency_dict(
-                    model.inputs, equivalencies, model.input_units_equivalencies
-                )
+                    model.inputs, equivalencies, model.input_units_equivalencies)
 
                 # If input_units is defined, we transform the input data into those
                 # expected by the model. We hard-code the input names 'x', and 'y'
@@ -216,15 +200,11 @@ def fitter_unit_support(func):
 
                 if model.input_units is not None:
                     if isinstance(x, Quantity):
-                        x = x.to(
-                            model.input_units[model.inputs[0]],
-                            equivalencies=input_units_equivalencies[model.inputs[0]],
-                        )
+                        x = x.to(model.input_units[model.inputs[0]],
+                                 equivalencies=input_units_equivalencies[model.inputs[0]])
                     if isinstance(y, Quantity) and z is not None:
-                        y = y.to(
-                            model.input_units[model.inputs[1]],
-                            equivalencies=input_units_equivalencies[model.inputs[1]],
-                        )
+                        y = y.to(model.input_units[model.inputs[1]],
+                                 equivalencies=input_units_equivalencies[model.inputs[1]])
 
                 # Create a dictionary mapping the real model inputs and outputs
                 # names to the data. This remapping of names must be done here, after
@@ -235,7 +215,7 @@ def fitter_unit_support(func):
                     rename_data[model.inputs[1]] = y
                 else:
                     rename_data[model.outputs[0]] = y
-                    rename_data["z"] = None
+                    rename_data['z'] = None
 
                 # We now strip away the units from the parameters, taking care to
                 # first convert any parameters to the units that correspond to the
@@ -243,8 +223,8 @@ def fitter_unit_support(func):
                 # are in the right unit system
                 model = model.without_units_for_data(**rename_data)
                 if isinstance(model, tuple):
-                    rename_data["_left_kwargs"] = model[1]
-                    rename_data["_right_kwargs"] = model[2]
+                    rename_data['_left_kwargs'] = model[1]
+                    rename_data['_right_kwargs'] = model[2]
                     model = model[0]
 
                 # We strip away the units from the input itself
@@ -280,17 +260,18 @@ def fitter_unit_support(func):
                 return model_new
 
             else:
-                raise NotImplementedError(
-                    "This model does not support being fit to data with units."
-                )
+
+                raise NotImplementedError("This model does not support being "
+                                          "fit to data with units.")
 
         else:
+
             return func(self, model, x, y, z=z, **kwargs)
 
     return wrapper
 
 
-class Fitter:
+class Fitter(metaclass=_FitterMeta):
     """
     Base class for all fitters.
 
@@ -303,12 +284,6 @@ class Fitter:
 
     """
 
-    _subclass_registry = set()
-
-    def __init_subclass__(cls) -> None:
-        if not (inspect.isabstract(cls) or cls.__name__.startswith("_")):
-            Fitter._subclass_registry.add(cls)
-
     supported_constraints = []
 
     def __init__(self, optimizer, statistic):
@@ -316,14 +291,14 @@ class Fitter:
             raise ValueError("Expected an optimizer.")
         if statistic is None:
             raise ValueError("Expected a statistic function.")
-        if isinstance(optimizer, type):
+        if inspect.isclass(optimizer):
             # a callable class
             self._opt_method = optimizer()
         elif inspect.isfunction(optimizer):
             self._opt_method = optimizer
         else:
             raise ValueError("Expected optimizer to be a callable class or a function.")
-        if isinstance(statistic, type):
+        if inspect.isclass(statistic):
             self._stat_method = statistic()
         else:
             self._stat_method = statistic
@@ -369,31 +344,33 @@ class Fitter:
         of a model.
         Fitter subclasses should implement this method.
         """
+
         raise NotImplementedError("Subclasses should implement this method.")
 
 
-class LinearLSQFitter(Fitter):
+# TODO: I have ongoing branch elsewhere that's refactoring this module so that
+# all the fitter classes in here are Fitter subclasses.  In the meantime we
+# need to specify that _FitterMeta is its metaclass.
+class LinearLSQFitter(metaclass=_FitterMeta):
     """
     A class performing a linear least square fitting.
     Uses `numpy.linalg.lstsq` to do the fitting.
     Given a model and data, fits the model to the data and changes the
     model's parameters. Keeps a dictionary of auxiliary fitting information.
-
     Notes
     -----
     Note that currently LinearLSQFitter does not support compound models.
     """
 
-    supported_constraints = ["fixed"]
+    supported_constraints = ['fixed']
     supports_masked_input = True
 
     def __init__(self, calc_uncertainties=False):
-        self.fit_info = {
-            "residuals": None,
-            "rank": None,
-            "singular_values": None,
-            "params": None,
-        }
+        self.fit_info = {'residuals': None,
+                         'rank': None,
+                         'singular_values': None,
+                         'params': None
+                         }
         self._calc_uncertainties = calc_uncertainties
 
     @staticmethod
@@ -405,17 +382,18 @@ class LinearLSQFitter(Fitter):
             return False
         return True
 
-    def _add_fitting_uncertainties(self, model, a, n_coeff, x, y, z=None, resids=None):  # ruff: ignore[PLR0917]
+    def _add_fitting_uncertainties(self, model, a, n_coeff, x, y, z=None,
+                                   resids=None):
         """
         Calculate and parameter covariance matrix and standard deviations
         and set `cov_matrix` and `stds` attributes.
         """
         x_dot_x_prime = np.dot(a.T, a)
-        masked = False or hasattr(y, "mask")
+        masked = False or hasattr(y, 'mask')
 
         # check if invertible. if not, can't calc covariance.
         if not self._is_invertible(x_dot_x_prime):
-            return model
+            return(model)
         inv_x_dot_x_prime = np.linalg.inv(x_dot_x_prime)
 
         if z is None:  # 1D models
@@ -424,35 +402,31 @@ class LinearLSQFitter(Fitter):
                 if masked:
                     mask = y.mask
                 xx = np.ma.array(x, mask=mask)
-                RSS = [(1 / (xx.count() - n_coeff)) * resids]
+                RSS = [(1/(xx.count()-n_coeff)) * resids]
 
             if len(model) > 1:  # model sets
-                RSS = []  # collect sum residuals squared for each model in set
+                RSS = []   # collect sum residuals squared for each model in set
                 for j in range(len(model)):
                     mask = None
                     if masked:
-                        mask = y.mask[..., j].ravel()
+                        mask = y.mask[..., j].flatten()
                     xx = np.ma.array(x, mask=mask)
                     eval_y = model(xx, model_set_axis=False)
                     eval_y = np.rollaxis(eval_y, model.model_set_axis)[j]
-                    RSS.append(
-                        (1 / (xx.count() - n_coeff)) * np.sum((y[..., j] - eval_y) ** 2)
-                    )
+                    RSS.append((1/(xx.count()-n_coeff)) * np.sum((y[..., j] - eval_y)**2))
 
         else:  # 2D model
             if len(model) == 1:
                 mask = None
                 if masked:
-                    warnings.warn(
-                        "Calculation of fitting uncertainties "
-                        "for 2D models with masked values not "
-                        "currently supported.\n",
-                        AstropyUserWarning,
-                    )
+                    warnings.warn('Calculation of fitting uncertainties '
+                                  'for 2D models with masked values not '
+                                  'currently supported.\n',
+                                  AstropyUserWarning)
                     return
                 xx, _ = np.ma.array(x, mask=mask), np.ma.array(y, mask=mask)
                 # len(xx) instead of xx.count. this will break if values are masked?
-                RSS = [(1 / (len(xx) - n_coeff)) * resids]
+                RSS = [(1/(len(xx)-n_coeff)) * resids]
             else:
                 RSS = []
                 for j in range(len(model)):
@@ -463,16 +437,11 @@ class LinearLSQFitter(Fitter):
                         # so output must be reshaped for model_set_axis=1.
                         eval_z = np.rollaxis(eval_z, 1)
                     eval_z = eval_z[j]
-                    RSS.append(
-                        [(1 / (len(x) - n_coeff)) * np.sum((z[j] - eval_z) ** 2)]
-                    )
+                    RSS.append([(1/(len(x)-n_coeff)) * np.sum((z[j] - eval_z)**2)])
 
         covs = [inv_x_dot_x_prime * r for r in RSS]
-        free_param_names = [
-            x
-            for x in model.fixed
-            if (model.fixed[x] is False) and (model.tied[x] is False)
-        ]
+        free_param_names = [x for x in model.fixed if (model.fixed[x] is False)
+                            and (model.tied[x] is False)]
 
         if len(covs) == 1:
             model.cov_matrix = Covariance(covs[0], model.param_names)
@@ -498,38 +467,29 @@ class LinearLSQFitter(Fitter):
         Maps domain into window for a polynomial model which has these
         attributes.
         """
+
         if y is None:
-            if hasattr(model, "domain") and model.domain is None:
+            if hasattr(model, 'domain') and model.domain is None:
                 model.domain = [x.min(), x.max()]
-            if hasattr(model, "window") and model.window is None:
+            if hasattr(model, 'window') and model.window is None:
                 model.window = [-1, 1]
             return poly_map_domain(x, model.domain, model.window)
         else:
-            if hasattr(model, "x_domain") and model.x_domain is None:
+            if hasattr(model, 'x_domain') and model.x_domain is None:
                 model.x_domain = [x.min(), x.max()]
-            if hasattr(model, "y_domain") and model.y_domain is None:
+            if hasattr(model, 'y_domain') and model.y_domain is None:
                 model.y_domain = [y.min(), y.max()]
-            if hasattr(model, "x_window") and model.x_window is None:
-                model.x_window = [-1.0, 1.0]
-            if hasattr(model, "y_window") and model.y_window is None:
-                model.y_window = [-1.0, 1.0]
+            if hasattr(model, 'x_window') and model.x_window is None:
+                model.x_window = [-1., 1.]
+            if hasattr(model, 'y_window') and model.y_window is None:
+                model.y_window = [-1., 1.]
 
             xnew = poly_map_domain(x, model.x_domain, model.x_window)
             ynew = poly_map_domain(y, model.y_domain, model.y_window)
             return xnew, ynew
 
     @fitter_unit_support
-    def __call__(  # ruff: ignore[PLR0917]
-        self,
-        model,
-        x,
-        y,
-        z=None,
-        weights=None,
-        rcond=None,
-        *,
-        inplace=False,
-    ):
+    def __call__(self, model, x, y, z=None, weights=None, rcond=None):
         """
         Fit data to this model.
 
@@ -560,75 +520,56 @@ class LinearLSQFitter(Fitter):
         equivalencies : list or None, optional, keyword-only
             List of *additional* equivalencies that are should be applied in
             case x, y and/or z have units. Default is None.
-        inplace : bool, optional
-            If `False` (the default), a copy of the model with the fitted
-            parameters set will be returned. If `True`, the returned model will
-            be the same instance as the model passed in, and the parameter
-            values will be changed inplace.
 
         Returns
         -------
-        fitted_model : `~astropy.modeling.FittableModel`
-            If ``inplace`` is `False` (the default), this is a copy of the
-            input model with parameters set by the fitter. If ``inplace`` is
-            `True`, this is the same model as the input model, with parameters
-            updated to be those set by the fitter.
+        model_copy : `~astropy.modeling.FittableModel`
+            a copy of the input model with parameters set by the fitter
 
         """
+
         if not model.fittable:
             raise ValueError("Model must be a subclass of FittableModel")
 
         if not model.linear:
-            raise ModelLinearityError(
-                "Model is not linear in parameters, "
-                "linear fit methods should not be used."
-            )
+            raise ModelLinearityError('Model is not linear in parameters, '
+                                      'linear fit methods should not be used.')
 
         if hasattr(model, "submodel_names"):
             raise ValueError("Model must be simple, not compound")
 
         _validate_constraints(self.supported_constraints, model)
 
-        model_copy = model if inplace else model.copy()
+        model_copy = model.copy()
         model_copy.sync_constraints = False
-        _, fit_param_indices, _ = model_to_fit_params(model_copy)
+        _, fitparam_indices, _ = model_to_fit_params(model_copy)
 
         if model_copy.n_inputs == 2 and z is None:
             raise ValueError("Expected x, y and z for a 2 dimensional model.")
 
-        farg = _convert_input(
-            x,
-            y,
-            z,
-            n_models=len(model_copy),
-            model_set_axis=model_copy.model_set_axis,
-            verify_dims=_verify_dims_in_fitting(model_copy),
-        )
+        farg = _convert_input(x, y, z, n_models=len(model_copy),
+                              model_set_axis=model_copy.model_set_axis)
 
-        n_fixed = sum(model_copy.fixed.values())
+        has_fixed = any(model_copy.fixed.values())
 
         # This is also done by _convert_inputs, but we need it here to allow
         # checking the array dimensionality before that gets called:
         if weights is not None:
             weights = np.asarray(weights, dtype=float)
 
-        if n_fixed:
+        if has_fixed:
+
             # The list of fixed params is the complement of those being fitted:
-            fixparam_indices = [
-                idx
-                for idx in range(len(model_copy.param_names))
-                if idx not in fit_param_indices
-            ]
+            fixparam_indices = [idx for idx in
+                                range(len(model_copy.param_names))
+                                if idx not in fitparam_indices]
 
             # Construct matrix of user-fixed parameters that can be dotted with
             # the corresponding fit_deriv() terms, to evaluate corrections to
             # the dependent variable in order to fit only the remaining terms:
-            fixparams = np.asarray(
-                [
-                    getattr(model_copy, model_copy.param_names[idx]).value
-                    for idx in fixparam_indices
-                ]
-            )
+            fixparams = np.asarray([getattr(model_copy,
+                                            model_copy.param_names[idx]).value
+                                    for idx in fixparam_indices])
 
         if len(farg) == 2:
             x, y = farg
@@ -638,22 +579,19 @@ class LinearLSQFitter(Fitter):
                 # conversion as for the data, otherwise check common weights
                 # as if for a single model:
                 _, weights = _convert_input(
-                    x,
-                    weights,
+                    x, weights,
                     n_models=len(model_copy) if weights.ndim == y.ndim else 1,
-                    model_set_axis=model_copy.model_set_axis,
+                    model_set_axis=model_copy.model_set_axis
                 )
 
             # map domain into window
-            if hasattr(model_copy, "domain"):
+            if hasattr(model_copy, 'domain'):
                 x = self._map_domain_window(model_copy, x)
-            if n_fixed:
-                lhs = np.asarray(
-                    self._deriv_with_constraints(model_copy, fit_param_indices, x=x)
-                )
-                fixderivs = self._deriv_with_constraints(
-                    model_copy, fixparam_indices, x=x
-                )
+            if has_fixed:
+                lhs = np.asarray(self._deriv_with_constraints(model_copy,
+                                                              fitparam_indices,
+                                                              x=x))
+                fixderivs = self._deriv_with_constraints(model_copy, fixparam_indices, x=x)
             else:
                 lhs = np.asarray(model_copy.fit_deriv(x, *model_copy.parameters))
             sum_of_implicit_terms = model_copy.sum_of_implicit_terms(x)
@@ -666,31 +604,27 @@ class LinearLSQFitter(Fitter):
                 # conversion as for the data, otherwise check common weights
                 # as if for a single model:
                 _, _, weights = _convert_input(
-                    x,
-                    y,
-                    weights,
+                    x, y, weights,
                     n_models=len(model_copy) if weights.ndim == z.ndim else 1,
-                    model_set_axis=model_copy.model_set_axis,
+                    model_set_axis=model_copy.model_set_axis
                 )
 
             # map domain into window
-            if hasattr(model_copy, "x_domain"):
+            if hasattr(model_copy, 'x_domain'):
                 x, y = self._map_domain_window(model_copy, x, y)
 
-            if n_fixed:
-                lhs = np.asarray(
-                    self._deriv_with_constraints(
-                        model_copy, fit_param_indices, x=x, y=y
-                    )
-                )
-                fixderivs = self._deriv_with_constraints(
-                    model_copy, fixparam_indices, x=x, y=y
-                )
+            if has_fixed:
+                lhs = np.asarray(self._deriv_with_constraints(model_copy,
+                                                              fitparam_indices, x=x, y=y))
+                fixderivs = self._deriv_with_constraints(model_copy,
+                                                         fixparam_indices,
+                                                         x=x, y=y)
             else:
                 lhs = np.asanyarray(model_copy.fit_deriv(x, y, *model_copy.parameters))
             sum_of_implicit_terms = model_copy.sum_of_implicit_terms(x, y)
 
             if len(model_copy) > 1:
+
                 # Just to be explicit (rather than baking in False == 0):
                 model_axis = model_copy.model_set_axis or 0
 
@@ -719,11 +653,11 @@ class LinearLSQFitter(Fitter):
                         weights = weights.T if model_axis == 0 else weights
                     else:
                         # Common weights for all the models:
-                        weights = weights.ravel()
+                        weights = weights.flatten()
             else:
-                rhs = z.ravel()
+                rhs = z.flatten()
                 if weights is not None:
-                    weights = weights.ravel()
+                    weights = weights.flatten()
 
         # If the derivative is defined along rows (as with non-linear models)
         if model_copy.col_fit_deriv:
@@ -734,14 +668,12 @@ class LinearLSQFitter(Fitter):
         # failures below. Ultimately, np.linalg.lstsq can't handle >2D matrices,
         # so just raise a slightly more informative error when this happens:
         if np.asanyarray(lhs).ndim > 2:
-            raise ValueError(
-                f"{type(model_copy).__name__} gives unsupported >2D "
-                "derivative matrix for this x/y"
-            )
+            raise ValueError(f"{type(model_copy).__name__} gives unsupported >2D "
+                             "derivative matrix for this x/y")
 
         # Subtract any terms fixed by the user from (a copy of) the RHS, in
         # order to fit the remaining terms correctly:
-        if n_fixed:
+        if has_fixed:
             if model_copy.col_fit_deriv:
                 fixderivs = np.asarray(fixderivs).T  # as for lhs above
             rhs = rhs - fixderivs.dot(fixparams)  # evaluate user-fixed terms
@@ -760,6 +692,7 @@ class LinearLSQFitter(Fitter):
             rhs = rhs - sum_of_implicit_terms
 
         if weights is not None:
+
             if rhs.ndim == 2:
                 if weights.shape == rhs.shape:
                     # separate weights for multiple models case: broadcast
@@ -780,17 +713,15 @@ class LinearLSQFitter(Fitter):
 
         masked = np.any(np.ma.getmask(rhs))
         if weights is not None and not masked and np.any(np.isnan(lhs)):
-            raise ValueError(
-                "Found NaNs in the coefficient matrix, which "
-                "should not happen and would crash the lapack "
-                "routine. Maybe check that weights are not null."
-            )
+            raise ValueError('Found NaNs in the coefficient matrix, which '
+                             'should not happen and would crash the lapack '
+                             'routine. Maybe check that weights are not null.')
 
-        a = None  # need for calculating covariance
+        a = None  # need for calculating covarience
 
-        if (masked and len(model_copy) > 1) or (
-            weights is not None and weights.ndim > 1
-        ):
+        if ((masked and len(model_copy) > 1) or
+                (weights is not None and weights.ndim > 1)):
+
             # Separate masks or weights for multiple models case: Numpy's
             # lstsq supports multiple dimensions only for rhs, so we need to
             # loop manually on the models. This may be fixed in the future
@@ -816,6 +747,7 @@ class LinearLSQFitter(Fitter):
             # (eg. those with no rejected points) into one operation, though it
             # will still be relatively slow when calling lstsq repeatedly.
             for model_lhs, model_rhs, model_lacoef in zip(lhs_stack, rhs.T, lacoef.T):
+
                 # Cull masked points on both sides of the matrix equation:
                 good = ~model_rhs.mask if masked else slice(None)
                 model_lhs = model_lhs[good]
@@ -823,12 +755,12 @@ class LinearLSQFitter(Fitter):
                 a = model_lhs
 
                 # Solve for this model:
-                t_coef, resids, rank, sval = np.linalg.lstsq(
-                    model_lhs, model_rhs, rcond
-                )
+                t_coef, resids, rank, sval = np.linalg.lstsq(model_lhs,
+                                                             model_rhs, rcond)
                 model_lacoef[:] = t_coef.T
 
         else:
+
             # If we're fitting one or more models over a common set of points,
             # we only have to solve a single matrix equation, which is an order
             # of magnitude faster than calling lstsq() once per model below:
@@ -836,32 +768,32 @@ class LinearLSQFitter(Fitter):
             good = ~rhs.mask if masked else slice(None)  # latter is a no-op
             a = lhs[good]
             # Solve for one or more models:
-            lacoef, resids, rank, sval = np.linalg.lstsq(lhs[good], rhs[good], rcond)
+            lacoef, resids, rank, sval = np.linalg.lstsq(lhs[good],
+                                                         rhs[good], rcond)
 
-        self.fit_info["residuals"] = resids
-        self.fit_info["rank"] = rank
-        self.fit_info["singular_values"] = sval
+        self.fit_info['residuals'] = resids
+        self.fit_info['rank'] = rank
+        self.fit_info['singular_values'] = sval
 
         lacoef /= scl[:, np.newaxis] if scl.ndim < rhs.ndim else scl
-        self.fit_info["params"] = lacoef
+        self.fit_info['params'] = lacoef
 
-        fitter_to_model_params(model_copy, lacoef.ravel())
+        fitter_to_model_params(model_copy, lacoef.flatten())
 
         # TODO: Only Polynomial models currently have an _order attribute;
         # maybe change this to read isinstance(model, PolynomialBase)
-        if (
-            hasattr(model_copy, "_order")
-            and len(model_copy) == 1
-            and rank < (model_copy._order - n_fixed)
-        ):
-            warnings.warn("The fit may be poorly conditioned\n", AstropyUserWarning)
+        if (hasattr(model_copy, '_order') and
+                len(model_copy) == 1 and
+                not has_fixed and
+                rank != model_copy._order):
+            warnings.warn("The fit may be poorly conditioned\n",
+                          AstropyUserWarning)
 
         # calculate and set covariance matrix and standard devs. on model
         if self._calc_uncertainties:
             if len(y) > len(lacoef):
-                self._add_fitting_uncertainties(
-                    model_copy, a * scl, len(lacoef), x, y, z, resids
-                )
+                self._add_fitting_uncertainties(model_copy, a*scl,
+                                                len(lacoef), x, y, z, resids)
         model_copy.sync_constraints = True
         return model_copy
 
@@ -906,24 +838,20 @@ class FittingWithOutlierRemoval:
         self.outlier_func = outlier_func
         self.niter = niter
         self.outlier_kwargs = outlier_kwargs
-        self.fit_info = {"niter": None}
+        self.fit_info = {'niter': None}
 
     def __str__(self):
-        return (
-            f"Fitter: {self.fitter.__class__.__name__}\n"
-            f"Outlier function: {self.outlier_func.__name__}\n"
-            f"Num. of iterations: {self.niter}\n"
-            f"Outlier func. args.: {self.outlier_kwargs}"
-        )
+        return (f"Fitter: {self.fitter.__class__.__name__}\n"
+                f"Outlier function: {self.outlier_func.__name__}\n"
+                f"Num. of iterations: {self.niter}\n"
+                f"Outlier func. args.: {self.outlier_kwargs}")
 
     def __repr__(self):
-        return (
-            f"{self.__class__.__name__}(fitter: {self.fitter.__class__.__name__}, "
-            f"outlier_func: {self.outlier_func.__name__},"
-            f" niter: {self.niter}, outlier_kwargs: {self.outlier_kwargs})"
-        )
+        return (f"{self.__class__.__name__}(fitter: {self.fitter.__class__.__name__}, "
+                f"outlier_func: {self.outlier_func.__name__},"
+                f" niter: {self.niter}, outlier_kwargs: {self.outlier_kwargs})")
 
-    def __call__(self, model, x, y, z=None, weights=None, *, inplace=False, **kwargs):
+    def __call__(self, model, x, y, z=None, weights=None, **kwargs):
         """
         Parameters
         ----------
@@ -941,24 +869,16 @@ class FittingWithOutlierRemoval:
             Weights to be passed to the fitter.
         kwargs : dict, optional
             Keyword arguments to be passed to the fitter.
-        inplace : bool, optional
-            If `False` (the default), a copy of the model with the fitted
-            parameters set will be returned. If `True`, the returned model will
-            be the same instance as the model passed in, and the parameter
-            values will be changed inplace.
-
         Returns
         -------
         fitted_model : `~astropy.modeling.FittableModel`
-            If ``inplace`` is `False` (the default), this is a copy of the
-            input model with parameters set by the fitter. If ``inplace`` is
-            `True`, this is the same model as the input model, with parameters
-            updated to be those set by the fitter.
+            Fitted model after outlier removal.
         mask : `numpy.ndarray`
             Boolean mask array, identifying which points were used in the final
             fitting iteration (False) and which were found to be outliers or
             were masked in the input (True).
         """
+
         # For single models, the data get filtered here at each iteration and
         # then passed to the fitter, which is the historical behavior and
         # works even for fitters that don't understand masked arrays. For model
@@ -972,14 +892,10 @@ class FittingWithOutlierRemoval:
         if len(model) == 1:
             model_set_axis = None
         else:
-            if (
-                not hasattr(self.fitter, "supports_masked_input")
-                or self.fitter.supports_masked_input is not True
-            ):
-                raise ValueError(
-                    f"{type(self.fitter).__name__} cannot fit model sets with masked "
-                    "values"
-                )
+            if (not hasattr(self.fitter, 'supports_masked_input') or
+                    self.fitter.supports_masked_input is not True):
+                raise ValueError(f"{type(self.fitter).__name__} cannot fit model sets with masked "
+                                 "values")
 
             # Fitters use their input model's model_set_axis to determine how
             # their input data are stacked:
@@ -987,7 +903,7 @@ class FittingWithOutlierRemoval:
         # Construct input coordinate tuples for fitters & models that are
         # appropriate for the dimensionality being fitted:
         if z is None:
-            coords = (x,)
+            coords = (x, )
             data = y
         else:
             coords = x, y
@@ -996,36 +912,36 @@ class FittingWithOutlierRemoval:
         # For model sets, construct a numpy-standard "axis" tuple for the
         # outlier function, to treat each model separately (if supported):
         if model_set_axis is not None:
+
             if model_set_axis < 0:
                 model_set_axis += data.ndim
 
-            if "axis" not in self.outlier_kwargs:  # allow user override
+            if 'axis' not in self.outlier_kwargs:  # allow user override
                 # This also works for False (like model instantiation):
-                self.outlier_kwargs["axis"] = tuple(
+                self.outlier_kwargs['axis'] = tuple(
                     n for n in range(data.ndim) if n != model_set_axis
                 )
 
         loop = False
 
         # Starting fit, prior to any iteration and masking:
-        fitted_model = self.fitter(
-            model, x, y, z, weights=weights, inplace=inplace, **kwargs
-        )
+        fitted_model = self.fitter(model, x, y, z, weights=weights, **kwargs)
         filtered_data = np.ma.masked_array(data)
         if filtered_data.mask is np.ma.nomask:
             filtered_data.mask = False
         filtered_weights = weights
         last_n_masked = filtered_data.mask.sum()
-        niter = 0  # (allow recording no. of iterations when 0)
+        n = 0  # (allow recording no. of iterations when 0)
 
         # Perform the iterative fitting:
-        for _ in range(1, self.niter + 1):
-            niter += 1
+        for n in range(1, self.niter + 1):
+
             # (Re-)evaluate the last model:
             model_vals = fitted_model(*coords, model_set_axis=False)
 
             # Determine the outliers:
             if not loop:
+
                 # Pass axis parameter if outlier_func accepts it, otherwise
                 # prepare for looping over models:
                 try:
@@ -1038,14 +954,14 @@ class FittingWithOutlierRemoval:
                     if model_set_axis is None:
                         raise
                     else:
-                        self.outlier_kwargs.pop("axis", None)
+                        self.outlier_kwargs.pop('axis', None)
                         loop = True
 
                         # Construct MaskedArray to hold filtered values:
                         filtered_data = np.ma.masked_array(
                             filtered_data,
                             dtype=np.result_type(filtered_data, model_vals),
-                            copy=True,
+                            copy=True
                         )
                         # Make sure the mask is an array, not just nomask:
                         if filtered_data.mask is np.ma.nomask:
@@ -1055,13 +971,13 @@ class FittingWithOutlierRemoval:
                         # over the set (handling data & mask separately due to
                         # NumPy issue #8506):
                         data_T = np.rollaxis(filtered_data, model_set_axis, 0)
-                        mask_T = np.rollaxis(filtered_data.mask, model_set_axis, 0)
+                        mask_T = np.rollaxis(filtered_data.mask,
+                                             model_set_axis, 0)
 
             if loop:
                 model_vals_T = np.rollaxis(model_vals, model_set_axis, 0)
-                for row_data, row_mask, row_mod_vals in zip(
-                    data_T, mask_T, model_vals_T
-                ):
+                for row_data, row_mask, row_mod_vals in zip(data_T, mask_T,
+                                                            model_vals_T):
                     masked_residuals = self.outlier_func(
                         row_data - row_mod_vals, **self.outlier_kwargs
                     )
@@ -1070,11 +986,9 @@ class FittingWithOutlierRemoval:
 
                 # Issue speed warning after the fact, so it only shows up when
                 # the TypeError is genuinely due to the axis argument.
-                warnings.warn(
-                    "outlier_func did not accept axis argument; "
-                    "reverted to slow loop over models.",
-                    AstropyUserWarning,
-                )
+                warnings.warn('outlier_func did not accept axis argument; '
+                              'reverted to slow loop over models.',
+                              AstropyUserWarning)
 
             # Recombine newly-masked residuals with model to get masked values:
             filtered_data += model_vals
@@ -1082,28 +996,20 @@ class FittingWithOutlierRemoval:
             # Re-fit the data after filtering, passing masked/unmasked values
             # for single models / sets, respectively:
             if model_set_axis is None:
+
                 good = ~filtered_data.mask
 
                 if weights is not None:
                     filtered_weights = weights[good]
 
-                fitted_model = self.fitter(
-                    fitted_model,
-                    *(c[good] for c in coords),
-                    filtered_data.data[good],
-                    weights=filtered_weights,
-                    inplace=inplace,
-                    **kwargs,
-                )
+                fitted_model = self.fitter(fitted_model,
+                                           *(c[good] for c in coords),
+                                           filtered_data.data[good],
+                                           weights=filtered_weights, **kwargs)
             else:
-                fitted_model = self.fitter(
-                    fitted_model,
-                    *coords,
-                    filtered_data,
-                    weights=filtered_weights,
-                    inplace=inplace,
-                    **kwargs,
-                )
+                fitted_model = self.fitter(fitted_model, *coords,
+                                           filtered_data,
+                                           weights=filtered_weights, **kwargs)
 
             # Stop iteration if the masked points are no longer changing (with
             # cumulative rejection we only need to compare how many there are):
@@ -1112,28 +1018,28 @@ class FittingWithOutlierRemoval:
                 break
             last_n_masked = this_n_masked
 
-        self.fit_info = {"niter": niter}
-        self.fit_info.update(getattr(self.fitter, "fit_info", {}))
+        self.fit_info = {'niter': n}
+        self.fit_info.update(getattr(self.fitter, 'fit_info', {}))
 
         return fitted_model, filtered_data.mask
 
 
-class _NonLinearLSQFitter(Fitter):
+class _NonLinearLSQFitter(metaclass=_FitterMeta):
     """
-    Base class for Non-Linear least-squares fitters.
+    Base class for Non-Linear least-squares fitters
 
     Parameters
     ----------
     calc_uncertainties : bool
-        If the covariance matrix should be computed and set in the fit_info.
+        If the covarience matrix should be computed and set in the fit_info.
         Default: False
     use_min_max_bounds : bool
-        If set, the parameter bounds for a model will be enforced for each given
+        If the set parameter bounds for a model will be enforced each given
         parameter while fitting via a simple min/max condition.
         Default: True
     """
 
-    supported_constraints = ["fixed", "tied", "bounds"]
+    supported_constraints = ['fixed', 'tied', 'bounds']
     """
     The constraint types supported by this fitter type.
     """
@@ -1142,8 +1048,9 @@ class _NonLinearLSQFitter(Fitter):
         self.fit_info = None
         self._calc_uncertainties = calc_uncertainties
         self._use_min_max_bounds = use_min_max_bounds
+        super().__init__()
 
-    def objective_function(self, fps, *args, fit_param_indices=None):
+    def objective_function(self, fps, *args):
         """
         Function to minimize.
 
@@ -1153,40 +1060,23 @@ class _NonLinearLSQFitter(Fitter):
             parameters returned by the fitter
         args : list
             [model, [weights], [input coordinates]]
-        fit_param_indices : list, optional
-            The ``fit_param_indices`` as returned by ``model_to_fit_params``.
-            This is a list of the parameter indices being fit, so excluding any
-            tied or fixed parameters.  This can be passed in to the objective
-            function to prevent it having to be computed on every call.
-            This must be optional as not all fitters support passing kwargs to
-            the objective function.
+
         """
+
         model = args[0]
         weights = args[1]
-        inputs = args[2:-1]
+        fitter_to_model_params(model, fps, self._use_min_max_bounds)
         meas = args[-1]
 
-        fps = fitter_to_model_params_array(
-            model,
-            fps,
-            self._use_min_max_bounds,
-            fit_param_indices=fit_param_indices,
-        )
-
         if weights is None:
-            value = np.ravel(model.evaluate(*inputs, *fps) - meas)
+            value = np.ravel(model(*args[2: -1]) - meas)
         else:
-            value = np.ravel(weights * (model.evaluate(*inputs, *fps) - meas))
+            value = np.ravel(weights * (model(*args[2: -1]) - meas))
 
         if not np.all(np.isfinite(value)):
-            raise NonFiniteValueError(
-                "Objective function has encountered a non-finite value, "
-                "this will cause the fit to fail!\n"
-                "This can be caused by non-finite values in the input data "
-                "or weights, which can be removed with fit(..., "
-                "filter_non_finite=True), or by diverging model parameters "
-                "that yield non-finite model values."
-            )
+            raise NonFiniteValueError("Objective function has encountered a non-finite value, "
+                                      "this will cause the fit to fail!\n"
+                                      "Please remove non-finite values from your input data before fitting to avoid this error.")
 
         return value
 
@@ -1196,17 +1086,15 @@ class _NonLinearLSQFitter(Fitter):
         Set ``cov_matrix`` and ``stds`` attributes on model with parameter
         covariance matrix returned by ``optimize.leastsq``.
         """
-        free_param_names = [
-            x
-            for x in model.fixed
-            if (model.fixed[x] is False) and (model.tied[x] is False)
-        ]
+
+        free_param_names = [x for x in model.fixed if (model.fixed[x] is False)
+                            and (model.tied[x] is False)]
 
         model.cov_matrix = Covariance(cov_matrix, free_param_names)
         model.stds = StandardDeviations(cov_matrix, free_param_names)
 
     @staticmethod
-    def _wrap_deriv(params, model, weights, x, y, z=None, fit_param_indices=None):  # ruff: ignore[PLR0917]
+    def _wrap_deriv(params, model, weights, x, y, z=None):
         """
         Wraps the method calculating the Jacobian of the function to account
         for model constraints.
@@ -1215,10 +1103,11 @@ class _NonLinearLSQFitter(Fitter):
         constraints, instead of using p directly, we set the parameter list in
         this function.
         """
+
         if weights is None:
             weights = 1.0
 
-        if model.has_fixed or model.has_tied:
+        if any(model.fixed.values()) or any(model.tied.values()):
             # update the parameters with the current values from the fitter
             fitter_to_model_params(model, params)
             if z is None:
@@ -1228,138 +1117,63 @@ class _NonLinearLSQFitter(Fitter):
                 else:
                     full_deriv = np.ravel(weights) * full
             else:
-                full = np.array(
-                    [np.ravel(_) for _ in model.fit_deriv(x, y, *model.parameters)]
-                )
+                full = np.array([np.ravel(_) for _ in model.fit_deriv(x, y, *model.parameters)])
                 if not model.col_fit_deriv:
                     full_deriv = np.ravel(weights) * full.T
                 else:
                     full_deriv = np.ravel(weights) * full
 
-            if model.has_tied:
-                # Chain rule: the derivative with respect to a free parameter
-                # also picks up the contribution of every parameter tied to it.
-                param_jac = _free_to_full_param_jacobian(model)
-                residues = np.tensordot(param_jac.T, full_deriv, axes=1)
-            else:
-                ind = np.logical_not(
-                    [getattr(model, name).fixed for name in model.param_names]
-                )
-                residues = full_deriv[np.nonzero(ind)]
+            pars = [getattr(model, name) for name in model.param_names]
+            fixed = [par.fixed for par in pars]
+            tied = [par.tied for par in pars]
+            tied = list(np.where([par.tied is not False for par in pars],
+                                 True, tied))
+            fix_and_tie = np.logical_or(fixed, tied)
+            ind = np.logical_not(fix_and_tie)
 
             if not model.col_fit_deriv:
-                residues = np.asarray(residues).T
+                residues = np.asarray(full_deriv[np.nonzero(ind)]).T
+            else:
+                residues = full_deriv[np.nonzero(ind)]
 
             return [np.ravel(_) for _ in residues]
         else:
             if z is None:
-                fit_deriv = np.array(model.fit_deriv(x, *params))
                 try:
-                    output = np.array(
-                        [np.ravel(_) for _ in np.array(weights) * fit_deriv]
-                    )
-                    if output.shape != fit_deriv.shape:
-                        output = np.array(
-                            [np.ravel(_) for _ in np.atleast_2d(weights).T * fit_deriv]
-                        )
-                    return output
+                    return np.array([np.ravel(_) for _ in np.array(weights) *
+                                     np.array(model.fit_deriv(x, *params))])
                 except ValueError:
-                    return np.array(
-                        [
-                            np.ravel(_)
-                            for _ in np.array(weights) * np.moveaxis(fit_deriv, -1, 0)
-                        ]
-                    ).transpose()
+                    return np.array([np.ravel(_) for _ in np.array(weights) *
+                                     np.moveaxis(
+                                         np.array(model.fit_deriv(x, *params)),
+                                         -1, 0)]).transpose()
             else:
                 if not model.col_fit_deriv:
-                    return [
-                        np.ravel(_)
-                        for _ in (
-                            np.ravel(weights)
-                            * np.array(model.fit_deriv(x, y, *params)).T
-                        ).T
-                    ]
-                return [
-                    np.ravel(_)
-                    for _ in weights * np.array(model.fit_deriv(x, y, *params))
-                ]
+                    return [np.ravel(_) for _ in
+                            (np.ravel(weights) * np.array(model.fit_deriv(x, y, *params)).T).T]
+                return [np.ravel(_) for _ in weights * np.array(model.fit_deriv(x, y, *params))]
 
-    def _compute_param_cov(  # ruff: ignore[PLR0917]
-        self, model, y, init_values, cov_x, fitparams, farg, fkwarg, weights=None
-    ):
+    def _compute_param_cov(self, model, y, init_values, cov_x, fitparams, farg):
         # now try to compute the true covariance matrix
         if (len(y) > len(init_values)) and cov_x is not None:
-            self.fit_info["param_cov"] = cov_x
-            if weights is None:
-                # if there are no measurement uncertainties given in `weights`,
-                # fall back on the default behavior in scipy.optimize.curve_fit
-                # when `absolute_sigma == False`. If there are uncertainties,
-                # assume they are "absolute" and not "relative".
-                # For details, see curve_fit:
-                #   https://github.com/scipy/scipy/blob/
-                #   c1ed5ece8ffbf05356a22a8106affcd11bd3aee0/scipy/
-                #   optimize/_minpack_py.py#L591-L602
-                sum_sqrs = np.sum(
-                    self.objective_function(fitparams, *farg, **fkwarg) ** 2
-                )
-                dof = len(y) - len(init_values)
-                self.fit_info["param_cov"] *= sum_sqrs / dof
+            sum_sqrs = np.sum(self.objective_function(fitparams, *farg)**2)
+            dof = len(y) - len(init_values)
+            self.fit_info['param_cov'] = cov_x * sum_sqrs / dof
         else:
-            self.fit_info["param_cov"] = None
-        if self._calc_uncertainties is True:
-            if self.fit_info["param_cov"] is not None:
-                self._add_fitting_uncertainties(model, self.fit_info["param_cov"])
+            self.fit_info['param_cov'] = None
 
-    def _run_fitter(  # ruff: ignore[PLR0917]
-        self, model, farg, fkwarg, maxiter, acc, epsilon, estimate_jacobian
-    ):
+        if self._calc_uncertainties is True:
+            if self.fit_info['param_cov'] is not None:
+                self._add_fitting_uncertainties(model,
+                                                self.fit_info['param_cov'])
+
+    def _run_fitter(self, model, farg, maxiter, acc, epsilon, estimate_jacobian):
         return None, None, None
 
-    def _filter_non_finite(self, x, y, z=None, weights=None):
-        """
-        Filter out non-finite values in x, y, z, and weights.
-
-        Returns
-        -------
-        x, y, z, weights : `~numpy.ndarray`
-            x, y, z, and weights with non-finite values filtered out.
-        """
-        MESSAGE = "Non-Finite input data has been removed by the fitter."
-
-        mask = np.isfinite(x) & np.isfinite(y)
-        if z is not None:
-            mask &= np.isfinite(z)
-        if weights is not None:
-            mask &= np.isfinite(weights)
-
-        if not np.all(mask):
-            warnings.warn(MESSAGE, AstropyUserWarning)
-        if not np.any(mask):
-            raise ValueError("All input data or weights are non-finite.")
-
-        return (
-            x[mask],
-            y[mask],
-            None if z is None else z[mask],
-            None if weights is None else weights[mask],
-        )
-
     @fitter_unit_support
-    def __call__(  # ruff: ignore[PLR0917]
-        self,
-        model,
-        x,
-        y,
-        z=None,
-        weights=None,
-        maxiter=DEFAULT_MAXITER,
-        acc=DEFAULT_ACC,
-        epsilon=DEFAULT_EPS,
-        estimate_jacobian=False,
-        filter_non_finite=False,
-        *,
-        inplace=False,
-    ):
+    def __call__(self, model, x, y, z=None, weights=None,
+                 maxiter=DEFAULT_MAXITER, acc=DEFAULT_ACC,
+                 epsilon=DEFAULT_EPS, estimate_jacobian=False):
         """
         Fit data to this model.
 
@@ -1374,14 +1188,9 @@ class _NonLinearLSQFitter(Fitter):
         z : array, optional
            input coordinates
         weights : array, optional
-            Weights for fitting. For data with Gaussian uncertainties, the weights
-            should be 1/sigma.
-
-            .. versionchanged:: 5.3
-                Calculate parameter covariances while accounting for ``weights``
-                as "absolute" inverse uncertainties. To recover the old behavior,
-                choose ``weights=None``.
-
+            Weights for fitting.
+            For data with Gaussian uncertainties, the weights should be
+            1/sigma.
         maxiter : int
             maximum number of iterations
         acc : float
@@ -1399,49 +1208,24 @@ class _NonLinearLSQFitter(Fitter):
         equivalencies : list or None, optional, keyword-only
             List of *additional* equivalencies that are should be applied in
             case x, y and/or z have units. Default is None.
-        filter_non_finite : bool, optional
-            Whether or not to filter data with non-finite values. Default is False
-        inplace : bool, optional
-            If `False` (the default), a copy of the model with the fitted
-            parameters set will be returned. If `True`, the returned model will
-            be the same instance as the model passed in, and the parameter
-            values will be changed inplace.
 
         Returns
         -------
-        fitted_model : `~astropy.modeling.FittableModel`
-            If ``inplace`` is `False` (the default), this is a copy of the
-            input model with parameters set by the fitter. If ``inplace`` is
-            `True`, this is the same model as the input model, with parameters
-            updated to be those set by the fitter.
+        model_copy : `~astropy.modeling.FittableModel`
+            a copy of the input model with parameters set by the fitter
 
         """
-        model_copy = _validate_model(
-            model,
-            self.supported_constraints,
-            copy=not inplace,
-        )
+
+        model_copy = _validate_model(model, self.supported_constraints)
         model_copy.sync_constraints = False
-        _, fit_param_indices, _ = model_to_fit_params(model_copy)
+        farg = (model_copy, weights, ) + _convert_input(x, y, z)
 
-        if filter_non_finite:
-            x, y, z, weights = self._filter_non_finite(x, y, z, weights)
-        farg = (
-            model_copy,
-            weights,
-        ) + _convert_input(x, y, z, verify_dims=_verify_dims_in_fitting(model_copy))
+        init_values, fitparams, cov_x = self._run_fitter(model_copy, farg,
+                                                         maxiter, acc, epsilon, estimate_jacobian)
 
-        fkwarg = {"fit_param_indices": set(fit_param_indices)}
+        self._compute_param_cov(model_copy, y, init_values, cov_x, fitparams, farg)
 
-        init_values, fitparams, cov_x = self._run_fitter(
-            model_copy, farg, fkwarg, maxiter, acc, epsilon, estimate_jacobian
-        )
-
-        self._compute_param_cov(
-            model_copy, y, init_values, cov_x, fitparams, farg, fkwarg, weights
-        )
-
-        model_copy.sync_constraints = True
+        model.sync_constraints = True
         return model_copy
 
 
@@ -1449,17 +1233,10 @@ class LevMarLSQFitter(_NonLinearLSQFitter):
     """
     Levenberg-Marquardt algorithm and least squares statistic.
 
-    .. warning:
-
-        This fitter is no longer recommended - instead you should make use of
-        `LMLSQFitter` if your model does not have bounds, or one of the other
-        non-linear fitters, such as `TRFLSQFitter` otherwise. For more details,
-        see the main documentation page on fitting.
-
     Parameters
     ----------
     calc_uncertainties : bool
-        If the covariance matrix should be computed and set in the fit_info.
+        If the covarience matrix should be computed and set in the fit_info.
         Default: False
 
     Attributes
@@ -1486,21 +1263,17 @@ class LevMarLSQFitter(_NonLinearLSQFitter):
 
     def __init__(self, calc_uncertainties=False):
         super().__init__(calc_uncertainties)
-        self.fit_info = {
-            "nfev": None,
-            "fvec": None,
-            "fjac": None,
-            "ipvt": None,
-            "qtf": None,
-            "message": None,
-            "ierr": None,
-            "param_jac": None,
-            "param_cov": None,
-        }
+        self.fit_info = {'nfev': None,
+                         'fvec': None,
+                         'fjac': None,
+                         'ipvt': None,
+                         'qtf': None,
+                         'message': None,
+                         'ierr': None,
+                         'param_jac': None,
+                         'param_cov': None}
 
-    def _run_fitter(  # ruff: ignore[PLR0917]
-        self, model, farg, fkwarg, maxiter, acc, epsilon, estimate_jacobian
-    ):
+    def _run_fitter(self, model, farg, maxiter, acc, epsilon, estimate_jacobian):
         from scipy import optimize
 
         if model.fit_deriv is None or estimate_jacobian:
@@ -1509,27 +1282,18 @@ class LevMarLSQFitter(_NonLinearLSQFitter):
             dfunc = self._wrap_deriv
         init_values, _, _ = model_to_fit_params(model)
         fitparams, cov_x, dinfo, mess, ierr = optimize.leastsq(
-            self.objective_function,
-            init_values,
-            args=farg,
-            Dfun=dfunc,
-            col_deriv=model.col_fit_deriv,
-            maxfev=maxiter,
-            epsfcn=epsilon**2,
-            xtol=acc,
-            full_output=True,
-        )
+            self.objective_function, init_values, args=farg, Dfun=dfunc,
+            col_deriv=model.col_fit_deriv, maxfev=maxiter, epsfcn=epsilon,
+            xtol=acc, full_output=True)
         fitter_to_model_params(model, fitparams)
         self.fit_info.update(dinfo)
-        self.fit_info["cov_x"] = cov_x
-        self.fit_info["message"] = mess
-        self.fit_info["ierr"] = ierr
+        self.fit_info['cov_x'] = cov_x
+        self.fit_info['message'] = mess
+        self.fit_info['ierr'] = ierr
         if ierr not in [1, 2, 3, 4]:
-            warnings.warn(
-                "The fit may be unsuccessful; check "
-                "fit_info['message'] for more information.",
-                AstropyUserWarning,
-            )
+            warnings.warn("The fit may be unsuccessful; check "
+                          "fit_info['message'] for more information.",
+                          AstropyUserWarning)
 
         return init_values, fitparams, cov_x
 
@@ -1539,7 +1303,7 @@ class _NLLSQFitter(_NonLinearLSQFitter):
     Wrapper class for `scipy.optimize.least_squares` method, which provides:
         - Trust Region Reflective
         - dogbox
-        - Levenberg-Marquardt
+        - Levenberg-Marqueardt
     algorithms using the least squares statistic.
 
     Parameters
@@ -1554,10 +1318,10 @@ class _NLLSQFitter(_NonLinearLSQFitter):
             Doesn’t handle bounds and sparse Jacobians. Usually the most
             efficient method for small unconstrained problems.
     calc_uncertainties : bool
-        If the covariance matrix should be computed and set in the fit_info.
+        If the covarience matrix should be computed and set in the fit_info.
         Default: False
     use_min_max_bounds: bool
-        If set, the parameter bounds for a model will be enforced for each given
+        If the set parameter bounds for a model will be enforced each given
         parameter while fitting via a simple min/max condition. A True setting
         will replicate how LevMarLSQFitter enforces bounds.
         Default: False
@@ -1573,27 +1337,18 @@ class _NLLSQFitter(_NonLinearLSQFitter):
         super().__init__(calc_uncertainties, use_min_max_bounds)
         self._method = method
 
-    def _run_fitter(  # ruff: ignore[PLR0917]
-        self, model, farg, fkwarg, maxiter, acc, epsilon, estimate_jacobian
-    ):
+    def _run_fitter(self, model, farg, maxiter, acc, epsilon, estimate_jacobian):
         from scipy import optimize
         from scipy.linalg import svd
 
         if model.fit_deriv is None or estimate_jacobian:
-            dfunc = "2-point"
+            dfunc = '2-point'
         else:
-
-            def _dfunc(params, model, weights, *args, **context):
+            def _dfunc(params, model, weights, x, y, z=None):
                 if model.col_fit_deriv:
-                    return np.transpose(
-                        self._wrap_deriv(
-                            params, model, weights, *args, fit_param_indices=None
-                        )
-                    )
+                    return np.transpose(self._wrap_deriv(params, model, weights, x, y, z))
                 else:
-                    return self._wrap_deriv(
-                        params, model, weights, *args, fit_param_indices=None
-                    )
+                    return self._wrap_deriv(params, model, weights, x, y, z)
 
             dfunc = _dfunc
 
@@ -1608,16 +1363,9 @@ class _NLLSQFitter(_NonLinearLSQFitter):
             bounds = (-np.inf, np.inf)
 
         self.fit_info = optimize.least_squares(
-            self.objective_function,
-            init_values,
-            args=farg,
-            kwargs=fkwarg,
-            jac=dfunc,
-            max_nfev=maxiter,
-            diff_step=epsilon,
-            xtol=acc,
-            method=self._method,
-            bounds=bounds,
+            self.objective_function, init_values, args=farg, jac=dfunc,
+            max_nfev=maxiter, diff_step=np.sqrt(epsilon), xtol=acc,
+            method=self._method, bounds=bounds
         )
 
         # Adapted from ~scipy.optimize.minpack, see:
@@ -1626,15 +1374,14 @@ class _NLLSQFitter(_NonLinearLSQFitter):
         _, s, VT = svd(self.fit_info.jac, full_matrices=False)
         threshold = np.finfo(float).eps * max(self.fit_info.jac.shape) * s[0]
         s = s[s > threshold]
-        VT = VT[: s.size]
+        VT = VT[:s.size]
         cov_x = np.dot(VT.T / s**2, VT)
 
         fitter_to_model_params(model, self.fit_info.x, False)
         if not self.fit_info.success:
-            warnings.warn(
-                f"The fit may be unsuccessful; check: \n    {self.fit_info.message}",
-                AstropyUserWarning,
-            )
+            warnings.warn("The fit may be unsuccessful; check: \n"
+                          f"    {self.fit_info.message}",
+                          AstropyUserWarning)
 
         return init_values, self.fit_info.x, cov_x
 
@@ -1646,7 +1393,12 @@ class TRFLSQFitter(_NLLSQFitter):
     Parameters
     ----------
     calc_uncertainties : bool
-        If the covariance matrix should be computed and set in the fit_info.
+        If the covarience matrix should be computed and set in the fit_info.
+        Default: False
+    use_min_max_bounds: bool
+        If the set parameter bounds for a model will be enforced each given
+        parameter while fitting via a simple min/max condition. A True setting
+        will replicate how LevMarLSQFitter enforces bounds.
         Default: False
 
     Attributes
@@ -1656,9 +1408,8 @@ class TRFLSQFitter(_NLLSQFitter):
         the most recent fit information
     """
 
-    @deprecated_renamed_argument("use_min_max_bounds", None, "7.0")
     def __init__(self, calc_uncertainties=False, use_min_max_bounds=False):
-        super().__init__("trf", calc_uncertainties, use_min_max_bounds)
+        super().__init__('trf', calc_uncertainties, use_min_max_bounds)
 
 
 class DogBoxLSQFitter(_NLLSQFitter):
@@ -1668,7 +1419,12 @@ class DogBoxLSQFitter(_NLLSQFitter):
     Parameters
     ----------
     calc_uncertainties : bool
-        If the covariance matrix should be computed and set in the fit_info.
+        If the covarience matrix should be computed and set in the fit_info.
+        Default: False
+    use_min_max_bounds: bool
+        If the set parameter bounds for a model will be enforced each given
+        parameter while fitting via a simple min/max condition. A True setting
+        will replicate how LevMarLSQFitter enforces bounds.
         Default: False
 
     Attributes
@@ -1678,9 +1434,8 @@ class DogBoxLSQFitter(_NLLSQFitter):
         the most recent fit information
     """
 
-    @deprecated_renamed_argument("use_min_max_bounds", None, "7.0")
     def __init__(self, calc_uncertainties=False, use_min_max_bounds=False):
-        super().__init__("dogbox", calc_uncertainties, use_min_max_bounds)
+        super().__init__('dogbox', calc_uncertainties, use_min_max_bounds)
 
 
 class LMLSQFitter(_NLLSQFitter):
@@ -1690,7 +1445,7 @@ class LMLSQFitter(_NLLSQFitter):
     Parameters
     ----------
     calc_uncertainties : bool
-        If the covariance matrix should be computed and set in the fit_info.
+        If the covarience matrix should be computed and set in the fit_info.
         Default: False
 
     Attributes
@@ -1701,52 +1456,7 @@ class LMLSQFitter(_NLLSQFitter):
     """
 
     def __init__(self, calc_uncertainties=False):
-        super().__init__("lm", calc_uncertainties, True)
-
-    @fitter_unit_support
-    def __call__(  # ruff: ignore[PLR0917]
-        self,
-        model,
-        x,
-        y,
-        z=None,
-        weights=None,
-        maxiter=DEFAULT_MAXITER,
-        acc=DEFAULT_ACC,
-        epsilon=DEFAULT_EPS,
-        estimate_jacobian=False,
-        filter_non_finite=False,
-        inplace=False,
-    ):
-        # Since there are several fitters with proper support for bounds, it
-        # is not a good idea to keep supporting the hacky bounds algorithm
-        # from LevMarLSQFitter here, and better to communicate with users
-        # that they should use another fitter. Once we remove the deprecation,
-        # we should update ``supported_constraints`` and change ``True`` to
-        # ``False`` in the call to ``super().__init__`` above.
-        if model.has_bounds:
-            warnings.warn(
-                "Using LMLSQFitter for models with bounds is now "
-                "deprecated since astropy 7.0. We recommend you use another non-linear "
-                "fitter such as TRFLSQFitter or DogBoxLSQFitter instead "
-                "as these have full support for fitting models with "
-                "bounds",
-                AstropyDeprecationWarning,
-                stacklevel=2,
-            )
-        return super().__call__(
-            model,
-            x,
-            y,
-            z=z,
-            weights=weights,
-            maxiter=maxiter,
-            acc=acc,
-            epsilon=epsilon,
-            estimate_jacobian=estimate_jacobian,
-            filter_non_finite=filter_non_finite,
-            inplace=inplace,
-        )
+        super().__init__('lm', calc_uncertainties, True)
 
 
 class SLSQPLSQFitter(Fitter):
@@ -1772,17 +1482,7 @@ class SLSQPLSQFitter(Fitter):
         self.fit_info = {}
 
     @fitter_unit_support
-    def __call__(
-        self,
-        model,
-        x,
-        y,
-        z=None,
-        weights=None,
-        *,
-        inplace=False,
-        **kwargs,
-    ):
+    def __call__(self, model, x, y, z=None, weights=None, **kwargs):
         """
         Fit data to this model.
 
@@ -1800,11 +1500,6 @@ class SLSQPLSQFitter(Fitter):
             Weights for fitting.
             For data with Gaussian uncertainties, the weights should be
             1/sigma.
-        inplace : bool, optional
-            If `False` (the default), a copy of the model with the fitted
-            parameters set will be returned. If `True`, the returned model will
-            be the same instance as the model passed in, and the parameter
-            values will be changed inplace.
         kwargs : dict
             optional keyword arguments to be passed to the optimizer or the statistic
         verblevel : int
@@ -1823,28 +1518,18 @@ class SLSQPLSQFitter(Fitter):
 
         Returns
         -------
-        fitted_model : `~astropy.modeling.FittableModel`
-            If ``inplace`` is `False` (the default), this is a copy of the
-            input model with parameters set by the fitter. If ``inplace`` is
-            `True`, this is the same model as the input model, with parameters
-            updated to be those set by the fitter.
+        model_copy : `~astropy.modeling.FittableModel`
+            a copy of the input model with parameters set by the fitter
 
         """
-        model_copy = _validate_model(
-            model,
-            self._opt_method.supported_constraints,
-            copy=not inplace,
-        )
+
+        model_copy = _validate_model(model, self._opt_method.supported_constraints)
         model_copy.sync_constraints = False
-        farg = _convert_input(x, y, z, verify_dims=_verify_dims_in_fitting(model_copy))
-        farg = (
-            model_copy,
-            weights,
-        ) + farg
+        farg = _convert_input(x, y, z)
+        farg = (model_copy, weights, ) + farg
         init_values, _, _ = model_to_fit_params(model_copy)
         fitparams, self.fit_info = self._opt_method(
-            self.objective_function, init_values, farg, **kwargs
-        )
+            self.objective_function, init_values, farg, **kwargs)
         fitter_to_model_params(model_copy, fitparams)
 
         model_copy.sync_constraints = True
@@ -1869,17 +1554,7 @@ class SimplexLSQFitter(Fitter):
         self.fit_info = {}
 
     @fitter_unit_support
-    def __call__(
-        self,
-        model,
-        x,
-        y,
-        z=None,
-        weights=None,
-        *,
-        inplace=False,
-        **kwargs,
-    ):
+    def __call__(self, model, x, y, z=None, weights=None, **kwargs):
         """
         Fit data to this model.
 
@@ -1906,44 +1581,30 @@ class SimplexLSQFitter(Fitter):
         equivalencies : list or None, optional, keyword-only
             List of *additional* equivalencies that are should be applied in
             case x, y and/or z have units. Default is None.
-        inplace : bool, optional
-            If `False` (the default), a copy of the model with the fitted
-            parameters set will be returned. If `True`, the returned model will
-            be the same instance as the model passed in, and the parameter
-            values will be changed inplace.
 
         Returns
         -------
-        fitted_model : `~astropy.modeling.FittableModel`
-            If ``inplace`` is `False` (the default), this is a copy of the
-            input model with parameters set by the fitter. If ``inplace`` is
-            `True`, this is the same model as the input model, with parameters
-            updated to be those set by the fitter.
+        model_copy : `~astropy.modeling.FittableModel`
+            a copy of the input model with parameters set by the fitter
 
         """
-        model_copy = _validate_model(
-            model,
-            self._opt_method.supported_constraints,
-            copy=not inplace,
-        )
+
+        model_copy = _validate_model(model,
+                                     self._opt_method.supported_constraints)
         model_copy.sync_constraints = False
-        farg = _convert_input(x, y, z, verify_dims=_verify_dims_in_fitting(model_copy))
-        farg = (
-            model_copy,
-            weights,
-        ) + farg
+        farg = _convert_input(x, y, z)
+        farg = (model_copy, weights, ) + farg
 
         init_values, _, _ = model_to_fit_params(model_copy)
 
         fitparams, self.fit_info = self._opt_method(
-            self.objective_function, init_values, farg, **kwargs
-        )
+            self.objective_function, init_values, farg, **kwargs)
         fitter_to_model_params(model_copy, fitparams)
         model_copy.sync_constraints = True
         return model_copy
 
 
-class JointFitter(Fitter):
+class JointFitter(metaclass=_FitterMeta):
     """
     Fit models which share a parameter.
     For example, fit two gaussians to two data sets but keep
@@ -1979,11 +1640,9 @@ class JointFitter(Fitter):
             params = model.parameters.tolist()
             joint_params = self.jointparams[model]
             param_metrics = model._param_metrics
-            joints_to_remove = []
             for param_name in joint_params:
-                slice_ = param_metrics[param_name]["slice"]
-                joints_to_remove.extend(np.arange(slice_.start, slice_.stop))
-            params = np.delete(params, joints_to_remove)
+                slice_ = param_metrics[param_name]['slice']
+                del params[slice_]
             fparams.extend(params)
         return fparams
 
@@ -2001,6 +1660,7 @@ class JointFitter(Fitter):
             args is always passed as a tuple from optimize.leastsq
 
         """
+
         lstsqargs = list(args)
         fitted = []
         fitparams = list(fps)
@@ -2011,8 +1671,8 @@ class JointFitter(Fitter):
 
         for model in self.models:
             joint_params = self.jointparams[model]
-            margs = lstsqargs[: model.n_inputs + 1]
-            del lstsqargs[: model.n_inputs + 1]
+            margs = lstsqargs[:model.n_inputs + 1]
+            del lstsqargs[:model.n_inputs + 1]
             # separate each model separately fitted parameters
             numfp = len(model._parameters) - len(joint_params)
             mfparams = fitparams[:numfp]
@@ -2028,7 +1688,7 @@ class JointFitter(Fitter):
                     # parameter is not a number
                     mparams.extend([jointfitparams[index]])
                 else:
-                    slice_ = param_metrics[param_name]["slice"]
+                    slice_ = param_metrics[param_name]['slice']
                     plen = slice_.stop - slice_.start
                     mparams.extend(mfparams[:plen])
                     del mfparams[:plen]
@@ -2040,33 +1700,27 @@ class JointFitter(Fitter):
         if len(self.models) <= 1:
             raise TypeError(f"Expected >1 models, {len(self.models)} is given")
         if len(self.jointparams.keys()) < 2:
-            raise TypeError(
-                "At least two parameters are expected, "
-                f"{len(self.jointparams.keys())} is given"
-            )
+            raise TypeError("At least two parameters are expected, "
+                            f"{len(self.jointparams.keys())} is given")
         for j in self.jointparams.keys():
             if len(self.jointparams[j]) != len(self.initvals):
-                raise TypeError(
-                    f"{len(self.jointparams[j])} parameter(s) "
-                    f"provided but {len(self.initvals)} expected"
-                )
+                raise TypeError(f"{len(self.jointparams[j])} parameter(s) "
+                                f"provided but {len(self.initvals)} expected")
 
     def __call__(self, *args):
         """
         Fit data to these models keeping some of the parameters common to the
         two models.
         """
+
         from scipy import optimize
 
         if len(args) != reduce(lambda x, y: x + 1 + y + 1, self.modeldims):
-            raise ValueError(
-                f"Expected {reduce(lambda x, y: x + 1 + y + 1, self.modeldims)} "
-                f"coordinates in args but {len(args)} provided"
-            )
+            raise ValueError(f"Expected {reduce(lambda x, y: x + 1 + y + 1, self.modeldims)} "
+                             f"coordinates in args but {len(args)} provided")
 
-        self.fitparams[:], _ = optimize.leastsq(
-            self.objective_function, self.fitparams, args=args
-        )
+        self.fitparams[:], _ = optimize.leastsq(self.objective_function,
+                                                self.fitparams, args=args)
 
         fparams = self.fitparams[:]
         numjp = len(self.initvals)
@@ -2091,30 +1745,16 @@ class JointFitter(Fitter):
                     # is not a number
                     mparams.extend([jointfitparams[index]])
                 else:
-                    slice_ = param_metrics[param_name]["slice"]
+                    slice_ = param_metrics[param_name]['slice']
                     plen = slice_.stop - slice_.start
                     mparams.extend(mfparams[:plen])
                     del mfparams[:plen]
             model.parameters = np.array(mparams)
 
 
-def _verify_dims_in_fitting(model):
-    """
-    Resolve the ``verify_dims_in_fitting`` opt-out flag for ``model``.
-    """
-    if model is None:
-        return True
-    if hasattr(model, "traverse_postorder"):  # i.e. a CompoundModel
-        nodes = model.traverse_postorder()
-    else:
-        nodes = [model]
-    return not any(
-        getattr(node, "verify_dims_in_fitting", True) is False for node in nodes
-    )
-
-
-def _convert_input(x, y, z=None, n_models=1, model_set_axis=0, *, verify_dims=True):
+def _convert_input(x, y, z=None, n_models=1, model_set_axis=0):
     """Convert inputs to float arrays."""
+
     x = np.asanyarray(x, dtype=float)
     y = np.asanyarray(y, dtype=float)
 
@@ -2147,14 +1787,15 @@ def _convert_input(x, y, z=None, n_models=1, model_set_axis=0, *, verify_dims=Tr
             data_shape = y.shape[:-1]
         else:
             # Shape of z excluding model_set_axis
-            data_shape = z.shape[:model_set_axis] + z.shape[model_set_axis + 1 :]
+            data_shape = (z.shape[:model_set_axis] +
+                          z.shape[model_set_axis + 1:])
 
     if z is None:
-        if verify_dims and data_shape != x.shape:
+        if data_shape != x.shape:
             raise ValueError("x and y should have the same shape")
         farg = (x, y)
     else:
-        if verify_dims and not (x.shape == y.shape == data_shape):
+        if not (x.shape == y.shape == data_shape):
             raise ValueError("x, y and z should have the same shape")
         farg = (x, y, z)
     return farg
@@ -2166,134 +1807,8 @@ def _convert_input(x, y, z=None, n_models=1, model_set_axis=0, *, verify_dims=Tr
 # distinction (and the fact that these are not necessarily applicable to any
 # arbitrary fitter--as evidenced for example by the fact that JointFitter has
 # its own versions of these)
-def fitter_to_model_params_array(
-    model, fps, use_min_max_bounds=True, *, fit_param_indices=None
-):
-    """
-    Constructs the full list of model parameters from the fitted and
-    constrained parameters.
-
-    Parameters
-    ----------
-    model :
-        The model being fit
-    fps :
-        The fit parameter values to be assigned
-    use_min_max_bounds: bool
-        If set, the parameter bounds for the model will be enforced on each
-        parameter with bounds.
-        Default: True
-    """
-    has_tied = model.has_tied
-    has_bound = use_min_max_bounds and model.has_bounds
-    if not (has_tied or model.has_fixed or has_bound):
-        return fps
-
-    bounds = model.bounds
-    param_metrics = model._param_metrics
-    parameters = np.empty(sum(m["size"] for m in param_metrics.values()), dtype=float)
-
-    if fit_param_indices is None:
-        _, fit_param_indices, _ = model_to_fit_params(model)
-
-    offset = 0
-    for idx, name in enumerate(model.param_names):
-        metrics = param_metrics[name]
-        slice_ = metrics["slice"]
-        if idx not in fit_param_indices:
-            parameters[slice_] = getattr(model, name).value
-            continue
-
-        shape = metrics["shape"]
-        size = metrics["size"]
-
-        values = fps[offset : offset + size]
-
-        # Check bounds constraints
-        bound = bounds[name]
-        if has_bound and bound != (None, None):
-            _min, _max = bound
-            if _min is not None:
-                values = np.fmax(values, _min)
-            if _max is not None:
-                values = np.fmin(values, _max)
-
-        parameters[slice_] = values
-        offset += size
-
-    # This has to be done in a separate loop due to how tied parameters are
-    # currently evaluated (the fitted parameters need to actually be *set* on
-    # the model first, for use in evaluating the "tied" expression--it might be
-    # better to change this at some point
-    if has_tied:
-        # Update model parameters before calling ``tied`` constraints.
-        model.parameters = parameters
-
-        for name in model.param_names:
-            if model.tied[name]:
-                value = model.tied[name](model)
-                slice_ = param_metrics[name]["slice"]
-
-                # To handle multiple tied constraints, model parameters
-                # need to be updated after each iteration.
-                parameters[slice_] = value
-                model._array_to_parameters()
-
-    return parameters
-
-
-def _free_to_full_param_jacobian(model):
-    """
-    Jacobian of the mapping from the free (fitted) parameters to the full
-    model parameter vector, evaluated at the model's current parameters.
-
-    Rows for free parameters form the identity and rows for fixed parameters
-    are zero. Rows for tied parameters are estimated by central differences
-    of the ``tied`` callables, since these are arbitrary functions of the
-    model.
-
-    Returns
-    -------
-    jac : ndarray
-        Array of shape ``(len(model.parameters), n_free)``.
-    """
-    full_params = model.parameters.copy()
-    _, fit_param_indices, _ = model_to_fit_params(model)
-    param_metrics = model._param_metrics
-    free_index = np.concatenate(
-        [
-            np.arange(full_params.size)[param_metrics[model.param_names[idx]]["slice"]]
-            for idx in fit_param_indices
-        ]
-    ).astype(int)
-    free_params = full_params[free_index]
-
-    jac = np.zeros((full_params.size, free_params.size))
-    rel_step = np.cbrt(np.finfo(float).eps)
-    try:
-        for k, value in enumerate(free_params):
-            step = rel_step * max(1.0, abs(value))
-            columns = []
-            for sign in (1, -1):
-                perturbed = free_params.copy()
-                perturbed[k] = value + sign * step
-                # Reset so that tied expressions never see values left over
-                # from the previous perturbation.
-                model.parameters = full_params
-                columns.append(
-                    fitter_to_model_params_array(
-                        model, perturbed, False, fit_param_indices=fit_param_indices
-                    )
-                )
-            jac[:, k] = (columns[0] - columns[1]) / (2 * step)
-    finally:
-        model.parameters = full_params
-
-    # Free parameters map onto themselves exactly.
-    jac[free_index] = np.eye(free_params.size)
-    return jac
-
-
+# TODO: Most of this code should be entirely rewritten; it should not be as
+# inefficient as it is.
 def fitter_to_model_params(model, fps, use_min_max_bounds=True):
     """
     Constructs the full list of model parameters from the fitted and
@@ -2306,15 +1821,71 @@ def fitter_to_model_params(model, fps, use_min_max_bounds=True):
     fps :
         The fit parameter values to be assigned
     use_min_max_bounds: bool
-        If set, the parameter bounds for the model will be enforced on each
+        If the set parameter bounds for model will be enforced on each
         parameter with bounds.
         Default: True
     """
+
     _, fit_param_indices, _ = model_to_fit_params(model)
-    parameters = fitter_to_model_params_array(
-        model, fps, use_min_max_bounds, fit_param_indices=fit_param_indices
-    )
-    model.parameters = parameters
+
+    has_tied = any(model.tied.values())
+    has_fixed = any(model.fixed.values())
+    has_bound = any(b != (None, None) for b in model.bounds.values())
+    parameters = model.parameters
+
+    if not (has_tied or has_fixed or has_bound):
+        # We can just assign directly
+        model.parameters = fps
+        return
+
+    fit_param_indices = set(fit_param_indices)
+    offset = 0
+    param_metrics = model._param_metrics
+    for idx, name in enumerate(model.param_names):
+        if idx not in fit_param_indices:
+            continue
+
+        slice_ = param_metrics[name]['slice']
+        shape = param_metrics[name]['shape']
+        # This is determining which range of fps (the fitted parameters) maps
+        # to parameters of the model
+        size = reduce(operator.mul, shape, 1)
+
+        values = fps[offset:offset + size]
+
+        # Check bounds constraints
+        if model.bounds[name] != (None, None) and use_min_max_bounds:
+            _min, _max = model.bounds[name]
+            if _min is not None:
+                values = np.fmax(values, _min)
+            if _max is not None:
+                values = np.fmin(values, _max)
+
+        parameters[slice_] = values
+        offset += size
+
+    # Update model parameters before calling ``tied`` constraints.
+    model._array_to_parameters()
+
+    # This has to be done in a separate loop due to how tied parameters are
+    # currently evaluated (the fitted parameters need to actually be *set* on
+    # the model first, for use in evaluating the "tied" expression--it might be
+    # better to change this at some point
+    if has_tied:
+        for idx, name in enumerate(model.param_names):
+            if model.tied[name]:
+                value = model.tied[name](model)
+                slice_ = param_metrics[name]['slice']
+
+                # To handle multiple tied constraints, model parameters
+                # need to be updated after each iteration.
+                parameters[slice_] = value
+                model._array_to_parameters()
+
+
+@deprecated('5.1', 'private method: _fitter_to_model_params has been made public now')
+def _fitter_to_model_params(model, fps):
+    return fitter_to_model_params(model, fps)
 
 
 def model_to_fit_params(model):
@@ -2326,18 +1897,19 @@ def model_to_fit_params(model):
     These may be a subset of the model parameters, if some of them are held
     constant or tied.
     """
-    fit_param_indices = list(range(len(model.param_names)))
+
+    fitparam_indices = list(range(len(model.param_names)))
     model_params = model.parameters
     model_bounds = list(model.bounds.values())
-    if model.has_fixed or model.has_tied:
+    if any(model.fixed.values()) or any(model.tied.values()):
         params = list(model_params)
         param_metrics = model._param_metrics
         for idx, name in list(enumerate(model.param_names))[::-1]:
             if model.fixed[name] or model.tied[name]:
-                slice_ = param_metrics[name]["slice"]
+                slice_ = param_metrics[name]['slice']
                 del params[slice_]
                 del model_bounds[slice_]
-                del fit_param_indices[idx]
+                del fitparam_indices[idx]
         model_params = np.array(params)
 
     for idx, bound in enumerate(model_bounds):
@@ -2353,46 +1925,59 @@ def model_to_fit_params(model):
 
         model_bounds[idx] = (lower, upper)
     model_bounds = tuple(zip(*model_bounds))
-    return model_params, fit_param_indices, model_bounds
+    return model_params, fitparam_indices, model_bounds
+
+
+@deprecated('5.1', 'private method: _model_to_fit_params has been made public now')
+def _model_to_fit_params(model):
+    return model_to_fit_params(model)
 
 
 def _validate_constraints(supported_constraints, model):
     """Make sure model constraints are supported by the current fitter."""
-    message = "Optimizer cannot handle {0} constraints."
 
-    if model.has_fixed and "fixed" not in supported_constraints:
-        raise UnsupportedConstraintError(message.format("fixed parameter"))
+    message = 'Optimizer cannot handle {0} constraints.'
 
-    if model.has_tied and "tied" not in supported_constraints:
-        raise UnsupportedConstraintError(message.format("tied parameter"))
+    if (any(model.fixed.values()) and
+            'fixed' not in supported_constraints):
+        raise UnsupportedConstraintError(
+            message.format('fixed parameter'))
 
-    if model.has_bounds and "bounds" not in supported_constraints:
-        raise UnsupportedConstraintError(message.format("bound parameter"))
+    if any(model.tied.values()) and 'tied' not in supported_constraints:
+        raise UnsupportedConstraintError(
+            message.format('tied parameter'))
 
-    if model.eqcons and "eqcons" not in supported_constraints:
-        raise UnsupportedConstraintError(message.format("equality"))
+    if (any(tuple(b) != (None, None) for b in model.bounds.values()) and
+            'bounds' not in supported_constraints):
+        raise UnsupportedConstraintError(
+            message.format('bound parameter'))
 
-    if model.ineqcons and "ineqcons" not in supported_constraints:
-        raise UnsupportedConstraintError(message.format("inequality"))
+    if model.eqcons and 'eqcons' not in supported_constraints:
+        raise UnsupportedConstraintError(message.format('equality'))
+
+    if model.ineqcons and 'ineqcons' not in supported_constraints:
+        raise UnsupportedConstraintError(message.format('inequality'))
 
 
-def _validate_model(model, supported_constraints, copy=True):
+def _validate_model(model, supported_constraints):
     """
     Check that model and fitter are compatible and return a copy of the model.
     """
+
     if not model.fittable:
         raise ValueError("Model does not appear to be fittable.")
     if model.linear:
-        warnings.warn(
-            "Model is linear in parameters; consider using linear fitting methods.",
-            AstropyUserWarning,
-        )
+        warnings.warn('Model is linear in parameters; '
+                      'consider using linear fitting methods.',
+                      AstropyUserWarning)
     elif len(model) != 1:
         # for now only single data sets ca be fitted
-        raise ValueError("Non-linear fitters can only fit one data set at a time.")
+        raise ValueError("Non-linear fitters can only fit "
+                         "one data set at a time.")
     _validate_constraints(supported_constraints, model)
 
-    return model.copy() if copy else model
+    model_copy = model.copy()
+    return model_copy
 
 
 def populate_entry_points(entry_points):
@@ -2412,36 +1997,37 @@ def populate_entry_points(entry_points):
     An explanation of entry points can be found `here
     <http://setuptools.readthedocs.io/en/latest/setuptools.html#dynamic-discovery-of-services-and-plugins>`_
     """
+
     for entry_point in entry_points:
         name = entry_point.name
         try:
             entry_point = entry_point.load()
         except Exception as e:
             # This stops the fitting from choking if an entry_point produces an error.
-            warnings.warn(
-                AstropyUserWarning(
-                    f"{type(e).__name__} error occurred in entry point {name}."
-                )
-            )
+            warnings.warn(AstropyUserWarning(
+                f'{type(e).__name__} error occurred in entry point {name}.'))
         else:
-            if not isinstance(entry_point, type):
-                warnings.warn(
-                    AstropyUserWarning(
-                        f"Modeling entry point {name} expected to be a Class."
-                    )
-                )
+            if not inspect.isclass(entry_point):
+                warnings.warn(AstropyUserWarning(
+                    f'Modeling entry point {name} expected to be a Class.'))
             else:
                 if issubclass(entry_point, Fitter):
                     name = entry_point.__name__
                     globals()[name] = entry_point
-                    __all__.append(name)  # noqa: PYI056
+                    __all__.append(name)
                 else:
-                    warnings.warn(
-                        AstropyUserWarning(
-                            f"Modeling entry point {name} expected to extend "
-                            "astropy.modeling.Fitter"
-                        )
-                    )
+                    warnings.warn(AstropyUserWarning(
+                        f"Modeling entry point {name} expected to extend "
+                        "astropy.modeling.Fitter"))
 
 
-populate_entry_points(entry_points().select(group="astropy.modeling"))
+def _populate_ep():
+    # TODO: Exclusively use select when Python minversion is 3.10
+    ep = entry_points()
+    if hasattr(ep, 'select'):
+        populate_entry_points(ep.select(group='astropy.modeling'))
+    else:
+        populate_entry_points(ep.get('astropy.modeling', []))
+
+
+_populate_ep()

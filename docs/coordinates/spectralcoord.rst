@@ -5,12 +5,13 @@ Using the SpectralCoord Class
 
 .. warning::
 
-    The |SpectralCoord| class at this time does not fully support cases where the
-    observer and target are moving relativistically relative to each other, so care
-    should be taken in those cases. The behavior of instances of multiple spectral values
-    combined with multiple target frames as an N * M dimensional |SpectralCoord|
-    has also not yet been finalised. It is possible that there will be API changes in future
-    versions of Astropy based on user feedback.
+    The |SpectralCoord| class is new in Astropy v4.1 and should be considered
+    experimental at this time. Note that we do not fully support cases
+    where the observer and target are moving relativistically relative to each
+    other, so care should be taken in those cases. It is possible that there
+    will be API changes in future versions of Astropy based on user feedback. If
+    you have specific ideas for how it might be improved, please  let us know on
+    the `astropy-dev mailing list`_ or at http://feedback.astropy.org.
 
 The |SpectralCoord| class provides an interface for representing and
 transforming spectral coordinates such as frequencies, wavelengths, and photon
@@ -236,7 +237,7 @@ velocity frame transformation)::
     >>> from astropy.time import Time
     >>> alma = location.get_itrs(obstime=Time('2019-04-24T02:32:10'))
     >>> alma  # doctest: +FLOAT_CMP
-    <ITRS Coordinate (obstime=2019-04-24T02:32:10.000, location=(0., 0., 0.) km): (x, y, z) in m
+    <ITRS Coordinate (obstime=2019-04-24T02:32:10.000): (x, y, z) in m
         (2225015.30883296, -5440016.41799762, -2481631.27428014)>
 
 ITRS here stands for International Terrestrial Reference System which is a 3D
@@ -252,7 +253,7 @@ For the target, the simplest way is to use the |SkyCoord| class::
 
 In this case we specified a radial velocity and a distance for the target (using
 the `T Tauri SIMBAD entry
-<https://simbad.unistra.fr/simbad/sim-id?Ident=T+Tauri>`_, but it is also
+<http://simbad.u-strasbg.fr/simbad/sim-id?Ident=T+Tauri>`_, but it is also
 possible to not specify these, which means the target is assumed to be
 stationary in the frame in which it is observed, and are assumed to be at large
 distance from the Sun (such that any parallax effects would be unimportant if
@@ -268,7 +269,7 @@ have been measured (for the purposes of the example here we will assume we have 
     ...                         observer=alma, target=ttau)  # doctest: +IGNORE_WARNINGS
     >>> sc_ttau  # doctest: +FLOAT_CMP +REMOTE_DATA
     <SpectralCoord
-       (observer:  <ITRS Coordinate (obstime=2019-04-24T02:32:10.000, location=(0., 0., 0.) km): (x, y, z) in m
+       (observer: <ITRS Coordinate (obstime=2019-04-24T02:32:10.000): (x, y, z) in m
                       (2225015.30883296, -5440016.41799762, -2481631.27428014)
                    (v_x, v_y, v_z) in km / s
                       (0., 0., 0.)>
@@ -459,7 +460,7 @@ T Tau. We can convert these frequencies to velocities assuming the Doppler shift
           redshift=0.0
         doppler_rest=115.2712018 GHz
         doppler_convention=radio)
-      [-11.90160348, -27.50828539, -30.10939905] km / s>
+      [-11.90160353, -27.50828545, -30.1093991 ] km / s>
 
 Note that these resulting velocities are different from the ``radial_velocity``
 property (which is still zero here) - the latter is the difference in velocity

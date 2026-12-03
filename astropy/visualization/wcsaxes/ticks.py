@@ -3,9 +3,10 @@
 from collections import defaultdict
 
 import numpy as np
-from matplotlib import rcParams
-from matplotlib.lines import Line2D, Path
+
+from matplotlib.lines import Path, Line2D
 from matplotlib.transforms import Affine2D
+from matplotlib import rcParams
 
 
 class Ticks(Line2D):
@@ -31,16 +32,6 @@ class Ticks(Line2D):
     * `xtick.minor.size`
     * `xtick.color`
 
-    Parameters
-    ----------
-    frame : `~astropy.visualization.wcsaxes.frame.BaseFrame`
-        The frame instance to draw the ticks on.
-    ticksize : float, optional
-        The length of the ticks in points. If not given, this defaults to
-        the ``xtick.major.size`` matplotlib configuration value.
-    **kwargs
-        Additional arguments are passed to `~matplotlib.lines.Line2D`.
-
     Attributes
     ----------
     ticks_locs : dict
@@ -48,21 +39,18 @@ class Ticks(Line2D):
         the locations of the ticks for that axis.
     """
 
-    def __init__(self, frame=None, ticksize=None, **kwargs):
-        self._frame = frame
+    def __init__(self, ticksize=None, tick_out=None, **kwargs):
         if ticksize is None:
-            ticksize = rcParams["xtick.major.size"]
+            ticksize = rcParams['xtick.major.size']
         self.set_ticksize(ticksize)
-        self.set_minor_ticksize(rcParams["xtick.minor.size"])
-        self.set_tick_out(rcParams["xtick.direction"] == "out")
+        self.set_minor_ticksize(rcParams['xtick.minor.size'])
+        self.set_tick_out(rcParams['xtick.direction'] == 'out')
         self.clear()
-        line2d_kwargs = {
-            "color": rcParams["xtick.color"],
-            "linewidth": rcParams["xtick.major.width"],
-        }
+        line2d_kwargs = {'color': rcParams['xtick.color'],
+                         'linewidth': rcParams['xtick.major.width']}
         line2d_kwargs.update(kwargs)
-        Line2D.__init__(self, [0.0], [0.0], **line2d_kwargs)
-        self.set_visible_axes("all")
+        Line2D.__init__(self, [0.], [0.], **line2d_kwargs)
+        self.set_visible_axes('all')
         self._display_minor_ticks = False
 
     def display_minor_ticks(self, display_minor_ticks):
@@ -73,13 +61,7 @@ class Ticks(Line2D):
 
     def set_tick_out(self, tick_out):
         """
-        Set whether ticks are drawn outside of the frame.
-
-        Parameters
-        ----------
-        tick_out : bool
-            If `True`, the ticks are rotated by 180 degrees so that they
-            point out of the frame.
+        set True if tick need to be rotated by 180 degree.
         """
         self._tick_out = tick_out
 
@@ -91,12 +73,7 @@ class Ticks(Line2D):
 
     def set_ticksize(self, ticksize):
         """
-        Set the length of the ticks in points.
-
-        Parameters
-        ----------
-        ticksize : float
-            The length of the ticks in points.
+        set length of the ticks in points.
         """
         self._ticksize = ticksize
 
@@ -108,12 +85,7 @@ class Ticks(Line2D):
 
     def set_minor_ticksize(self, ticksize):
         """
-        Set the length of the minor ticks in points.
-
-        Parameters
-        ----------
-        ticksize : float
-            The length of the minor ticks in points.
+        set length of the minor ticks in points.
         """
         self._minor_ticksize = ticksize
 
@@ -128,16 +100,16 @@ class Ticks(Line2D):
         if self._tick_out:
             return self._ticksize
         else:
-            return 0.0
+            return 0.
 
     def set_visible_axes(self, visible_axes):
-        self._visible_axes = self._frame._validate_positions(visible_axes)
+        self._visible_axes = visible_axes
 
     def get_visible_axes(self):
-        if self._visible_axes == "all":
-            return list(self._frame.keys())
+        if self._visible_axes == 'all':
+            return self.world.keys()
         else:
-            return [x for x in self._visible_axes if x in self._frame or x == "#"]
+            return [x for x in self._visible_axes if x in self.world]
 
     def clear(self):
         self.world = defaultdict(list)
@@ -158,9 +130,8 @@ class Ticks(Line2D):
     def get_minor_world(self):
         return self.minor_world
 
-    def add_minor(
-        self, minor_axis, minor_world, minor_pixel, minor_angle, minor_axis_displacement
-    ):
+    def add_minor(self, minor_axis, minor_world, minor_pixel, minor_angle,
+                  minor_axis_displacement):
         self.minor_world[minor_axis].append(minor_world)
         self.minor_pixel[minor_axis].append(minor_pixel)
         self.minor_angle[minor_axis].append(minor_angle)
@@ -169,16 +140,11 @@ class Ticks(Line2D):
     def __len__(self):
         return len(self.world)
 
-    _tickvert_path = Path([[0.0, 0.0], [1.0, 0.0]])
+    _tickvert_path = Path([[0., 0.], [1., 0.]])
 
     def draw(self, renderer):
         """
         Draw the ticks.
-
-        Parameters
-        ----------
-        renderer : `~matplotlib.backend_bases.RendererBase`
-            The renderer to draw with.
         """
         self.ticks_locs = defaultdict(list)
 
@@ -193,19 +159,7 @@ class Ticks(Line2D):
 
     def _draw_ticks(self, renderer, pixel_array, angle_array, offset):
         """
-        Draw a set of ticks.
-
-        Parameters
-        ----------
-        renderer : `~matplotlib.backend_bases.RendererBase`
-            The renderer to draw with.
-        pixel_array : dict
-            A mapping from axis to the pixel positions of the ticks for
-            that axis.
-        angle_array : dict
-            A mapping from axis to the angles of the ticks for that axis.
-        offset : float
-            The length of the ticks in pixels.
+        Draw the minor ticks.
         """
         path_trans = self.get_transform()
 
@@ -218,28 +172,22 @@ class Ticks(Line2D):
         marker_rotation = Affine2D()
         marker_transform = marker_scale + marker_rotation
 
-        initial_angle = 180.0 if self.get_tick_out() else 0.0
+        initial_angle = 180. if self.get_tick_out() else 0.
 
         for axis in self.get_visible_axes():
-            if axis == "#":
-                continue
 
             if axis not in pixel_array:
                 continue
 
             for loc, angle in zip(pixel_array[axis], angle_array[axis]):
+
                 # Set the rotation for this tick
                 marker_rotation.rotate_deg(initial_angle + angle)
 
                 # Draw the markers
                 locs = path_trans.transform_non_affine(np.array([loc, loc]))
-                renderer.draw_markers(
-                    gc,
-                    self._tickvert_path,
-                    marker_transform,
-                    Path(locs),
-                    path_trans.get_affine(),
-                )
+                renderer.draw_markers(gc, self._tickvert_path, marker_transform,
+                                      Path(locs), path_trans.get_affine())
 
                 # Reset the tick rotation before moving to the next tick
                 marker_rotation.clear()

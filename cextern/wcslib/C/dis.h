@@ -1,6 +1,6 @@
 /*============================================================================
-  WCSLIB 8.10 - an implementation of the FITS WCS standard.
-  Copyright (C) 1995-2026, Mark Calabretta
+  WCSLIB 7.11 - an implementation of the FITS WCS standard.
+  Copyright (C) 1995-2022, Mark Calabretta
 
   This file is part of WCSLIB.
 
@@ -18,11 +18,11 @@
   along with WCSLIB.  If not, see http://www.gnu.org/licenses.
 
   Author: Mark Calabretta, Australia Telescope National Facility, CSIRO.
-  http://www.atnf.csiro.au/computing/software/wcs
-  $Id: dis.h,v 8.10 2026/09/27 05:44:33 mcalabre Exp $
+  http://www.atnf.csiro.au/people/Mark.Calabretta
+  $Id: dis.h,v 7.11 2022/04/26 06:13:52 mcalabre Exp $
 *=============================================================================
 *
-* WCSLIB 8.10 - C routines that implement the FITS World Coordinate System
+* WCSLIB 7.11 - C routines that implement the FITS World Coordinate System
 * (WCS) standard.  Refer to the README file provided with WCSLIB for an
 * overview of the library.
 *
@@ -34,7 +34,7 @@
 *
 =   "Representations of distortions in FITS world coordinate systems",
 =   Calabretta, M.R. et al. (WCS Paper IV, draft dated 2004/04/22),
-=   available from http://www.atnf.csiro.au/computing/software/wcs
+=   available from http://www.atnf.csiro.au/people/Mark.Calabretta
 *
 * In brief, a distortion function may occupy one of two positions in the WCS
 * algorithm chain.  Prior distortions precede the linear transformation
@@ -75,7 +75,7 @@
 * supported.  The TPV projection, originally proposed in a draft of WCS Paper
 * II, consists of a TAN projection with sequent polynomial distortion, the
 * coefficients of which are encoded in PVi_ma keyrecords.  Full details may be
-* found at
+* found at the registry of FITS conventions:
 *
 =   http://fits.gsfc.nasa.gov/registry/tpvwcs/tpv.html
 *
@@ -338,8 +338,7 @@
 *
 * disndp(), disini(), disinit(), discpy(), and disfree() are provided to
 * manage the disprm struct, dissize() computes its total size including
-* allocated memory, disenq() returns information about the state of the
-* struct, and disprt() prints its contents.
+* allocated memory, and disprt() prints its contents.
 *
 * disperr() prints the error message(s) (if any) stored in a disprm struct.
 *
@@ -555,7 +554,7 @@
 * PLEASE NOTE: disfree() must not be invoked on a disprm struct that was not
 * initialized by disinit().
 *
-* Given and returned:
+* Given:
 *   dis       struct disprm*
 *                       Distortion function parameters.
 *
@@ -587,36 +586,11 @@
 *
 *                       It is not an error for the struct not to have been set
 *                       up via tabset(), which normally results in additional
-*                       memory allocation.
+*                       memory allocation. 
 *
 * Function return value:
 *             int       Status return value:
 *                         0: Success.
-*
-*
-* disenq() - Enquire about the state of a disprm struct
-* -----------------------------------------------------
-* disenq() may be used to obtain information about the state of a disprm
-* struct.  The function returns a true/false answer for the enquiry asked.
-*
-* Given:
-*   dis       const struct disprm*
-*                       Distortion function parameters.
-*
-*   enquiry   int       Enquiry according to the following parameters:
-*                         DISENQ_MEM: memory in the struct is being managed by
-*                                     WCSLIB (see disinit()).
-*                         DISENQ_SET: the struct has been set up by disset().
-*                         DISENQ_BYP: the struct is in bypass mode (see
-*                                     disset()).
-*                       These may be combined by logical OR, e.g.
-*                       DISENQ_MEM | DISENQ_SET.  The enquiry result will be
-*                       the logical AND of the individual results.
-*
-* Function return value:
-*             int       Enquiry result:
-*                         0: No.
-*                         1: Yes.
 *
 *
 * disprt() - Print routine for the disprm struct
@@ -653,7 +627,7 @@
 *                         1: Null disprm pointer passed.
 *
 *
-* dishdo() - Write FITS headers using TPD
+* dishdo() - write FITS headers using TPD
 * ---------------------------------------
 * dishdo() sets a flag that tells wcshdo() to write FITS headers in the form
 * of the TPD translation used internally.  Normally SIP and TPV would be
@@ -678,13 +652,6 @@
 * Note that this routine need not be called directly; it will be invoked by
 * disp2x() and disx2p() if the disprm::flag is anything other than a
 * predefined magic value.
-*
-* disset() normally operates regardless of the value of disprm::flag; i.e.
-* even if a struct was previously set up it will be reset unconditionally.
-* However, a disprm struct may be put into "bypass" mode by invoking disset()
-* initially with disprm::flag == 1 (rather than 0).  disset() will return
-* immediately if invoked on a struct in that state.  To take a struct out of
-* bypass mode, simply reset disprm::flag to zero.  See also disenq().
 *
 * Given and returned:
 *   dis       struct disprm*
@@ -887,8 +854,8 @@
 * the user.
 *
 *   int flag
-*     (Given and returned) This flag must be set to zero (or 1, see disset())
-*     whenever any of the following disprm members are set or changed:
+*     (Given and returned) This flag must be set to zero whenever any of the
+*     following members of the disprm struct are set or modified:
 *
 *       - disprm::naxis,
 *       - disprm::dtype,
@@ -1025,6 +992,8 @@
 *     (For internal use only.)
 *   int (**disx2p)(DISX2P_ARGS)
 *     (For internal use only.)
+*   double *tmpmem
+*     (For internal use only.)
 *   int m_flag
 *     (For internal use only.)
 *   int m_naxis
@@ -1085,11 +1054,6 @@
 extern "C" {
 #endif
 
-enum disenq_enum {
-  DISENQ_MEM = 1,		// disprm struct memory is managed by WCSLIB.
-  DISENQ_SET = 2,		// disprm struct has been set up.
-  DISENQ_BYP = 4,		// disprm struct is in bypass mode.
-};
 
 extern const char *dis_errmsg[];
 
@@ -1139,8 +1103,8 @@ struct disprm {
   int    ndp;			// Number of DPja or DQia keywords, and the
   int    ndpmax;		// number for which space was allocated.
   struct dpkey *dp;		// DPja or DQia keyvalues (not both).
-  double totdis;		// The maximum combined distortion.
   double *maxdis;		// For each axis, the maximum distortion.
+  double totdis;		// The maximum combined distortion.
 
   // Information derived from the parameters supplied.
   //--------------------------------------------------------------------------
@@ -1158,15 +1122,16 @@ struct disprm {
   int    i_naxis;		// Dimension of the internal arrays.
   int    ndis;			// The number of distortion functions.
 
-  // Error messaging, if enabled.
+  // Error handling, if enabled.
   //--------------------------------------------------------------------------
   struct wcserr *err;
 
-  //--------------------------------------------------------------------------
   // Private - the remainder are for internal use.
   //--------------------------------------------------------------------------
   int (**disp2x)(DISP2X_ARGS);	// For each axis, pointers to the
   int (**disx2p)(DISX2P_ARGS);	// distortion function and its inverse.
+
+  double *tmpmem;
 
   int    m_flag, m_naxis;	// The remainder are for memory management.
   char   (*m_dtype)[72];
@@ -1196,8 +1161,6 @@ int discpy(int alloc, const struct disprm *dissrc, struct disprm *disdst);
 int disfree(struct disprm *dis);
 
 int dissize(const struct disprm *dis, int sizes[2]);
-
-int disenq(const struct disprm *dis, int enquiry);
 
 int disprt(const struct disprm *dis);
 

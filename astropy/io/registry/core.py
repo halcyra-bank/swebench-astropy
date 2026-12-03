@@ -2,38 +2,29 @@
 
 import os
 import sys
-from typing import overload
+from collections import OrderedDict
+
+import numpy as np
 
 from .base import IORegistryError, _UnifiedIORegistryBase
 
-__all__ = ["UnifiedIORegistry", "UnifiedInputRegistry", "UnifiedOutputRegistry"]
+__all__ = ['UnifiedIORegistry', 'UnifiedInputRegistry', 'UnifiedOutputRegistry']
 
 
 PATH_TYPES = (str, os.PathLike)  # TODO! include bytes
 
 
-@overload
-def _expand_user_in_arg0[T: str](arg0: os.PathLike[T]) -> T: ...
-@overload
-def _expand_user_in_arg0[T](arg0: T) -> T: ...
-def _expand_user_in_arg0(arg0):
+def _expand_user_in_args(args):
     # Conservatively attempt to apply `os.path.expanduser` to the first
     # argument, which can be either a path or the contents of a table.
-    if isinstance(arg0, os.PathLike):
-        return os.path.abspath(os.path.expanduser(arg0))
-
-    if (
-        isinstance(arg0, PATH_TYPES)
-        and (ex_user := os.path.expanduser(arg0)) != arg0
-        and os.path.exists(os.path.dirname(ex_user))
-    ):
-        return os.path.abspath(ex_user)
-    else:
-        return arg0
+    if len(args) and isinstance(args[0], PATH_TYPES):
+        ex_user = os.path.expanduser(args[0])
+        if ex_user != args[0] and os.path.exists(os.path.dirname(ex_user)):
+            args = (ex_user,) + args[1:]
+    return args
 
 
 # -----------------------------------------------------------------------------
-
 
 class UnifiedInputRegistry(_UnifiedIORegistryBase):
     """Read-only Unified Registry.
@@ -76,16 +67,15 @@ class UnifiedInputRegistry(_UnifiedIORegistryBase):
 
     def __init__(self):
         super().__init__()  # set _identifiers
-        self._readers = {}
-        self._registries["read"] = {"attr": "_readers", "column": "Read"}
+        self._readers = OrderedDict()
+        self._registries["read"] = dict(attr="_readers", column="Read")
         self._registries_order = ("read", "identify")
 
     # =========================================================================
     # Read methods
 
-    def register_reader(
-        self, data_format, data_class, function, force=False, priority=0
-    ):
+    def register_reader(self, data_format, data_class, function, force=False,
+                        priority=0):
         """
         Register a reader function.
 
@@ -107,20 +97,19 @@ class UnifiedInputRegistry(_UnifiedIORegistryBase):
             preferred over lower priorities, with the default priority being 0
             (negative numbers are allowed though).
         """
-        if (data_format, data_class) not in self._readers or force:
+        if not (data_format, data_class) in self._readers or force:
             self._readers[(data_format, data_class)] = function, priority
         else:
-            raise IORegistryError(
-                f"Reader for format '{data_format}' and class '{data_class.__name__}'"
-                " is already defined"
-            )
+            raise IORegistryError("Reader for format '{}' and class '{}' is "
+                              'already defined'
+                              ''.format(data_format, data_class.__name__))
 
         if data_class not in self._delayed_docs_classes:
-            self._update__doc__(data_class, "read")
+            self._update__doc__(data_class, 'read')
 
     def unregister_reader(self, data_format, data_class):
         """
-        Unregister a reader function.
+        Unregister a reader function
 
         Parameters
         ----------
@@ -129,16 +118,15 @@ class UnifiedInputRegistry(_UnifiedIORegistryBase):
         data_class : class
             The class of the object that the reader produces.
         """
+
         if (data_format, data_class) in self._readers:
             self._readers.pop((data_format, data_class))
         else:
-            raise IORegistryError(
-                f"No reader defined for format '{data_format}' and class"
-                f" '{data_class.__name__}'"
-            )
+            raise IORegistryError("No reader defined for format '{}' and class '{}'"
+                                  ''.format(data_format, data_class.__name__))
 
         if data_class not in self._delayed_docs_classes:
-            self._update__doc__(data_class, "read")
+            self._update__doc__(data_class, 'read')
 
     def get_reader(self, data_format, data_class):
         """Get reader for ``data_format``.
@@ -160,12 +148,12 @@ class UnifiedInputRegistry(_UnifiedIORegistryBase):
         for reader_format, reader_class in readers:
             if self._is_best_match(data_class, reader_class, readers):
                 return self._readers[(reader_format, reader_class)][0]
-        format_table_str = self._get_format_table_str(data_class, "Read")
-        raise IORegistryError(
-            f"No reader defined for format '{data_format}' and class"
-            f" '{data_class.__name__}'.\n\nThe available formats"
-            f" are:\n\n{format_table_str}"
-        )
+        else:
+            format_table_str = self._get_format_table_str(data_class, 'Read')
+            raise IORegistryError(
+                "No reader defined for format '{}' and class '{}'.\n\nThe "
+                "available formats are:\n\n{}".format(
+                    data_format, data_class.__name__, format_table_str))
 
     def read(self, cls, *args, format=None, cache=False, **kwargs):
         """
@@ -190,22 +178,22 @@ class UnifiedInputRegistry(_UnifiedIORegistryBase):
         ctx = None
         try:
             # Expand a tilde-prefixed path if present in args[0]
-            if args:
-                args = (_expand_user_in_arg0(args[0]), *args[1:])
+            args = _expand_user_in_args(args)
 
             if format is None:
                 path = None
                 fileobj = None
 
-                if args:
+                if len(args):
                     if isinstance(args[0], PATH_TYPES) and not os.path.isdir(args[0]):
                         from astropy.utils.data import get_readable_fileobj
 
+                        # path might be a os.PathLike object
+                        if isinstance(args[0], os.PathLike):
+                            args = (os.fspath(args[0]),) + args[1:]
                         path = args[0]
                         try:
-                            ctx = get_readable_fileobj(
-                                args[0], encoding="binary", cache=cache
-                            )
+                            ctx = get_readable_fileobj(args[0], encoding='binary', cache=cache)
                             fileobj = ctx.__enter__()
                         except OSError:
                             raise
@@ -213,18 +201,12 @@ class UnifiedInputRegistry(_UnifiedIORegistryBase):
                             fileobj = None
                         else:
                             args = [fileobj] + list(args[1:])
-                    elif hasattr(args[0], "read"):
+                    elif hasattr(args[0], 'read'):
                         path = None
                         fileobj = args[0]
 
                 format = self._get_valid_format(
-                    "read", cls, path, fileobj, args, kwargs
-                )
-
-                # We need to keep track the original path in case it uses a
-                # relative path to the parquet binary
-                if format == "votable":
-                    kwargs.update({"filename": path})
+                    'read', cls, path, fileobj, args, kwargs)
 
             reader = self.get_reader(format, cls)
             data = reader(*args, **kwargs)
@@ -234,11 +216,10 @@ class UnifiedInputRegistry(_UnifiedIORegistryBase):
                 # registered.  This returns the parent class, so try coercing
                 # to desired subclass.
                 try:
-                    data = cls(data, copy=False)
+                    data = cls(data)
                 except Exception:
-                    raise TypeError(
-                        f"could not convert reader output to {cls.__name__} class."
-                    )
+                    raise TypeError('could not convert reader output to {} '
+                                    'class.'.format(cls.__name__))
         finally:
             if ctx is not None:
                 ctx.__exit__(*sys.exc_info())
@@ -248,7 +229,6 @@ class UnifiedInputRegistry(_UnifiedIORegistryBase):
 
 # -----------------------------------------------------------------------------
 
-
 class UnifiedOutputRegistry(_UnifiedIORegistryBase):
     """Write-only Registry.
 
@@ -257,16 +237,14 @@ class UnifiedOutputRegistry(_UnifiedIORegistryBase):
 
     def __init__(self):
         super().__init__()
-        self._writers = {}
-        self._registries["write"] = {"attr": "_writers", "column": "Write"}
-        self._registries_order = ("write", "identify")
+        self._writers = OrderedDict()
+        self._registries["write"] = dict(attr="_writers", column="Write")
+        self._registries_order = ("write", "identify", )
 
     # =========================================================================
     # Write Methods
 
-    def register_writer(
-        self, data_format, data_class, function, force=False, priority=0
-    ):
+    def register_writer(self, data_format, data_class, function, force=False, priority=0):
         """
         Register a table writer function.
 
@@ -288,20 +266,19 @@ class UnifiedOutputRegistry(_UnifiedIORegistryBase):
             over lower priorities, with the default priority being 0 (negative
             numbers are allowed though).
         """
-        if not (data_format, data_class) in self._writers or force:  # noqa: E713
+        if not (data_format, data_class) in self._writers or force:
             self._writers[(data_format, data_class)] = function, priority
         else:
-            raise IORegistryError(
-                f"Writer for format '{data_format}' and class '{data_class.__name__}'"
-                " is already defined"
-            )
+            raise IORegistryError("Writer for format '{}' and class '{}' is "
+                                  'already defined'
+                                  ''.format(data_format, data_class.__name__))
 
         if data_class not in self._delayed_docs_classes:
-            self._update__doc__(data_class, "write")
+            self._update__doc__(data_class, 'write')
 
     def unregister_writer(self, data_format, data_class):
         """
-        Unregister a writer function.
+        Unregister a writer function
 
         Parameters
         ----------
@@ -310,16 +287,15 @@ class UnifiedOutputRegistry(_UnifiedIORegistryBase):
         data_class : class
             The class of the object that can be written.
         """
+
         if (data_format, data_class) in self._writers:
             self._writers.pop((data_format, data_class))
         else:
-            raise IORegistryError(
-                f"No writer defined for format '{data_format}' and class"
-                f" '{data_class.__name__}'"
-            )
+            raise IORegistryError("No writer defined for format '{}' and class '{}'"
+                                  ''.format(data_format, data_class.__name__))
 
         if data_class not in self._delayed_docs_classes:
-            self._update__doc__(data_class, "write")
+            self._update__doc__(data_class, 'write')
 
     def get_writer(self, data_format, data_class):
         """Get writer for ``data_format``.
@@ -341,13 +317,12 @@ class UnifiedOutputRegistry(_UnifiedIORegistryBase):
         for writer_format, writer_class in writers:
             if self._is_best_match(data_class, writer_class, writers):
                 return self._writers[(writer_format, writer_class)][0]
-
-        format_table_str = self._get_format_table_str(data_class, "Write")
-        raise IORegistryError(
-            f"No writer defined for format '{data_format}' and class"
-            f" '{data_class.__name__}'.\n\nThe available formats"
-            f" are:\n\n{format_table_str}"
-        )
+        else:
+            format_table_str = self._get_format_table_str(data_class, 'Write')
+            raise IORegistryError(
+                "No writer defined for format '{}' and class '{}'.\n\nThe "
+                "available formats are:\n\n{}".format(
+                    data_format, data_class.__name__, format_table_str))
 
     def write(self, data, *args, format=None, **kwargs):
         """
@@ -371,30 +346,30 @@ class UnifiedOutputRegistry(_UnifiedIORegistryBase):
             .. versionadded:: 4.3
         """
         # Expand a tilde-prefixed path if present in args[0]
-        if args:
-            args = (_expand_user_in_arg0(args[0]), *args[1:])
+        args = _expand_user_in_args(args)
 
         if format is None:
             path = None
             fileobj = None
-            if args:
+            if len(args):
                 if isinstance(args[0], PATH_TYPES):
+                    # path might be a os.PathLike object
+                    if isinstance(args[0], os.PathLike):
+                        args = (os.fspath(args[0]),) + args[1:]
                     path = args[0]
                     fileobj = None
-                elif hasattr(args[0], "read"):
+                elif hasattr(args[0], 'read'):
                     path = None
                     fileobj = args[0]
 
             format = self._get_valid_format(
-                "write", data.__class__, path, fileobj, args, kwargs
-            )
+                'write', data.__class__, path, fileobj, args, kwargs)
 
         writer = self.get_writer(format, data.__class__)
         return writer(data, *args, **kwargs)
 
 
 # -----------------------------------------------------------------------------
-
 
 class UnifiedIORegistry(UnifiedInputRegistry, UnifiedOutputRegistry):
     """Unified I/O Registry.

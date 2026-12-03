@@ -11,9 +11,8 @@ import sys
 # ASTROPY
 from astropy.utils import data
 
-from ._iterparser import IterParser as _fast_iterparse
 
-__all__ = ["get_xml_encoding", "get_xml_iterator", "xml_readlines"]
+__all__ = ['get_xml_iterator', 'get_xml_encoding', 'xml_readlines']
 
 
 @contextlib.contextmanager
@@ -61,8 +60,8 @@ def _convert_to_fd_or_read_function(fd):
         yield fd
         return
 
-    with data.get_readable_fileobj(fd, encoding="binary") as new_fd:
-        if sys.platform.startswith("win"):
+    with data.get_readable_fileobj(fd, encoding='binary') as new_fd:
+        if sys.platform.startswith('win'):
             yield new_fd.read
         else:
             if isinstance(new_fd, io.FileIO):
@@ -71,7 +70,7 @@ def _convert_to_fd_or_read_function(fd):
                 yield new_fd.read
 
 
-def _slow_iterparse(fd, buffersize=2**10):
+def _fast_iterparse(fd, buffersize=2 ** 10):
     from xml.parsers import expat
 
     if not callable(fd):
@@ -83,22 +82,13 @@ def _slow_iterparse(fd, buffersize=2**10):
     text = []
 
     def start(name, attr):
-        queue.append(
-            (True, name, attr, (parser.CurrentLineNumber, parser.CurrentColumnNumber))
-        )
+        queue.append((True, name, attr,
+                      (parser.CurrentLineNumber, parser.CurrentColumnNumber)))
         del text[:]
 
     def end(name):
-        queue.append(
-            (
-                False,
-                name,
-                "".join(text).strip(),
-                (parser.CurrentLineNumber, parser.CurrentColumnNumber),
-            )
-        )
-        # The text belongs to this element alone, not to its ancestors
-        del text[:]
+        queue.append((False, name, ''.join(text).strip(),
+                      (parser.CurrentLineNumber, parser.CurrentColumnNumber)))
 
     parser = expat.ParserCreate()
     parser.specified_attributes = True
@@ -114,8 +104,18 @@ def _slow_iterparse(fd, buffersize=2**10):
         del queue[:]
         data = read(buffersize)
 
-    Parse("", True)
+    Parse('', True)
     yield from queue
+
+
+# Try to import the C version of the iterparser, otherwise fall back
+# to the Python implementation above.
+_slow_iterparse = _fast_iterparse
+try:
+    from . import _iterparser
+    _fast_iterparse = _iterparser.IterParser
+except ImportError:
+    pass
 
 
 @contextlib.contextmanager
@@ -128,7 +128,7 @@ def get_xml_iterator(source, _debug_python_based_parser=False):
 
     Parameters
     ----------
-    source : path-like, :term:`file-like (readable)`, or callable
+    source : path-like, readable file-like, or callable
         Handle that contains the data or function that reads it.
         If a function or callable object, it must directly read from a stream.
         Non-callable objects must define a ``read`` method.
@@ -169,7 +169,7 @@ def get_xml_encoding(source):
 
     Parameters
     ----------
-    source : path-like, :term:`file-like (readable)`, or callable
+    source : path-like, readable file-like, or callable
         Handle that contains the data or function that reads it.
         If a function or callable object, it must directly read from a stream.
         Non-callable objects must define a ``read`` method.
@@ -180,11 +180,11 @@ def get_xml_encoding(source):
     """
     with get_xml_iterator(source) as iterator:
         start, tag, data, pos = next(iterator)
-        if not start or tag != "xml":
-            raise OSError("Invalid XML file")
+        if not start or tag != 'xml':
+            raise OSError('Invalid XML file')
 
     # The XML spec says that no encoding === utf-8
-    return data.get("encoding") or "utf-8"
+    return data.get('encoding') or 'utf-8'
 
 
 def xml_readlines(source):
@@ -194,7 +194,7 @@ def xml_readlines(source):
 
     Parameters
     ----------
-    source : path-like, :term:`file-like (readable)`, or callable
+    source : path-like, readable file-like, or callable
         Handle that contains the data or function that reads it.
         If a function or callable object, it must directly read from a stream.
         Non-callable objects must define a ``read`` method.

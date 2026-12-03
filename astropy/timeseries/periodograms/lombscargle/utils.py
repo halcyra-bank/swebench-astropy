@@ -1,6 +1,7 @@
 import numpy as np
 
-NORMALIZATIONS = ["standard", "psd", "model", "log"]
+
+NORMALIZATIONS = ['standard', 'psd', 'model', 'log']
 
 
 def compute_chi2_ref(y, dy=None, center_data=True, fit_mean=True):
@@ -11,13 +12,13 @@ def compute_chi2_ref(y, dy=None, center_data=True, fit_mean=True):
     Parameters
     ----------
     y : array-like
-        Data values.
+        data values
     dy : float, array, or None, optional
-        Data uncertainties.
+        data uncertainties
     center_data : bool
-        Specify whether data should be pre-centered.
+        specify whether data should be pre-centered
     fit_mean : bool
-        Specify whether model should fit the mean of the data.
+        specify whether model should fit the mean of the data
 
     Returns
     -------
@@ -27,7 +28,7 @@ def compute_chi2_ref(y, dy=None, center_data=True, fit_mean=True):
     if dy is None:
         dy = 1
     y, dy = np.broadcast_arrays(y, dy)
-    w = dy**-2.0
+    w = dy ** -2.0
     if center_data or fit_mean:
         mu = np.dot(w, y) / w.sum()
     else:
@@ -36,7 +37,8 @@ def compute_chi2_ref(y, dy=None, center_data=True, fit_mean=True):
     return np.dot(yw, yw)
 
 
-def convert_normalization(Z, N, from_normalization, to_normalization, chi2_ref=None):
+def convert_normalization(Z, N, from_normalization, to_normalization,
+                          chi2_ref=None):
     """Convert power from one normalization to another.
 
     This currently only works for standard & floating-mean models.
@@ -44,12 +46,12 @@ def convert_normalization(Z, N, from_normalization, to_normalization, chi2_ref=N
     Parameters
     ----------
     Z : array-like
-        The periodogram output.
+        the periodogram output
     N : int
-        The number of data points.
+        the number of data points
     from_normalization, to_normalization : str
-        The normalization to convert from and to. Options are
-        ['standard', 'model', 'log', 'psd'].
+        the normalization to convert from and to. Options are
+        ['standard', 'model', 'log', 'psd']
     chi2_ref : float
         The reference chi-square, required for converting to or from the
         psd normalization.
@@ -62,49 +64,39 @@ def convert_normalization(Z, N, from_normalization, to_normalization, chi2_ref=N
     Z = np.asarray(Z)
     from_to = (from_normalization, to_normalization)
 
-    errors = [
-        ValueError(f"{norm} is not a valid normalization")
-        for norm in from_to
-        if norm not in NORMALIZATIONS
-    ]
-    if len(errors) == 1:
-        raise errors[0]
-    elif errors:
-        raise ExceptionGroup("multiple invalid normalizations", errors)
+    for norm in from_to:
+        if norm not in NORMALIZATIONS:
+            raise ValueError(f"{from_normalization} is not a valid normalization")
 
     if from_normalization == to_normalization:
         return Z
 
     if "psd" in from_to and chi2_ref is None:
-        raise ValueError(
-            "must supply reference chi^2 when converting to or from psd normalization"
-        )
+        raise ValueError("must supply reference chi^2 when converting "
+                         "to or from psd normalization")
 
-    if from_to == ("log", "standard"):
+    if from_to == ('log', 'standard'):
         return 1 - np.exp(-Z)
-    elif from_to == ("standard", "log"):
+    elif from_to == ('standard', 'log'):
         return -np.log(1 - Z)
-    elif from_to == ("log", "model"):
+    elif from_to == ('log', 'model'):
         return np.exp(Z) - 1
-    elif from_to == ("model", "log"):
+    elif from_to == ('model', 'log'):
         return np.log(Z + 1)
-    elif from_to == ("model", "standard"):
+    elif from_to == ('model', 'standard'):
         return Z / (1 + Z)
-    elif from_to == ("standard", "model"):
+    elif from_to == ('standard', 'model'):
         return Z / (1 - Z)
     elif from_normalization == "psd":
-        return convert_normalization(
-            2 / chi2_ref * Z,
-            N,
-            from_normalization="standard",
-            to_normalization=to_normalization,
-        )
+        return convert_normalization(2 / chi2_ref * Z, N,
+                                     from_normalization='standard',
+                                     to_normalization=to_normalization)
     elif to_normalization == "psd":
-        Z_standard = convert_normalization(
-            Z, N, from_normalization=from_normalization, to_normalization="standard"
-        )
+        Z_standard = convert_normalization(Z, N,
+                                           from_normalization=from_normalization,
+                                           to_normalization='standard')
         return 0.5 * chi2_ref * Z_standard
     else:
-        raise NotImplementedError(
-            f"conversion from '{from_normalization}' to '{to_normalization}'"
-        )
+        raise NotImplementedError("conversion from '{}' to '{}'"
+                                  "".format(from_normalization,
+                                            to_normalization))

@@ -3,7 +3,6 @@
 """
 Statistic functions used in `~astropy.modeling.fitting`.
 """
-
 # pylint: disable=invalid-name
 import numpy as np
 
@@ -48,13 +47,12 @@ def leastsquare(measured_vals, updated_model, weights, *x):
     direct control.
 
     """
+
     model_vals = updated_model(*x)
 
     if np.shape(model_vals) != np.shape(measured_vals):
-        raise ValueError(
-            f"Shape mismatch between model ({np.shape(model_vals)}) "
-            f"and measured ({np.shape(measured_vals)})"
-        )
+        raise ValueError(f"Shape mismatch between model ({np.shape(model_vals)}) "
+                         f"and measured ({np.shape(measured_vals)})")
 
     if weights is None:
         weights = 1.0
@@ -63,7 +61,6 @@ def leastsquare(measured_vals, updated_model, weights, *x):
 
 
 # -------------------------------------------------------------------
-
 
 def leastsquare_1d(measured_vals, updated_model, weights, x):
     """
@@ -135,7 +132,7 @@ def leastsquare_2d(measured_vals, updated_model, weights, x, y):
     return np.sum((weights * (model_vals - measured_vals)) ** 2)
 
 
-def leastsquare_3d(measured_vals, updated_model, weights, x, y, z):  # ruff: ignore[PLR0917]
+def leastsquare_3d(measured_vals, updated_model, weights, x, y, z):
     """
     Least square statistic with optional weights.
     Safer than the general :func:`~astropy.modeling.statistic.leastsquare`

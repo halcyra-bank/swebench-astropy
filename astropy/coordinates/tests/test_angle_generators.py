@@ -1,14 +1,15 @@
-"""Unit tests for the :mod:`astropy.coordinates.angles.utils` module."""
+"""Unit tests for the astropy.coordinates.angle_utilities module"""
 
+import numpy as np
 import pytest
 
 import astropy.units as u
-from astropy.coordinates import (
+from astropy.utils import NumpyRNGContext
+from astropy.coordinates.angle_utilities import (
     golden_spiral_grid,
     uniform_spherical_random_surface,
-    uniform_spherical_random_volume,
+    uniform_spherical_random_volume
 )
-from astropy.utils import NumpyRNGContext
 
 
 def test_golden_spiral_grid_input():
@@ -16,9 +17,8 @@ def test_golden_spiral_grid_input():
     assert len(usph) == 100
 
 
-@pytest.mark.parametrize(
-    "func", [uniform_spherical_random_surface, uniform_spherical_random_volume]
-)
+@pytest.mark.parametrize("func", [uniform_spherical_random_surface,
+                                  uniform_spherical_random_volume])
 def test_uniform_spherical_random_input(func):
     with NumpyRNGContext(42):
         sph = func(size=100)
@@ -30,8 +30,8 @@ def test_uniform_spherical_random_volume_input():
         sph = uniform_spherical_random_volume(size=100, max_radius=1)
         assert len(sph) == 100
         assert sph.distance.unit == u.dimensionless_unscaled
-        assert sph.distance.max() <= 1.0
+        assert sph.distance.max() <= 1.
 
-        sph = uniform_spherical_random_volume(size=100, max_radius=4 * u.pc)
+        sph = uniform_spherical_random_volume(size=100, max_radius=4*u.pc)
         assert len(sph) == 100
-        assert sph.distance.max() <= 4 * u.pc
+        assert sph.distance.max() <= 4*u.pc

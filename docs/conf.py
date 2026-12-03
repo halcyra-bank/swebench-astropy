@@ -24,154 +24,120 @@
 # be accessible, and the documentation will not build correctly.
 # See sphinx_astropy.conf for which values are set there.
 
-import doctest
-import inspect
-import operator
 import os
 import sys
-import tomllib
-import warnings
-from dataclasses import dataclass
-from datetime import UTC, datetime
+import configparser
+from datetime import datetime
 from importlib import metadata
-from pathlib import Path
 
+import doctest
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
-from packaging.utils import NormalizedName, canonicalize_name
-from packaging.version import Version
-from sphinx.util import logging
-
-# from docs import global_substitutions
-
-logger = logging.getLogger(__name__)
-
 
 # -- Check for missing dependencies -------------------------------------------
-@dataclass(kw_only=True, slots=True, frozen=True)
-class PackageInfo:
-    name: NormalizedName
-    required: SpecifierSet
-    installed: Version | None = None
+missing_requirements = {}
+for line in metadata.requires('astropy'):
+    if 'extra == "docs"' in line:
+        req = Requirement(line.split(';')[0])
+        req_package = req.name.lower()
+        req_specifier = str(req.specifier)
 
+        try:
+            version = metadata.version(req_package)
+        except metadata.PackageNotFoundError:
+            missing_requirements[req_package] = req_specifier
 
-unsatisfied_requirements: set[PackageInfo] = set()
-for req in filter(
-    lambda r: 'extra == "docs"' in str(r.marker),
-    map(Requirement, metadata.requires("astropy")),
-):
-    name = canonicalize_name(req.name)
+        if version not in SpecifierSet(req_specifier, prereleases=True):
+            missing_requirements[req_package] = req_specifier
 
-    try:
-        version = Version(metadata.version(name))
-    except metadata.PackageNotFoundError:
-        unsatisfied_requirements.add(
-            PackageInfo(
-                name=name,
-                required=req.specifier,
-            )
-        )
-        continue
-
-    if version not in SpecifierSet(req.specifier, prereleases=True):
-        unsatisfied_requirements.add(
-            PackageInfo(
-                name=name,
-                required=req.specifier,
-                installed=version,
-            )
-        )
-
-if unsatisfied_requirements:
-    msg = (
-        "The following packages could not be found and are required to "
-        "build the documentation:\n"
-        + "\n".join(
-            [
-                f"    * {p.name} {p.required}{f' (found incompatible version {p.installed})' if p.installed is not None else ''}"
-                for p in unsatisfied_requirements
-            ]
-        )
-        + '\nPlease install the "docs" optional dependencies.'
-    )
-    logger.error(msg)
+if missing_requirements:
+    print('The following packages could not be found and are required to '
+          'build the documentation:')
+    for key, val in missing_requirements.items():
+        print(f'    * {key} {val}')
+    print('Please install the "docs" requirements.')
     sys.exit(1)
 
-from sphinx_astropy.conf.v3 import *  # noqa: E402, F403
-from sphinx_astropy.conf.v3 import (  # noqa: E402
-    exclude_patterns,
-    extensions,
-    intersphinx_mapping,
-    numpydoc_xref_aliases,
-    numpydoc_xref_astropy_aliases,
-    numpydoc_xref_ignore,
-)
+from sphinx_astropy.conf.v1 import *  # noqa
 
 # -- Plot configuration -------------------------------------------------------
-plot_rcparams = {
-    "axes.labelsize": "large",
-    "figure.figsize": (6, 6),
-    "figure.subplot.hspace": 0.5,
-    "savefig.bbox": "tight",
-    "savefig.facecolor": "none",
-}
+plot_rcparams = {}
+plot_rcparams['figure.figsize'] = (6, 6)
+plot_rcparams['savefig.facecolor'] = 'none'
+plot_rcparams['savefig.bbox'] = 'tight'
+plot_rcparams['axes.labelsize'] = 'large'
+plot_rcparams['figure.subplot.hspace'] = 0.5
+
 plot_apply_rcparams = True
 plot_html_show_source_link = False
-plot_formats = ["png", "svg", "pdf"]
+plot_formats = ['png', 'svg', 'pdf']
 # Don't use the default - which includes a numpy and matplotlib import
 plot_pre_code = ""
 
 # -- General configuration ----------------------------------------------------
 
 # If your documentation needs a minimal Sphinx version, state it here.
-needs_sphinx = "8.2.0"  # keep in sync with pyproject.toml
+needs_sphinx = '1.7'
+
+# To perform a Sphinx version check that needs to be more specific than
+# major.minor, call `check_sphinx_version("X.Y.Z")` here.
+check_sphinx_version("1.2.1")  # noqa: F405
+
+# The intersphinx_mapping in sphinx_astropy.sphinx refers to astropy for
+# the benefit of other packages who want to refer to objects in the
+# astropy core.  However, we don't want to cyclically reference astropy in its
+# own build so we remove it here.
+del intersphinx_mapping['astropy']  # noqa: F405
 
 # add any custom intersphinx for astropy
-intersphinx_resolve_self = "astropy"
-intersphinx_mapping.update(
-    {
-        "pyerfa": ("https://pyerfa.readthedocs.io/en/stable/", None),
-        "pytest": ("https://docs.pytest.org/en/stable/", None),
-        "ipython": ("https://ipython.readthedocs.io/en/stable/", None),
-        "pandas": ("https://pandas.pydata.org/docs/", None),
-        "sphinx_automodapi": (
-            "https://sphinx-automodapi.readthedocs.io/en/stable/",
-            None,
-        ),
-        "asdf-astropy": ("https://asdf-astropy.readthedocs.io/en/latest/", None),
-        "fsspec": ("https://filesystem-spec.readthedocs.io/en/latest/", None),
-        "cycler": ("https://matplotlib.org/cycler/", None),
-        "dask": ("https://docs.dask.org/en/stable/", None),
-        "lz4": ("https://python-lz4.readthedocs.io/en/stable/", None),
-    }
-)
+intersphinx_mapping['astropy-dev'] = ('https://docs.astropy.org/en/latest/', None)  # noqa: F405
+intersphinx_mapping['pyerfa'] = ('https://pyerfa.readthedocs.io/en/stable/', None)  # noqa: F405
+intersphinx_mapping['pytest'] = ('https://docs.pytest.org/en/stable/', None)  # noqa: F405
+intersphinx_mapping['ipython'] = ('https://ipython.readthedocs.io/en/stable/', None)  # noqa: F405
+intersphinx_mapping['pandas'] = ('https://pandas.pydata.org/pandas-docs/stable/', None)  # noqa: F405, E501
+intersphinx_mapping['sphinx_automodapi'] = ('https://sphinx-automodapi.readthedocs.io/en/stable/', None)  # noqa: F405, E501
+intersphinx_mapping['packagetemplate'] = ('https://docs.astropy.org/projects/package-template/en/latest/', None)  # noqa: F405, E501
+intersphinx_mapping['h5py'] = ('https://docs.h5py.org/en/stable/', None)  # noqa: F405
+intersphinx_mapping['asdf-astropy'] = ('https://asdf-astropy.readthedocs.io/en/latest/', None)  # noqa: F405
 
 # List of patterns, relative to source directory, that match files and
 # directories to ignore when looking for source files.
-# .inc.rst mean *include* files, don't have sphinx process them
-exclude_patterns += ["_templates", "changes", "_pkgtemplate.rst", "**/*.inc.rst"]
+exclude_patterns.append('_templates')  # noqa: F405
+exclude_patterns.append('changes')  # noqa: F405
+exclude_patterns.append('_pkgtemplate.rst')  # noqa: F405
+exclude_patterns.append('**/*.inc.rst')  # .inc.rst mean *include* files, don't have sphinx process them  # noqa: F405, E501
 
 # Add any paths that contain templates here, relative to this directory.
-if "templates_path" not in locals():  # in case parent conf.py defines it
+if 'templates_path' not in locals():  # in case parent conf.py defines it
     templates_path = []
-templates_path.append("_templates")
+templates_path.append('_templates')
 
-extensions += [
-    "matplotlib.sphinxext.roles",
-    "sphinx_changelog",
-    "sphinx_design",
-    "sphinxcontrib.globalsubs",
-]
 
-# Grab minversion from pyproject.toml
-with (Path(__file__).parents[1] / "pyproject.toml").open("rb") as f:
-    pyproject = tomllib.load(f)
+extensions += ["sphinx_changelog"]  # noqa: F405
+
+# Grab minversion from setup.cfg
+setup_cfg = configparser.ConfigParser()
+setup_cfg.read(os.path.join(os.path.pardir, 'setup.cfg'))
+__minimum_python_version__ = setup_cfg['options']['python_requires'].replace('>=', '')
+project = 'Astropy'
+
+min_versions = {}
+for line in metadata.requires('astropy'):
+    req = Requirement(line.split(';')[0])
+    min_versions[req.name.lower()] = str(req.specifier)
+
+
+# This is added to the end of RST files - a good place to put substitutions to
+# be used globally.
+with open("common_links.txt") as cl:
+    rst_epilog += cl.read().format(minimum_python=__minimum_python_version__,
+                                   **min_versions)
 
 # Manually register doctest options since matplotlib 3.5 messed up allowing them
 # from pytest-doctestplus
-IGNORE_OUTPUT = doctest.register_optionflag("IGNORE_OUTPUT")
-REMOTE_DATA = doctest.register_optionflag("REMOTE_DATA")
-FLOAT_CMP = doctest.register_optionflag("FLOAT_CMP")
+IGNORE_OUTPUT = doctest.register_optionflag('IGNORE_OUTPUT')
+REMOTE_DATA = doctest.register_optionflag('REMOTE_DATA')
+FLOAT_CMP = doctest.register_optionflag('FLOAT_CMP')
 
 # Whether to create cross-references for the parameter types in the
 # Parameters, Other Parameters, Returns and Yields sections of the docstring.
@@ -180,18 +146,14 @@ numpydoc_xref_param_type = True
 # Words not to cross-reference. Most likely, these are common words used in
 # parameter type descriptions that may be confused for classes of the same
 # name. The base set comes from sphinx-astropy. We add more here.
-numpydoc_xref_ignore.update(
-    {
-        "mixin",
-        "Any",  # aka something that would be annotated with `typing.Any`
-        # needed in subclassing numpy  # TODO! revisit
-        "Arguments",
-        "Path",
-        # TODO! not need to ignore.
-        "flag",
-        "bits",
-    }
-)
+numpydoc_xref_ignore.update({
+    "mixin",
+    "Any",  # aka something that would be annotated with `typing.Any`
+    # needed in subclassing numpy  # TODO! revisit
+    "Arguments", "Path",
+    # TODO! not need to ignore.
+    "flag", "bits",
+})
 
 # Mappings to fully qualified paths (or correct ReST references) for the
 # aliases/shortcuts used when specifying the types of parameters.
@@ -199,43 +161,34 @@ numpydoc_xref_ignore.update(
 # https://github.com/numpy/numpydoc/blob/b352cd7635f2ea7748722f410a31f937d92545cc/numpydoc/xref.py#L62-L94
 # and a base set comes from sphinx-astropy.
 # so here we mostly need to define Astropy-specific x-refs
-numpydoc_xref_aliases.update(
-    {
-        # python & adjacent
-        "Any": "`~typing.Any`",
-        "file-like": ":term:`python:file-like object`",
-        "file": ":term:`python:file object`",
-        "path-like": ":term:`python:path-like object`",
-        "module": ":term:`python:module`",
-        "buffer-like": ":term:buffer-like",
-        "hashable": ":term:`python:hashable`",
-        # for matplotlib
-        "color": ":term:`color`",
-        # for numpy
-        "ints": ":class:`python:int`",
-        # for astropy
-        "number": ":term:`number`",
-        "Quantity": ":class:`~astropy.units.Quantity`",
-        "Representation": ":class:`~astropy.coordinates.BaseRepresentation`",
-        "writable": ":term:`writable file-like object`",
-        "readable": ":term:`readable file-like object`",
-        "BaseHDU": ":doc:`HDU </io/fits/api/hdus>`",
-    }
-)
+numpydoc_xref_aliases.update({
+    # python & adjacent
+    "Any": "`~typing.Any`",
+    "file-like": ":term:`python:file-like object`",
+    "file": ":term:`python:file object`",
+    "path-like": ":term:`python:path-like object`",
+    "module": ":term:`python:module`",
+    "buffer-like": ":term:buffer-like",
+    "hashable": ":term:`python:hashable`",
+    # for matplotlib
+    "color": ":term:`color`",
+    # for numpy
+    "ints": ":class:`python:int`",
+    # for astropy
+    "number": ":term:`number`",
+    "Representation": ":class:`~astropy.coordinates.BaseRepresentation`",
+    "writable": ":term:`writable file-like object`",
+    "readable": ":term:`readable file-like object`",
+    "BaseHDU": ":doc:`HDU </io/fits/api/hdus>`"
+})
 # Add from sphinx-astropy 1) glossary aliases 2) physical types.
 numpydoc_xref_aliases.update(numpydoc_xref_astropy_aliases)
 
-# Turn off table of contents entries for functions and classes
-toc_object_entries = False
-
-# Disable type hints in the API documentation.
-autodoc_typehints = "none"
 
 # -- Project information ------------------------------------------------------
 
-project = "Astropy"
-author = "The Astropy Developers"
-copyright = f"2011–{datetime.now(tz=UTC).year}, " + author
+author = 'The Astropy Developers'
+copyright = f'2011–{datetime.utcnow().year}, ' + author
 
 # The version info for the project you're documenting, acts as replacement for
 # |version| and |release|, also used in various other places throughout the
@@ -244,383 +197,239 @@ copyright = f"2011–{datetime.now(tz=UTC).year}, " + author
 # The full version, including alpha/beta/rc tags.
 release = metadata.version(project)
 # The short X.Y version.
-version = ".".join(release.split(".")[:2])
+version = '.'.join(release.split('.')[:2])
 
 # Only include dev docs in dev version.
-dev = "dev" in release
+dev = 'dev' in release
 if not dev:
-    exclude_patterns += ["development/*"]
+    exclude_patterns.append('development/*')  # noqa: F405
+    exclude_patterns.append('testhelpers.rst')  # noqa: F405
 
 # -- Options for the module index ---------------------------------------------
 
-modindex_common_prefix = ["astropy."]
+modindex_common_prefix = ['astropy.']
 
 
 # -- Options for HTML output ---------------------------------------------------
 
-html_theme_options = {
-    "analytics": {
-        "google_analytics_id": "G-R0510VK4B6",
-    },
-    "github_url": "https://github.com/astropy/astropy",
-    "use_edit_page_button": True,
-    # Prune sibling branches in the sidebar toctree so each page only renders
-    # its own ancestry. Pydata defaults this to False; astropy's docs have
-    # 1400+ pages reachable from a single top-level section, so without this
-    # every page's sidebar would contain the entire user guide.
-    "collapse_navigation": True,
-}
+# A NOTE ON HTML THEMES
+#
+# The global astropy configuration uses a custom theme,
+# 'bootstrap-astropy', which is installed along with astropy. The
+# theme has options for controlling the text of the logo in the upper
+# left corner. This is how you would specify the options in order to
+# override the theme defaults (The following options *are* the
+# defaults, so we do not actually need to set them here.)
 
-# If we are on RTD, and it's not a PR build we don't want to collapse
-# the navigation as it's nice to have the full nav tree on our actual
-# published docs, but it's a waste of time everywhere else.
-if rtd_version := os.environ.get("READTHEDOCS_VERSION"):
-    is_pr = False
-    try:
-        int(rtd_version)
-        is_pr = True
-    except Exception:
-        pass
-    if not is_pr:
-        html_theme_options["collapse_navigation"] = False
+# html_theme_options = {
+#    'logotext1': 'astro',  # white,  semi-bold
+#    'logotext2': 'py',     # orange, light
+#    'logotext3': ':docs'   # white,  light
+#    }
+
+# A different theme can be used, or other parts of this theme can be
+# modified, by overriding some of the variables set in the global
+# configuration. The variables set in the global configuration are
+# listed below, commented out.
+
+# Add any paths that contain custom themes here, relative to this directory.
+# To use a different custom theme, add the directory containing the theme.
+# html_theme_path = []
+
+# The theme to use for HTML and HTML Help pages.  See the documentation for
+# a list of builtin themes. To override the custom theme, set this to the
+# name of a builtin theme or the name of a custom theme in html_theme_path.
+# html_theme = None
+
+# Custom sidebar templates, maps document names to template names.
+# html_sidebars = {}
+
+# The name of an image file (within the static path) to use as favicon of the
+# docs.  This file should be a Windows icon file (.ico) being 16x16 or 32x32
+# pixels large.
+# html_favicon = ''
+
+# If not '', a 'Last updated on:' timestamp is inserted at every page bottom,
+# using the given strftime format.
+# html_last_updated_fmt = ''
 
 # The name for this set of Sphinx documents.  If None, it defaults to
 # "<project> v<release> documentation".
-html_title = f"{project} v{release}"
-
-html_static_path = ["_static"]
-html_css_files = ["astropy.css"]
-html_copy_source = False
+html_title = f'{project} v{release}'
 
 # Output file base name for HTML help builder.
-htmlhelp_basename = project + "doc"
+htmlhelp_basename = project + 'doc'
 
-# Set canonical URL from the Read the Docs Domain
-html_baseurl = os.environ.get("READTHEDOCS_CANONICAL_URL", "")
-
-
-@dataclass(kw_only=True, slots=True, frozen=True)
-class GithubContext:
-    user: str
-    repo: str
-    ref: str
-
-
-def _custom_edit_url(
-    gh: GithubContext,
-    doc_path,
-    file_name,
-    default_edit_page_url_template,
-):
-    """Create custom 'edit' URLs for API modules since they are dynamically generated."""
-    if file_name.startswith("api/astropy.") and file_name.endswith(".rst"):
-        # this is a dynamically generated API page
-        astropy_path = file_name.removeprefix("api/astropy.").removesuffix(".rst")
-        item = operator.attrgetter(astropy_path)(astropy)  # noqa: F405
-        if module := getattr(item, "__module__", None):
-            mod_dir, _, mod_file = module.rpartition(".")
-            new_file_name = mod_file + ".py"
-            # Remove wrappings, such as functools.cache in astropy.units.equivalencies.
-            # This also avoids "could not find source" warnings.  But don't remove
-            # a correct one for sharedmethod.
-            if module != "astropy.utils.decorators":
-                while wrapped := getattr(item, "__wrapped__", None):
-                    item = wrapped
-            try:
-                line_no = inspect.findsource(item)[1]
-            except Exception:
-                # Warn if not just a cosmology instance, or a wcs compiled function.
-                if not (
-                    (
-                        "cosmology.realizations" in file_name
-                        and not isinstance(item, type)
-                    )
-                    or "modeling.tabular.Tabular" in file_name
-                    or "astropy.wcs" in file_name
-                ):
-                    warnings.warn(
-                        f"could not find source for {doc_path=}, {file_name=}"
-                    )
-            else:
-                new_file_name += f"#L{line_no + 1}"
-            doc_path = mod_dir.replace(".", "/") + "/"
-            file_name = new_file_name
-        else:
-            if "cosmology.realizations.available" in file_name:
-                doc_path = "astropy/cosmology/"
-                file_name = "realizations.py"
-            else:
-                warnings.warn(f"could not find module for {doc_path=}, {file_name=}")
-                # Fall back for items that do not even have a module. Hope for the best.
-                doc_path = "astropy"
-                file_name = astropy_path.replace(".", "/")
-
-    return default_edit_page_url_template.format(
-        github_user=gh.user,
-        github_repo=gh.repo,
-        github_ref=gh.ref,
-        doc_path=doc_path,
-        file_name=file_name,
-    )
-
-
-gh_context = GithubContext(user="astropy", repo="astropy", ref="main")
-
-# A dictionary of values to pass into the template engine's context for all pages.
+# A dictionary of values to pass into the template engine’s context for all pages.
 html_context = {
-    "default_mode": "light",
-    "version_slug": os.environ.get("READTHEDOCS_VERSION") or "",
-    "to_be_indexed": ["stable", "latest"],
-    "is_development": dev,
-    "gh_context": gh_context,
-    "doc_path": "docs",
-    "edit_page_url_template": "{{ astropy_custom_edit_url(gh_context, doc_path, file_name, default_edit_page_url_template) }}",
-    "default_edit_page_url_template": "https://github.com/{github_user}/{github_repo}/edit/{github_ref}/{doc_path}{file_name}",
-    "astropy_custom_edit_url": _custom_edit_url,
-    # Tell Jinja2 templates the build is running on Read the Docs
-    "READTHEDOCS": os.environ.get("READTHEDOCS", "") == "True",
+    'to_be_indexed': ['stable', 'latest'],
+    'is_development': dev
 }
-
-# Add any extra paths that contain custom files (such as robots.txt or
-# .htaccess) here, relative to this directory. These files are copied
-# directly to the root of the documentation.
-html_extra_path = ["robots.txt"]
 
 # -- Options for LaTeX output --------------------------------------------------
 
 # Grouping the document tree into LaTeX files. List of tuples
 # (source start file, target name, title, author, documentclass [howto/manual]).
-latex_documents = [
-    ("index", project + ".tex", project + " Documentation", author, "manual")
-]
+latex_documents = [('index', project + '.tex', project + ' Documentation',
+                    author, 'manual')]
 
-latex_logo = "_static/astropy_logo.pdf"
+latex_logo = '_static/astropy_logo.pdf'
 
 
 # -- Options for manual page output --------------------------------------------
 
 # One entry per manual page. List of tuples
 # (source start file, name, description, authors, manual section).
-man_pages = [("index", project.lower(), project + " Documentation", [author], 1)]
+man_pages = [('index', project.lower(), project + ' Documentation',
+              [author], 1)]
 
-# Setting this URL is required by sphinx-astropy
-github_issues_url = "https://github.com/astropy/astropy/issues/"
-edit_on_github_branch = "main"
+# Setting this URL is requited by sphinx-astropy
+github_issues_url = 'https://github.com/astropy/astropy/issues/'
+edit_on_github_branch = 'main'
 
 # Enable nitpicky mode - which ensures that all references in the docs
 # resolve.
 
 nitpicky = True
-show_warning_types = True
-# See docs/nitpick-exceptions file for the actual listing.
+# This is not used. See docs/nitpick-exceptions file for the actual listing.
 nitpick_ignore = []
-for line in open("nitpick-exceptions"):
+
+for line in open('nitpick-exceptions'):
     if line.strip() == "" or line.startswith("#"):
         continue
     dtype, target = line.split(None, 1)
-    nitpick_ignore.append((dtype, target.strip()))
+    target = target.strip()
+    nitpick_ignore.append((dtype, target))
 
-# NumPy frequently relocates its private typing namespace between releases
-# (e.g. numpy._typing.ArrayLike -> numpy._typing._array_like.ArrayLike), so
-# match the whole private namespace rather than tracking individual paths.
-nitpick_ignore_regex = [("py:obj", r"numpy\._typing\..*")]
+# -- Options for the Sphinx gallery -------------------------------------------
 
-suppress_warnings = [
-    "config.cache",  # our rebuild is okay
-]
+try:
+    import warnings
+
+    import sphinx_gallery  # noqa: F401
+    extensions += ["sphinx_gallery.gen_gallery"]  # noqa: F405
+
+    sphinx_gallery_conf = {
+        'backreferences_dir': 'generated/modules',  # path to store the module using example template  # noqa: E501
+        'filename_pattern': '^((?!skip_).)*$',  # execute all examples except those that start with "skip_"  # noqa: E501
+        'examples_dirs': f'..{os.sep}examples',  # path to the examples scripts
+        'gallery_dirs': 'generated/examples',  # path to save gallery generated examples
+        'reference_url': {
+            'astropy': None,
+            'matplotlib': 'https://matplotlib.org/stable/',
+            'numpy': 'https://numpy.org/doc/stable/',
+        },
+        'abort_on_example_error': True
+    }
+
+    # Filter out backend-related warnings as described in
+    # https://github.com/sphinx-gallery/sphinx-gallery/pull/564
+    warnings.filterwarnings("ignore", category=UserWarning,
+                            message='Matplotlib is currently using agg, which is a'
+                                    ' non-GUI backend, so cannot show the figure.')
+
+except ImportError:
+    sphinx_gallery = None
+
 
 # -- Options for linkcheck output -------------------------------------------
 linkcheck_retry = 5
-linkcheck_ignore = [
-    "https://journals.aas.org/manuscript-preparation/",
-    "https://maia.usno.navy.mil/",
-    "https://www.usno.navy.mil/USNO/time/gps/usno-gps-time-transfer",
-    "https://aa.usno.navy.mil/publications/docs/Circular_179.php",
-    "http://data.astropy.org",
-    "https://astropy-dei.orgmycology.com/",  # 403 Client Error: Forbidden
-    "https://doi.org/",  # CI blocked by service provider
-    "https://codata.org/",  # CI blocked by service provider
-    "https://zenodo.org/",  # 403 Client Error: Forbidden
-    "https://ui.adsabs.harvard.edu",  # CI blocked by service provider
-    "https://hst-docs.stsci.edu",  # CI blocked by service provider
-    "https://www.tandfonline.com/",  # 403 Client Error: Forbidden
-    "https://stackoverflow.com/",  # 403 Client Error: Forbidden
-    "https://docutils.sourceforge.io",  # 403 Client Error: Forbidden
-    "https://ieeexplore.ieee.org/",  # 418 Client Error: I'm a teapot
-    "https://pyfits.readthedocs.io/en/v3.2.1/",  # defunct page in CHANGES.rst
-    "https://pkgs.dev.azure.com/astropy-project",  # defunct page in CHANGES.rst
-    r"https://github\.com/astropy/astropy/(?:issues|pull)/\d+",
-]
+linkcheck_ignore = ['https://journals.aas.org/manuscript-preparation/',
+                    'https://maia.usno.navy.mil/',
+                    'https://www.usno.navy.mil/USNO/time/gps/usno-gps-time-transfer',
+                    'https://aa.usno.navy.mil/publications/docs/Circular_179.php',
+                    'http://data.astropy.org',
+                    'https://doi.org/10.1017/S0251107X00002406',  # internal server error
+                    'https://doi.org/10.1017/pasa.2013.31',  # internal server error
+                    'https://pyfits.readthedocs.io/en/v3.2.1/',  # defunct page in CHANGES.rst
+                    r'https://github\.com/astropy/astropy/(?:issues|pull)/\d+']
 linkcheck_timeout = 180
 linkcheck_anchors = False
-linkcheck_report_timeouts_as_broken = True
-linkcheck_allow_unauthorized = False
+
+# Add any extra paths that contain custom files (such as robots.txt or
+# .htaccess) here, relative to this directory. These files are copied
+# directly to the root of the documentation.
+html_extra_path = ['robots.txt']
 
 
 def rstjinja(app, docname, source):
-    """Render pages as a jinja template to hide/show dev docs."""
+    """Render pages as a jinja template to hide/show dev docs. """
     # Make sure we're outputting HTML
-    if app.builder.format != "html":
+    if app.builder.format != 'html':
         return
-    files_to_render = ["index_dev", "install"]
+    files_to_render = ["index", "install"]
     if docname in files_to_render:
-        logger.info("Jinja rendering %s", docname)
+        print(f"Jinja rendering {docname}")
         rendered = app.builder.templates.render_string(
-            source[0], app.config.html_context
-        )
+            source[0], app.config.html_context)
         source[0] = rendered
 
 
-__minimum_python_version__ = pyproject["project"]["requires-python"].replace(">=", "")
+def resolve_astropy_and_dev_reference(app, env, node, contnode):
+    """
+    Reference targets for ``astropy:`` and ``astropy-dev:`` are special cases.
 
-min_versions = {}
-for line in metadata.requires("astropy"):
-    req = Requirement(line.split(";")[0])
-    min_versions[req.name.lower()] = str(req.specifier)
+    Documentation links in astropy can be set up as intersphinx links so that
+    affiliate packages do not have to override the docstrings when building
+    the docs.
 
-# The following global_substitutions can be used throughout the
-# documentation via sphinxcontrib-globalsubs. The key to the dictionary
-# is the name of the case-sensitive substitution. For example, if the
-# key is `"SkyCoord"`, then it can be used as `|SkyCoord|` throughout
-# the documentation.
+    If we are building the development docs it is a local ref targeting the
+    label ``astropy-dev:<label>``, but for stable docs it should be an
+    intersphinx resolution to the development docs.
 
-global_substitutions: dict[str, str] = {
-    # NumPy
-    "ndarray": ":class:`numpy.ndarray`",
-    # Coordinates
-    "EarthLocation": ":class:`~astropy.coordinates.EarthLocation`",
-    "Angle": "`~astropy.coordinates.Angle`",
-    "Latitude": "`~astropy.coordinates.Latitude`",
-    "Longitude": ":class:`~astropy.coordinates.Longitude`",
-    "BaseFrame": "`~astropy.coordinates.BaseCoordinateFrame`",
-    "SkyCoord": ":class:`~astropy.coordinates.SkyCoord`",
-    "SpectralCoord": "`~astropy.coordinates.SpectralCoord`",
-    # Cosmology
-    "Cosmology": ":class:`~astropy.cosmology.Cosmology`",
-    "Cosmology.read": ":meth:`~astropy.cosmology.Cosmology.read`",
-    "Cosmology.write": ":meth:`~astropy.cosmology.Cosmology.write`",
-    "Cosmology.from_format": ":meth:`~astropy.cosmology.Cosmology.from_format`",
-    "Cosmology.to_format": ":meth:`~astropy.cosmology.Cosmology.to_format`",
-    "FLRW": ":class:`~astropy.cosmology.FLRW`",
-    "LambdaCDM": ":class:`~astropy.cosmology.LambdaCDM`",
-    "FlatLambdaCDM": ":class:`~astropy.cosmology.FlatLambdaCDM`",
-    "WMAP1": ":ref:`astropy_cosmology_realizations_WMAP1`",
-    "WMAP3": ":ref:`astropy_cosmology_realizations_WMAP3`",
-    "WMAP5": ":ref:`astropy_cosmology_realizations_WMAP5`",
-    "WMAP7": ":ref:`astropy_cosmology_realizations_WMAP7`",
-    "WMAP9": ":ref:`astropy_cosmology_realizations_WMAP9`",
-    "Planck13": ":ref:`astropy_cosmology_realizations_Planck13`",
-    "Planck15": ":ref:`astropy_cosmology_realizations_Planck15`",
-    "Planck18": ":ref:`astropy_cosmology_realizations_Planck18`",
-    "FlatCosmologyMixin": ":class:`~astropy.cosmology.FlatCosmologyMixin`",
-    "FlatFLRWMixin": ":class:`~astropy.cosmology.FlatFLRWMixin`",
-    "default_cosmology": ":class:`~astropy.cosmology.default_cosmology`",
-    # SAMP
-    "SAMPClient": ":class:`~astropy.samp.SAMPClient`",
-    "SAMPIntegratedClient": ":class:`~astropy.samp.SAMPIntegratedClient`",
-    "SAMPHubServer": ":class:`~astropy.samp.SAMPHubServer`",
-    "SAMPHubProxy": ":class:`~astropy.samp.SAMPHubProxy`",
-    # Table
-    "Column": ":class:`~astropy.table.Column`",
-    "MaskedColumn": ":class:`~astropy.table.MaskedColumn`",
-    "TableColumns": ":class:`~astropy.table.TableColumns`",
-    "Row": ":class:`~astropy.table.Row`",
-    "Table": ":class:`~astropy.table.Table`",
-    "QTable": ":class:`~astropy.table.QTable`",
-    # Time
-    "Time": ":class:`~astropy.time.Time`",
-    "TimeDelta": ":class:`~astropy.time.TimeDelta`",
-    # Timeseries
-    "TimeSeries": ":class:`~astropy.timeseries.TimeSeries`",
-    "BinnedTimeSeries": ":class:`~astropy.timeseries.BinnedTimeSeries`",
-    # Distribution
-    "Distribution": ":class:`~astropy.uncertainty.Distribution`",
-    # Units
-    "PhysicalType": ":class:`~astropy.units.PhysicalType`",
-    "Quantity": ":class:`~astropy.units.Quantity`",
-    "Unit": ":class:`~astropy.units.UnitBase`",
-    "StructuredUnit": ":class:`~astropy.units.StructuredUnit`",
-    # Utils
-    "Masked": ":class:`~astropy.utils.masked.Masked`",
-    # Minimum versions
-    "minimum_python_version": f"{__minimum_python_version__}",
-    "minimum_numpy_version": f"{min_versions['numpy']}",
-    "minimum_pyerfa_version": f"{min_versions['pyerfa']}",
-    "minimum_matplotlib_version": f"{min_versions['matplotlib']}",
-    "minimum_scipy_version": f"{min_versions['scipy']}",
-    "minimum_asdf_astropy_version": f"{min_versions['asdf-astropy']}",
-    "minimum_packaging_version": f"{min_versions['packaging']}",
-    "minimum_pyyaml_version": f"{min_versions['pyyaml']}",
-    "minimum_ipython_version": f"{min_versions['ipython']}",
-    "minimum_pyarrow_version": f"{min_versions['pyarrow']}",
-    "minimum_fsspec_version": f"{min_versions['fsspec']}",
-    "minimum_s3fs_version": f"{min_versions['s3fs']}",
-}
-# Because sphinxcontrib-globalsubs does not work for regular reStructuredText
-# links, we first define the links and then process them into the form
-# of a reStructuredText external link.
+    See https://github.com/astropy/astropy/issues/11366
+    """
+    # should the node be processed?
+    reftarget = node.get('reftarget')  # str or None
+    if str(reftarget).startswith('astropy:'):
+        # This allows Astropy to use intersphinx links to itself and have
+        # them resolve to local links. Downstream packages will see intersphinx.
+        # TODO! deprecate this if sphinx-doc/sphinx/issues/9169 is implemented.
+        process, replace = True, 'astropy:'
+    elif dev and str(reftarget).startswith('astropy-dev:'):
+        process, replace = True, 'astropy-dev:'
+    else:
+        process, replace = False, ''
 
-links_to_become_substitutions: dict[str, str] = {
-    # Python
-    "Python": "https://www.python.org",
-    "PEP8": "https://www.python.org/dev/peps/pep-0008",
-    # Astropy
-    "Astropy mailing list": "https://mail.python.org/mailman/listinfo/astropy",
-    "astropy-dev mailing list": "https://groups.google.com/group/astropy-dev",
-    # NumPy
-    "NumPy": "https://numpy.org",
-    "numpydoc": "https://pypi.org/project/numpydoc",
-    # erfa
-    "ERFA": "https://github.com/liberfa/erfa",
-    "PyERFA": "https://pyerfa.readthedocs.io",
-    # matplotlib
-    "Matplotlib": "https://matplotlib.org",
-    # sofa
-    "SOFA": "https://www.iausofa.org",
-    # scipy
-    "SciPy": "https://www.scipy.org",
-    # packaging
-    "packaging": "https://packaging.pypa.io",
-    # IPython
-    "IPython": "https://ipython.org",
-    # pip
-    "pip": "https://pip.pypa.io",
-    # pipenv
-    "pipenv": "https://pipenv.pypa.io/en/latest",
-    # virtualenv
-    "virtualenv": "https://pypi.org/project/virtualenv",
-    "virtualenvwrapper": "https://pypi.org/project/virtualenvwrapper",
-    # conda
-    "conda": "https://conda.io/docs",
-    "miniconda": "https://docs.conda.io/en/latest/miniconda.html",
-    # pytest
-    "pytest": "https://pytest.org/en/latest/index.html",
-    "pytest-doctestplus": "https://github.com/astropy/pytest-doctestplus",
-    "pytest-remotedata": "https://github.com/astropy/pytest-remotedata",
-    # fsspec
-    "fsspec": "https://filesystem-spec.readthedocs.io",
-    # s3fs
-    "s3fs": "https://s3fs.readthedocs.io",
-    # TOPCAT
-    "STIL": "https://www.star.bristol.ac.uk/mbt/stil",
-    "STILTS": "https://www.star.bristol.ac.uk/mbt/stilts",
-    "TOPCAT": "https://www.star.bristol.ac.uk/mbt/topcat",
-    # OpenAstronomy
-    "OpenAstronomy Packaging Guide": "https://packaging-guide.openastronomy.org/en/latest",
-    # Miscellaneous
-    "HDF5": "https://www.hdfgroup.org/HDF5",
-    "h5py": "https://www.h5py.org",
-    "Parquet": "https://parquet.apache.org",
-    "lz4": "https://python-lz4.readthedocs.io/en/stable/",
-}
+    # make link local
+    if process:
+        reftype = node.get('reftype')
+        refdoc = node.get('refdoc', app.env.docname)
+        # convert astropy intersphinx targets to local links.
+        # there are a few types of intersphinx link patters, as described in
+        # https://docs.readthedocs.io/en/stable/guides/intersphinx.html
+        reftarget = reftarget.replace(replace, '')
+        if reftype == "doc":  # also need to replace the doc link
+            node.replace_attr("reftarget", reftarget)
+        # Delegate to the ref node's original domain/target (typically :ref:)
+        try:
+            domain = app.env.domains[node['refdomain']]
+            return domain.resolve_xref(app.env, refdoc, app.builder,
+                                       reftype, reftarget, node, contnode)
+        except Exception:
+            pass
 
-processed_links = {
-    key: f"`{key} <{value}>`_" for key, value in links_to_become_substitutions.items()
-}
-
-global_substitutions |= processed_links
+        # Otherwise return None which should delegate to intersphinx
 
 
 def setup(app):
+    if sphinx_gallery is None:
+        msg = ('The sphinx_gallery extension is not installed, so the '
+               'gallery will not be built.  You will probably see '
+               'additional warnings about undefined references due '
+               'to this.')
+        try:
+            app.warn(msg)
+        except AttributeError:
+            # Sphinx 1.6+
+            from sphinx.util import logging
+            logger = logging.getLogger(__name__)
+            logger.warning(msg)
+
     # Generate the page from Jinja template
     app.connect("source-read", rstjinja)
+    # Set this to higher priority than intersphinx; this way when building
+    # dev docs astropy-dev: targets will go to the local docs instead of the
+    # intersphinx mapping
+    app.connect("missing-reference", resolve_astropy_and_dev_reference,
+                priority=400)

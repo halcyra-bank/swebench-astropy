@@ -3,23 +3,17 @@
 import numpy as np
 
 from astropy import units as u
-from astropy.coordinates import representation as r
-from astropy.coordinates.attributes import (
-    EarthLocationAttribute,
-    QuantityAttribute,
-    TimeAttribute,
-)
-from astropy.coordinates.baseframe import (
-    BaseCoordinateFrame,
-    RepresentationMapping,
-    base_doc,
-)
 from astropy.utils.decorators import format_doc
+from astropy.coordinates import representation as r
+from astropy.coordinates.baseframe import BaseCoordinateFrame, RepresentationMapping, base_doc
+from astropy.coordinates.attributes import (TimeAttribute,
+                                            QuantityAttribute,
+                                            EarthLocationAttribute)
 
-__all__ = ["AltAz"]
+__all__ = ['AltAz']
 
 
-_90DEG = 90 * u.deg
+_90DEG = 90*u.deg
 
 doc_components = """
     az : `~astropy.coordinates.Angle`, optional, keyword-only
@@ -95,32 +89,20 @@ class AltAz(BaseCoordinateFrame):
 
     frame_specific_representation_info = {
         r.SphericalRepresentation: [
-            RepresentationMapping("lon", "az"),
-            RepresentationMapping("lat", "alt"),
+            RepresentationMapping('lon', 'az'),
+            RepresentationMapping('lat', 'alt')
         ]
     }
 
     default_representation = r.SphericalRepresentation
     default_differential = r.SphericalCosLatDifferential
 
-    obstime = TimeAttribute(
-        default=None, doc="The reference time (e.g., time of observation)"
-    )
-    location = EarthLocationAttribute(
-        default=None, doc="The location on Earth of the observer"
-    )
-    pressure = QuantityAttribute(default=0, unit=u.hPa, doc="The atmospheric pressure")
-    temperature = QuantityAttribute(
-        default=0, unit=u.deg_C, doc="The ground-level temperature"
-    )
-    relative_humidity = QuantityAttribute(
-        default=0, unit=u.dimensionless_unscaled, doc="The relative humidity"
-    )
-    obswl = QuantityAttribute(
-        default=1 * u.micron,
-        unit=u.micron,
-        doc="The average wavelength of observations",
-    )
+    obstime = TimeAttribute(default=None)
+    location = EarthLocationAttribute(default=None)
+    pressure = QuantityAttribute(default=0, unit=u.hPa)
+    temperature = QuantityAttribute(default=0, unit=u.deg_C)
+    relative_humidity = QuantityAttribute(default=0, unit=u.dimensionless_unscaled)
+    obswl = QuantityAttribute(default=1*u.micron, unit=u.micron)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -131,7 +113,7 @@ class AltAz(BaseCoordinateFrame):
         Secant of the zenith angle for this coordinate, a common estimate of
         the airmass.
         """
-        return 1 / np.sin(self.alt)
+        return 1/np.sin(self.alt)
 
     @property
     def zen(self):
@@ -141,4 +123,4 @@ class AltAz(BaseCoordinateFrame):
         return _90DEG.to(self.alt.unit) - self.alt
 
 
-# self-transform defined in icrs_observed_transforms.py
+# self-transform defined in cirs_observed_transforms.py

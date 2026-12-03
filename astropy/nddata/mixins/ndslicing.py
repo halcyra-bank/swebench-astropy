@@ -3,14 +3,10 @@
 
 
 from astropy import log
-from astropy.wcs.wcsapi import (
-    BaseHighLevelWCS,  # noqa: F401
-    BaseLowLevelWCS,  # noqa: F401
-    HighLevelWCSWrapper,
-    SlicedLowLevelWCS,
-)
+from astropy.wcs.wcsapi import (BaseLowLevelWCS, BaseHighLevelWCS,
+                                SlicedLowLevelWCS, HighLevelWCSWrapper)
 
-__all__ = ["NDSlicingMixin"]
+__all__ = ['NDSlicingMixin']
 
 
 class NDSlicingMixin:
@@ -42,7 +38,7 @@ class NDSlicingMixin:
         >>> nd2 = NDDataSliceable(nd, mask=mask)
         >>> nd2slc = nd2[1:3]
         >>> nd2slc[nd2slc.mask]
-        NDDataSliceable([—])
+        NDDataSliceable([3])
 
     Be aware that changing values of the sliced instance will change the values
     of the original::
@@ -50,18 +46,17 @@ class NDSlicingMixin:
         >>> nd3 = nd2[1:3]
         >>> nd3.data[0] = 100
         >>> nd2
-        NDDataSliceable([———, 100, ———, ———,   5])
+        NDDataSliceable([  1, 100,   3,   4,   5])
 
-    See Also
+    See also
     --------
     NDDataRef
     NDDataArray
     """
-
     def __getitem__(self, item):
         # Abort slicing if the data is a single scalar.
         if self.data.shape == ():
-            raise TypeError("scalars cannot be sliced.")
+            raise TypeError('scalars cannot be sliced.')
 
         # Let the other methods handle slicing.
         kwargs = self._slice(item)
@@ -90,14 +85,14 @@ class NDSlicingMixin:
             ``__getitem__``.
         """
         kwargs = {}
-        kwargs["data"] = self.data[item]
+        kwargs['data'] = self.data[item]
         # Try to slice some attributes
-        kwargs["uncertainty"] = self._slice_uncertainty(item)
-        kwargs["mask"] = self._slice_mask(item)
-        kwargs["wcs"] = self._slice_wcs(item)
+        kwargs['uncertainty'] = self._slice_uncertainty(item)
+        kwargs['mask'] = self._slice_mask(item)
+        kwargs['wcs'] = self._slice_wcs(item)
         # Attributes which are copied and not intended to be sliced
-        kwargs["unit"] = self.unit
-        kwargs["meta"] = self.meta
+        kwargs['unit'] = self.unit
+        kwargs['meta'] = self.meta
         return kwargs
 
     def _slice_uncertainty(self, item):
@@ -105,9 +100,8 @@ class NDSlicingMixin:
             return None
         try:
             return self.uncertainty[item]
-        except (TypeError, KeyError):
+        except TypeError:
             # Catching TypeError in case the object has no __getitem__ method.
-            # Catching KeyError for Python 3.12.
             # But let IndexError raise.
             log.info("uncertainty cannot be sliced.")
         return self.uncertainty
@@ -117,7 +111,7 @@ class NDSlicingMixin:
             return None
         try:
             return self.mask[item]
-        except (TypeError, KeyError):
+        except TypeError:
             log.info("mask cannot be sliced.")
         return self.mask
 
@@ -133,8 +127,6 @@ class NDSlicingMixin:
 
     # Implement this in a method to allow subclasses to customise the error.
     def _handle_wcs_slicing_error(self, err, item):
-        raise ValueError(
-            f"Slicing the WCS object with the slice '{item}' "
-            "failed, if you want to slice the NDData object without the WCS, you "
-            "can remove by setting `NDData.wcs = None` and then retry."
-        ) from err
+        raise ValueError(f"Slicing the WCS object with the slice '{item}' "
+        "failed, if you want to slice the NDData object without the WCS, you "
+        "can remove by setting `NDData.wcs = None` and then retry.") from err

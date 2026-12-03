@@ -111,13 +111,6 @@ values and the indices of the group boundaries for those key values. The groups
 here correspond to the row slices ``0:4``, ``4:7``, and ``7:10`` in the
 ``obs_by_name`` table.
 
-The output grouped table has two important properties:
-
-- The groups in the order of the lexically sorted key values (``M101``, ``M31``,
-  ``M82`` in our example).
-- The rows within each group are in the same order as they appear in the
-  original table.
-
 The initial argument (``keys``) for the :func:`~astropy.table.Table.group_by`
 function can take a number of input data types:
 
@@ -221,15 +214,6 @@ You can iterate over the group subtables and corresponding keys with::
    M82 2012-02-14  16.2  14.5
    M82 2012-02-14  15.2  15.5
    M82 2012-03-26  15.7  16.5
-
-You can also access a specific group by its key using the ``get_group()`` method::
-
-  >>> print(obs_by_name.groups.get_group("M31"))
-  name  obs_date  mag_b mag_v
-  ---- ---------- ----- -----
-   M31 2012-01-02  17.0  17.5
-   M31 2012-01-02  17.1  17.4
-   M31 2012-02-14  16.9  17.3
 
 .. EXAMPLE END
 
@@ -411,8 +395,8 @@ Example
 
 .. EXAMPLE START: Filtering Table Groups
 
-The following will select all table groups with only positive values in the
-non-key columns::
+The following will select all table groups with only positive values in the non-
+key columns::
 
   >>> def all_positive(table, key_colnames):
   ...     colnames = [name for name in table.colnames if name not in key_colnames]
@@ -800,24 +784,6 @@ occurs in both tables, it has been split into two columns, ``obs_date_1`` and
 (``xray``) tables, respectively.
 
 .. EXAMPLE END
-
-Different Join Engine
-^^^^^^^^^^^^^^^^^^^^^
-
-The |join| function supports an ``engine`` option that controls which
-implementation is used to compute row matches. The default is
-``engine='astropy'``.
-
-- ``engine='astropy'``: uses the built-in astropy implementation.
-- ``engine='pandas'``: uses `pandas <https://pandas.pydata.org/>`_, which can be
-  significantly faster for large tables.
-- ``engine='auto'``: selects pandas if it is available, otherwise falls back to the
-  built-in astropy implementation.
-
-.. note::
-
-   The join semantics and output table content are the same across engines, but
-   the *row order* may be different.
 
 Different Join Options
 ^^^^^^^^^^^^^^^^^^^^^^
@@ -1213,8 +1179,8 @@ a generic distance between column values using the
 :func:`~astropy.table.join_distance` join function. This can apply to 1D or 2D
 (vector) columns. This will look very similar to the coordinates example, but
 here there is a bit more flexibility. The matching is done using
-:class:`scipy.spatial.KDTree` and
-:meth:`scipy.spatial.KDTree.query_ball_tree`, and the behavior of these can be
+:class:`scipy.spatial.cKDTree` and
+:meth:`scipy.spatial.cKDTree.query_ball_tree`, and the behavior of these can be
 controlled via the ``kdtree_args`` and ``query_args`` arguments, respectively.
 
 .. _unique-rows:

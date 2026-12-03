@@ -1,10 +1,9 @@
 import numpy as np
 
 
-def lombscargle_slow(  # ruff: ignore[PLR0917]
-    t, y, dy, frequency, normalization="standard", fit_mean=True, center_data=True
-):
-    """Lomb-Scargle Periodogram.
+def lombscargle_slow(t, y, dy, frequency, normalization='standard',
+                     fit_mean=True, center_data=True):
+    """Lomb-Scargle Periodogram
 
     This is a pure-python implementation of the original Lomb-Scargle formalism
     (e.g. [1]_, [2]_), with the addition of the floating mean (e.g. [3]_)
@@ -12,20 +11,20 @@ def lombscargle_slow(  # ruff: ignore[PLR0917]
     Parameters
     ----------
     t, y, dy : array-like
-        Times, values, and errors of the data points. These should be
+        times, values, and errors of the data points. These should be
         broadcastable to the same shape. None should be `~astropy.units.Quantity`.
     frequency : array-like
-        Frequencies (not angular frequencies) at which to calculate periodogram.
+        frequencies (not angular frequencies) at which to calculate periodogram
     normalization : str, optional
         Normalization to use for the periodogram.
         Options are 'standard', 'model', 'log', or 'psd'.
     fit_mean : bool, optional
-        If True, include a constant offset as part of the model at each
+        if True, include a constant offset as part of the model at each
         frequency. This can lead to more accurate results, especially in the
         case of incomplete phase coverage.
     center_data : bool, optional
-        If True, pre-center the data by subtracting the weighted mean
-        of the input data. This is especially important if ``fit_mean = False``.
+        if True, pre-center the data by subtracting the weighted mean
+        of the input data. This is especially important if ``fit_mean = False``
 
     Returns
     -------
@@ -50,7 +49,7 @@ def lombscargle_slow(  # ruff: ignore[PLR0917]
     if frequency.ndim != 1:
         raise ValueError("frequency should be one-dimensional")
 
-    w = dy**-2.0
+    w = dy ** -2.0
     w /= w.sum()
 
     # if fit_mean is true, centering the data now simplifies the math below.
@@ -61,7 +60,7 @@ def lombscargle_slow(  # ruff: ignore[PLR0917]
     omega = omega.ravel()[np.newaxis, :]
 
     # make following arrays into column vectors
-    t, y, dy, w = (x[:, np.newaxis] for x in (t, y, dy, w))
+    t, y, dy, w = map(lambda x: x[:, np.newaxis], (t, y, dy, w))
 
     sin_omega_t = np.sin(omega * t)
     cos_omega_t = np.cos(omega * t)
@@ -70,14 +69,14 @@ def lombscargle_slow(  # ruff: ignore[PLR0917]
     # S2 = np.dot(w.T, np.sin(2 * omega * t)
     S2 = 2 * np.dot(w.T, sin_omega_t * cos_omega_t)
     # C2 = np.dot(w.T, np.cos(2 * omega * t)
-    C2 = 2 * np.dot(w.T, 0.5 - sin_omega_t**2)
+    C2 = 2 * np.dot(w.T, 0.5 - sin_omega_t ** 2)
 
     if fit_mean:
         S = np.dot(w.T, sin_omega_t)
         C = np.dot(w.T, cos_omega_t)
 
-        S2 -= 2 * S * C
-        C2 -= C * C - S * S
+        S2 -= (2 * S * C)
+        C2 -= (C * C - S * S)
 
     # compute components needed for the fit
     omega_t_tau = omega * t - 0.5 * np.arctan2(S2, C2)
@@ -103,17 +102,17 @@ def lombscargle_slow(  # ruff: ignore[PLR0917]
         CCtau -= Ctau * Ctau
         SStau -= Stau * Stau
 
-    p = YCtau * YCtau / CCtau + YStau * YStau / SStau
+    p = (YCtau * YCtau / CCtau + YStau * YStau / SStau)
     YY = np.dot(w.T, y * y)
 
-    if normalization == "standard":
+    if normalization == 'standard':
         p /= YY
-    elif normalization == "model":
+    elif normalization == 'model':
         p /= YY - p
-    elif normalization == "log":
+    elif normalization == 'log':
         p = -np.log(1 - p / YY)
-    elif normalization == "psd":
-        p *= 0.5 * (dy**-2.0).sum()
+    elif normalization == 'psd':
+        p *= 0.5 * (dy ** -2.0).sum()
     else:
         raise ValueError(f"normalization='{normalization}' not recognized")
     return p.ravel()

@@ -120,38 +120,8 @@ included in arithmetic operations or aggregation).
 Flags are one or more additional arrays (of any type) whose shape matches the
 shape of the data. One particularly useful type of flag is a bit planes; for
 more details about bit planes and the functions ``astropy`` provides for
-converting them to binary masks, see :ref:`bitmask_details`.
-
-A simple example on how to set flags can be:
-
-    >>> data = np.zeros((10, 10))
-    >>> ccd = CCDData(data, unit="electron")
-
-    >>> flags = np.ones((10, 10))  # Create a simple flags array
-    >>> ccd = CCDData(data, unit='adu', flags=flags)
-
-Flags can be also set using `~astropy.nddata.FlagCollection`, which provides a
-convenient interface for managing multiple flags.
-
-    >>> ccd = CCDData(data, unit="electron")
-
-    >>> # Create a FlagCollection with different flag types
-    >>> from astropy.nddata import FlagCollection
-    >>> flags = FlagCollection(shape=(100, 100))
-
-    >>> # Add different types of flags
-    >>> flags['COSMIC_RAY'] = np.zeros((100, 100), dtype=float)
-    >>> flags['SATURATED'] = np.zeros((100, 100), dtype=int)
-    >>> flags['BAD_PIXEL'] = np.zeros((100, 100), dtype=bool)
-    >>> flags['BAD_PIXEL'][50:60, 50:60] = True  # Mark a region as bad
-
-
-When writing `~astropy.nddata.CCDData` to FITS, flags are stored in additional image HDU extensions. In order
-to do this, the user must explicitly provide a key or name for the flags HDU
-when creating the `~astropy.nddata.CCDData` object using the ``hdu_flags``. In
-case that multiple flags are set using `~astropy.nddata.FlagCollection`, they will be stored in multiple HDUs using the flag collection names, but user
-must still provide a non-empty string to ``hdu_flags`` to indicate that flags should be saved.
-
+converting them to binary masks, see :ref:`bitmask_details`. For more details
+on setting flags, see `~astropy.nddata.NDData`.
 
 WCS
 +++
@@ -168,29 +138,13 @@ The ``wcs`` attribute of a `~astropy.nddata.CCDData` object can be set two ways.
 Either way, the ``wcs`` attribute is kept up to date if the
 `~astropy.nddata.CCDData` image is trimmed.
 
-PSF
-+++
-
-The ``psf`` attributes of a `~astropy.nddata.CCDData` object can be set two ways.
-
-+ If the FITS file has an image HDU extension matching the appropriate name (defaulted to ``"PSFIMAGE"``), the ``psf`` attribute is loaded from that image HDU.
-
-+ The PSF can also be provided when the `~astropy.nddata.CCDData` object is
-  constructed with the ``psf`` argument.
-
-The ``psf`` attribute should be a normalized image representing the PSF at the center of the `~astropy.nddata.CCDData`, sized appropriately for the data; users are responsible for managing and interpreting it in context.
-For more on normalizing a PSF image, see :ref:`astropy:kernel_normalization`.
-
-The ``psf`` attribute is set to `None` in the output of an arithmetic operation, no matter the inputs. A warning message is emitted if either of the input images contain a non-`None` PSF; users are responsible for determining the appropriate thing to do in that context.
-
 Uncertainty
 -----------
 
 You can set the uncertainty directly, either by creating a
 `~astropy.nddata.StdDevUncertainty` object first:
 
-    >>> rng = np.random.default_rng()
-    >>> data = rng.normal(size=(10, 10), loc=1.0, scale=0.1)
+    >>> data = np.random.normal(size=(10, 10), loc=1.0, scale=0.1)
     >>> ccd = CCDData(data, unit="electron")
     >>> from astropy.nddata.nduncertainty import StdDevUncertainty
     >>> uncertainty = 0.1 * ccd.data  # can be any array whose shape matches the data
@@ -231,7 +185,7 @@ operation is between two `~astropy.nddata.CCDData` objects.
     >>> result = ccd.multiply(0.2 * u.adu)
     >>> uncertainty_ratio = result.uncertainty.array[0, 0]/ccd.uncertainty.array[0, 0]
     >>> round(uncertainty_ratio, 5)   # doctest: +FLOAT_CMP
-    np.float64(0.2)
+    0.2
     >>> result.unit
     Unit("adu electron")
 

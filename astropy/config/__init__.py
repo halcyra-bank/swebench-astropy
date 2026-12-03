@@ -2,8 +2,10 @@
 
 """
 This module contains configuration and setup utilities for the
-Astropy project.
+Astropy project. This includes all functionality related to the
+affiliated package index.
 """
 
-from .configuration import *
 from .paths import *
+from .configuration import *
+from .affiliated import *

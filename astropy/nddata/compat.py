@@ -4,17 +4,19 @@
 
 import numpy as np
 
+from astropy.units import UnitsError, UnitConversionError, Unit
 from astropy import log
-from astropy.units import Unit, UnitConversionError, UnitsError  # noqa: F401
 
-from .flag_collection import FlagCollection
-from .mixins.ndarithmetic import NDArithmeticMixin
-from .mixins.ndio import NDIOMixin
-from .mixins.ndslicing import NDSlicingMixin
 from .nddata import NDData
 from .nduncertainty import NDUncertainty
 
-__all__ = ["NDDataArray"]
+from .mixins.ndslicing import NDSlicingMixin
+from .mixins.ndarithmetic import NDArithmeticMixin
+from .mixins.ndio import NDIOMixin
+
+from .flag_collection import FlagCollection
+
+__all__ = ['NDDataArray']
 
 
 class NDDataArray(NDArithmeticMixin, NDSlicingMixin, NDIOMixin, NDData):
@@ -80,6 +82,7 @@ class NDDataArray(NDArithmeticMixin, NDSlicingMixin, NDIOMixin, NDData):
     """
 
     def __init__(self, data, *args, flags=None, **kwargs):
+
         # Initialize with the parent...
         super().__init__(data, *args, **kwargs)
 
@@ -97,9 +100,8 @@ class NDDataArray(NDArithmeticMixin, NDSlicingMixin, NDIOMixin, NDData):
             if flags is None:
                 flags = data.flags
             else:
-                log.info(
-                    "Overwriting NDDataArrays's current flags with specified flags"
-                )
+                log.info("Overwriting NDDataArrays's current "
+                         "flags with specified flags")
         self.flags = flags
 
     # Implement uncertainty as NDUncertainty to support propagation of
@@ -115,17 +117,14 @@ class NDDataArray(NDArithmeticMixin, NDSlicingMixin, NDIOMixin, NDData):
                 class_name = self.__class__.__name__
                 if not self.unit and value._unit:
                     # Raise an error if uncertainty has unit and data does not
-                    raise ValueError(
-                        "Cannot assign an uncertainty with unit "
-                        f"to {class_name} without "
-                        "a unit"
-                    )
+                    raise ValueError("Cannot assign an uncertainty with unit "
+                                     "to {} without "
+                                     "a unit".format(class_name))
                 self._uncertainty = value
                 self._uncertainty.parent_nddata = self
             else:
-                raise TypeError(
-                    "Uncertainty must be an instance of a NDUncertainty object"
-                )
+                raise TypeError("Uncertainty must be an instance of "
+                                "a NDUncertainty object")
         else:
             self._uncertainty = value
 
@@ -140,12 +139,10 @@ class NDDataArray(NDArithmeticMixin, NDSlicingMixin, NDIOMixin, NDData):
 
         try:
             if self._unit is not None and conf.warn_setting_unit_directly:
-                log.info(
-                    "Setting the unit directly changes the unit without "
-                    "updating the data or uncertainty. Use the "
-                    ".convert_unit_to() method to change the unit and "
-                    "scale values appropriately."
-                )
+                log.info('Setting the unit directly changes the unit without '
+                         'updating the data or uncertainty. Use the '
+                         '.convert_unit_to() method to change the unit and '
+                         'scale values appropriately.')
         except AttributeError:
             # raised if self._unit has not been set yet, in which case the
             # warning is irrelevant
@@ -168,11 +165,9 @@ class NDDataArray(NDArithmeticMixin, NDSlicingMixin, NDIOMixin, NDData):
     def mask(self, value):
         # Check that value is not either type of null mask.
         if (value is not None) and (value is not np.ma.nomask):
-            mask = np.asarray(value, dtype=np.bool_)
+            mask = np.array(value, dtype=np.bool_, copy=False)
             if mask.shape != self.data.shape:
-                raise ValueError(
-                    f"dimensions of mask {mask.shape} and data {self.data.shape} do not match"
-                )
+                raise ValueError("dimensions of mask do not match data")
             else:
                 self._mask = mask
         else:
@@ -203,7 +198,7 @@ class NDDataArray(NDArithmeticMixin, NDSlicingMixin, NDIOMixin, NDData):
     @property
     def ndim(self):
         """
-        integer dimensions of this object's data.
+        integer dimensions of this object's data
         """
         return self.data.ndim
 
@@ -220,7 +215,7 @@ class NDDataArray(NDArithmeticMixin, NDSlicingMixin, NDIOMixin, NDData):
                 else:
                     self._flags = value
             else:
-                flags = np.asarray(value)
+                flags = np.array(value, copy=False)
                 if flags.shape != self.shape:
                     raise ValueError("dimensions of flags do not match data")
                 else:
@@ -228,22 +223,17 @@ class NDDataArray(NDArithmeticMixin, NDSlicingMixin, NDIOMixin, NDData):
         else:
             self._flags = value
 
-    def __array__(self, dtype=None, copy=None):
+    def __array__(self):
         """
         This allows code that requests a Numpy array to use an NDData
         object as a Numpy array.
         """
         if self.mask is not None:
-            return np.ma.masked_array(
-                self.data,
-                self.mask,
-                dtype=dtype,
-                copy=copy,
-            )
+            return np.ma.masked_array(self.data, self.mask)
         else:
-            return np.array(self.data, dtype=dtype, copy=copy)
+            return np.array(self.data)
 
-    def __array_wrap__(self, array, context=None, return_scalar=False):
+    def __array_prepare__(self, array, context=None):
         """
         This ensures that a masked array is returned if self is masked.
         """
@@ -281,9 +271,8 @@ class NDDataArray(NDArithmeticMixin, NDSlicingMixin, NDIOMixin, NDData):
             raise ValueError("No unit specified on source data")
         data = self.unit.to(unit, self.data, equivalencies=equivalencies)
         if self.uncertainty is not None:
-            uncertainty_values = self.unit.to(
-                unit, self.uncertainty.array, equivalencies=equivalencies
-            )
+            uncertainty_values = self.unit.to(unit, self.uncertainty.array,
+                                              equivalencies=equivalencies)
             # should work for any uncertainty class
             uncertainty = self.uncertainty.__class__(uncertainty_values)
         else:
@@ -293,12 +282,9 @@ class NDDataArray(NDArithmeticMixin, NDSlicingMixin, NDIOMixin, NDData):
         else:
             new_mask = None
         # Call __class__ in case we are dealing with an inherited type
+        result = self.__class__(data, uncertainty=uncertainty,
+                                mask=new_mask,
+                                wcs=self.wcs,
+                                meta=self.meta, unit=unit)
 
-        return self.__class__(
-            data,
-            uncertainty=uncertainty,
-            mask=new_mask,
-            wcs=self.wcs,
-            meta=self.meta,
-            unit=unit,
-        )
+        return result

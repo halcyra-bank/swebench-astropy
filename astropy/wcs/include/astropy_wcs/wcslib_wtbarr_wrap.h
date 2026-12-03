@@ -9,18 +9,16 @@
 #include "pyutil.h"
 #include "wcs.h"
 
-extern PyObject* WtbarrType;
+extern PyTypeObject PyWtbarrType;
 
 typedef struct {
-#ifndef _Py_OPAQUE_PYOBJECT
   PyObject_HEAD
-#endif
   struct wtbarr* x;
   PyObject* owner;
-} Wtbarr;
+} PyWtbarr;
 
-Wtbarr*
-Wtbarr_cnew(PyObject* wcsprm, struct wtbarr* x);
+PyWtbarr*
+PyWtbarr_cnew(PyObject* wcsprm, struct wtbarr* x);
 
 int _setup_wtbarr_type(PyObject* m);
 

@@ -3,19 +3,16 @@
 Script support for validating a VO file.
 """
 
-import argparse
-
 
 def main(args=None):
     from . import table
+    import argparse
 
     parser = argparse.ArgumentParser(
-        description="Check a VOTable file for compliance to the VOTable specification"
-    )
-    # TODO: pass suggest_on_error as kwarg when PYTHON_LT_14 is dropped
-    parser.suggest_on_error = True
-
-    parser.add_argument("filename", nargs=1, help="Path to VOTable file to check")
+        description=("Check a VOTable file for compliance to the "
+                     "VOTable specification"))
+    parser.add_argument(
+        'filename', nargs=1, help='Path to VOTable file to check')
     args = parser.parse_args(args)
 
     table.validate(args.filename[0])
