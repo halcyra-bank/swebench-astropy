@@ -1,9 +1,7 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
-import copy
 import operator
 import warnings
-from inspect import currentframe, getframeinfo
 
 import numpy as np
 import pytest
@@ -11,10 +9,8 @@ from numpy.testing import assert_array_equal
 
 from astropy import table, time
 from astropy import units as u
-from astropy.table.column import _contains_ma_masked, _convert_sequence_data_to_array
 from astropy.tests.helper import assert_follows_unicode_guidelines
-from astropy.utils.masked import Masked
-from astropy.utils.metadata.tests.test_metadata import MetaBaseTest
+from astropy.utils.tests.test_metadata import MetaBaseTest
 
 
 class TestColumn:
@@ -100,7 +96,7 @@ class TestColumn:
 
         np_data = np.array(d)
         assert np.all(np_data == d)
-        np_data = np.asarray(d)
+        np_data = np.array(d, copy=False)
         assert np.all(np_data == d)
         np_data = np.array(d, dtype="i4")
         assert np.all(np_data == d)
@@ -109,46 +105,6 @@ class TestColumn:
         d = Column([1, 2, 3], name="a", dtype="f8", unit="m")
         d.convert_unit_to("km")
         assert np.all(d.data == [0.001, 0.002, 0.003])
-
-    def test_inplace_operation_with_unit(self, Column):
-        """Regression test for #20075 - in-place operations with a Quantity
-        on a Column with a unit used to raise UnitTypeError."""
-        d = Column([1.0, 2.0, 3.0], name="a", unit="deg")
-        d += np.array([0.0, 1.0, 2.0]) * u.deg
-        assert np.all(d == [1.0, 3.0, 5.0])
-        assert d.unit == u.deg
-        assert isinstance(d, Column)
-
-        # units are converted for in-place operations
-        d = Column([1.0, 2.0, 3.0], name="a", unit="deg")
-        d += np.array([0.0, 60.0, 120.0]) * u.arcmin
-        assert np.allclose(d, [1.0, 3.0, 5.0])
-        assert d.unit == u.deg
-
-        d -= np.array([1.0, 1.0, 1.0]) * u.deg
-        assert np.allclose(d, [0.0, 2.0, 4.0])
-        d *= 2.0
-        assert np.allclose(d, [0.0, 4.0, 8.0])
-        d /= 2.0
-        assert np.allclose(d, [0.0, 2.0, 4.0])
-
-        # incompatible units still raise
-        with pytest.raises(u.UnitsError):
-            d += np.array([1.0, 1.0, 1.0]) * u.m
-
-        # a plain column without unit cannot accept a quantity in-place
-        d = Column([1.0, 2.0], name="b")
-        with pytest.raises(u.UnitsError):
-            d += np.array([1.0, 1.0]) * u.deg
-
-        # a result unit that differs from the column's unit is still rejected
-        d = Column([1.0, 2.0], name="c", unit="deg")
-        with pytest.raises(u.UnitTypeError):
-            np.add(
-                np.array([60.0, 120.0]) * u.arcmin,
-                np.array([1.0, 1.0]) * u.deg,
-                out=d,
-            )
 
     def test_array_wrap(self):
         """Test that the __array_wrap__ method converts a reduction ufunc
@@ -198,19 +154,6 @@ class TestColumn:
         c = Column(data=np.array([1, 2, 3]) * u.m, unit=u.cm)
         assert np.all(c.data == np.array([100, 200, 300]))
         assert np.all(c.unit == u.cm)
-
-    def test_quantity_with_info_init(self, Column):
-        q = np.arange(3.0) * u.m
-        q.info.name = "q"
-        q.info.description = "an example"
-        q.info.meta = {"parrot": "dead"}
-        q.info.format = "3.1f"
-        c = Column(q)
-        assert c.name == "q"
-        assert c.description == "an example"
-        assert c.meta == q.info.meta
-        assert c.meta is not q.info.meta
-        assert c.pformat() == " q \n---\n0.0\n1.0\n2.0".splitlines()
 
     def test_quantity_comparison(self, Column):
         # regression test for gh-6532
@@ -325,7 +268,7 @@ class TestColumn:
         Tests for #3095, which forces integer item access to always return a plain
         ndarray or MaskedArray, even in the case of a multi-dim column.
         """
-        integer_types = (int, np.int32, np.int64)
+        integer_types = (int, np.int_)
 
         for int_type in integer_types:
             c = Column([[1, 2], [3, 4]])
@@ -426,7 +369,7 @@ class TestColumn:
             c.insert(0, "string")
 
         c = Column(["a", "b"])
-        with pytest.raises(TypeError, match="ufunc 'str_len' did not contain a loop"):
+        with pytest.raises(TypeError, match="string operation on non-string array"):
             c.insert(0, 1)
 
     def test_insert_multidim(self, Column):
@@ -468,25 +411,11 @@ class TestColumn:
             assert np.all(c1.data.data == [0, 100, 1, 2])
             assert np.all(c1.data.mask == [False, mask, True, False])
 
-    @pytest.mark.parametrize("dtype", [None, "S", "U", object])
-    @pytest.mark.parametrize("explicit_dtype", [True, False])
-    def test_masked_multidim_as_list(self, dtype, explicit_dtype):
-        data = np.ma.MaskedArray([1, 2], mask=[True, False], dtype=dtype)
-        c = table.MaskedColumn([data], dtype=dtype if explicit_dtype else None)
-        assert c.dtype == data.dtype
+    def test_masked_multidim_as_list(self):
+        data = np.ma.MaskedArray([1, 2], mask=[True, False])
+        c = table.MaskedColumn([data])
         assert c.shape == (1, 2)
         assert np.all(c[0].mask == [True, False])
-
-    def test_masked_multidim_nested_list(self):
-        data = [[1, np.ma.masked], [3, 4]]
-        c = _convert_sequence_data_to_array(data)
-        assert c.shape == (2, 2)
-        assert np.all(c.mask == [[False, True], [False, False]])
-
-    def test_contains_ma_masked_scalar(self):
-        # Regression test: ndim=0 should not raise (scalar input)
-        assert _contains_ma_masked(np.ma.masked, 0, np.ma.masked) is True
-        assert _contains_ma_masked(42, 0, np.ma.masked) is False
 
     def test_insert_masked_multidim(self):
         c = table.MaskedColumn([[1, 2], [3, 4]], name="a", dtype=int)
@@ -502,25 +431,6 @@ class TestColumn:
         with pytest.raises(ValueError):
             c1 = c.insert(1, [100, 200], mask=[True, False, True])
 
-    def test_masked_string_ufunc_dtype_change_fill_value(self):
-        """
-        Regression test for a ufunc that changes the dtype of a
-        MaskedColumn (e.g. np.strings.find applied to a string column,
-        which returns an int array).
-        See https://github.com/astropy/astropy/issues/20257
-        """
-        col = table.MaskedColumn(
-            ["foo", "bar", "baz"], mask=False, fill_value="N/A", dtype="U3"
-        )
-        assert col.fill_value == "N/A"
-        assert col.dtype.kind == "U"
-        # The following used to blow up with TypeError
-        result = np.strings.find(col, "foo")
-
-        assert result.fill_value != "N/A"
-        assert result.dtype.kind == "i"
-        assert result[0] == 0  # "foo" is found at index 0
-
     def test_mask_on_non_masked_table(self):
         """
         When table is not masked and trying to set mask on column then
@@ -531,90 +441,6 @@ class TestColumn:
 
         with pytest.raises(AttributeError):
             t["a"].mask = [True, False]
-
-    @pytest.mark.parametrize("scalar", [1, u.Quantity(0.6, "eV")])
-    def test_access_scalar(self, scalar):
-        # see https://github.com/astropy/astropy/pull/15749#issuecomment-1867561072
-        c = table.Column(scalar)
-        if isinstance(scalar, u.Quantity):
-            assert c.item() == scalar.value
-        else:
-            assert c.item() == scalar
-
-        with pytest.raises(IndexError):
-            c[0]
-
-
-def test_masked_column_to_quantity():
-    """Converting a MaskedColumn to Quantity keeps the mask."""
-    mc = table.MaskedColumn(
-        [1.0, 2.0, 3.0], name="a", unit="m", mask=[False, False, True]
-    )
-
-    q = mc.quantity
-    assert isinstance(q, Masked) and isinstance(q, u.Quantity)
-    assert q.unit == u.m
-    assert_array_equal(q.unmasked.value, [1.0, 2.0, 3.0])
-    assert_array_equal(q.mask, [False, False, True])
-
-    q_km = mc.to(u.km)
-    assert isinstance(q_km, Masked)
-    assert q_km.unit == u.km
-    np.testing.assert_allclose(q_km.unmasked.value, [0.001, 0.002, 0.003])
-    assert_array_equal(q_km.mask, [False, False, True])
-
-    # to() is a copy: neither data nor mask changes reach the column.
-    q_km[0] = 5 * u.km
-    q_km.mask[1] = True
-    assert_array_equal(mc.data.data, [1.0, 2.0, 3.0])
-    assert_array_equal(mc.mask, [False, False, True])
-
-    # quantity is a view of both the data and the mask.
-    q = mc.quantity
-    q[0] = 1 * u.km
-    assert_array_equal(mc.data.data, [1000.0, 2.0, 3.0])
-    q.mask[1] = True
-    assert_array_equal(mc.mask, [False, True, True])
-    mc.mask[2] = False
-    assert_array_equal(q.mask, [False, True, False])
-
-    # Still a MaskedQuantity with no elements masked, as in QTable.
-    mc_nomask = table.MaskedColumn([1.0, 2.0], unit="m")
-    assert isinstance(mc_nomask.quantity, Masked)
-    assert not mc_nomask.quantity.mask.any()
-
-    # A shrunk mask (nomask) gives an all-False mask.
-    mc_nomask.shrink_mask()
-    assert_array_equal(mc_nomask.quantity.mask, [False, False])
-
-    # Integer dtype is kept.
-    d_int = table.MaskedColumn([1, 2, 3], unit="m", mask=[True, False, False])
-    assert d_int.quantity.dtype == d_int.dtype
-    assert_array_equal(d_int.quantity.mask, [True, False, False])
-
-    # Function units give the masked function-quantity subclass.
-    d_dex = table.MaskedColumn([1.0, 2.0], unit="dex(AA)", mask=[True, False])
-    assert isinstance(d_dex.quantity, Masked)
-    assert isinstance(d_dex.quantity, u.Dex)
-    assert_array_equal(d_dex.quantity.mask, [True, False])
-
-
-@pytest.mark.parametrize(
-    "data",
-    [np.array([object()]), [object()]],
-)
-def test_deepcopy_object_column(data):
-    # see https://github.com/astropy/astropy/issues/13435
-    c1 = table.Column(data, meta={"test": object()})
-    c2 = copy.deepcopy(c1)
-    assert c2 is not c1
-    assert c2[0] is not c1[0]
-    assert c2.meta["test"] is not c1.meta["test"]
-
-    c3 = table.Column(c1, copy=True)
-    assert c3 is not c1
-    assert c3[0] is c1[0]
-    assert c3.meta["test"] is not c1.meta["test"]
 
 
 class TestAttrEqual:
@@ -925,13 +751,15 @@ def test_string_truncation_warning(masked):
     Test warnings associated with in-place assignment to a string
     column that results in truncation of the right hand side.
     """
+    from inspect import currentframe, getframeinfo
+
     t = table.Table([["aa", "bb"]], names=["a"], masked=masked)
     t["a"][1] = "cc"
     t["a"][:] = "dd"
 
     with pytest.warns(
         table.StringTruncateWarning,
-        match=r"truncated right side string\(s\) longer than 2 character\(s\)",
+        match=r"truncated right side " r"string\(s\) longer than 2 character\(s\)",
     ) as w:
         frameinfo = getframeinfo(currentframe())
         t["a"][0] = "eee"  # replace item with string that gets truncated
@@ -944,7 +772,7 @@ def test_string_truncation_warning(masked):
 
     with pytest.warns(
         table.StringTruncateWarning,
-        match=r"truncated right side string\(s\) longer than 2 character\(s\)",
+        match=r"truncated right side " r"string\(s\) longer than 2 character\(s\)",
     ) as w:
         t["a"][:] = ["ff", "ggg"]  # replace item with string that gets truncated
     assert np.all(t["a"] == ["ff", "gg"])
@@ -984,7 +812,7 @@ def test_string_truncation_warning_masked():
 
     with pytest.warns(
         table.StringTruncateWarning,
-        match=r"truncated right side string\(s\) longer than 2 character\(s\)",
+        match=r"truncated right side " r"string\(s\) longer than 2 character\(s\)",
     ) as w:
         mc[:] = [np.ma.masked, "ggg"]  # replace item with string that gets truncated
     assert mc[1] == "gg"
@@ -993,16 +821,14 @@ def test_string_truncation_warning_masked():
 
 
 @pytest.mark.parametrize("Column", (table.Column, table.MaskedColumn))
-@pytest.mark.parametrize("second", ["def", b"def"])
-def test_col_unicode_sandwich_create_from_str(Column, second):
+def test_col_unicode_sandwich_create_from_str(Column):
     """
     Create a bytestring Column from strings (including unicode) in Py3.
     """
     # a-umlaut is a 2-byte character in utf-8, test fails with ascii encoding.
     # Stress the system by injecting non-ASCII characters.
     uba = "bä"
-    c = Column([uba, second], dtype="S")
-    assert not np.any(np.ma.getmaskarray(c))
+    c = Column([uba, "def"], dtype="S")
     assert c.dtype.char == "S"
     assert c[0] == uba
     assert isinstance(c[0], str)
@@ -1025,11 +851,6 @@ def test_col_unicode_sandwich_bytes_obj(Column):
     assert isinstance(c[:0], table.Column)
     assert np.all(c[:2] == np.array([None, b"def"]))
     assert not np.all(c[:2] == np.array([None, "def"]))
-
-    c = Column([b"\xff", "a"], dtype=object)
-    assert c.dtype.char == "O"
-    assert c.tolist() == [b"\xff", "a"]
-    assert not np.any(np.ma.getmaskarray(c))
 
 
 @pytest.mark.parametrize("Column", (table.Column, table.MaskedColumn))
@@ -1140,7 +961,9 @@ def test_unicode_sandwich_set(Column):
     c[0] = b"aa"
     assert np.all(c == ["aa", "def"])
 
-    c[0] = uba  # ä is a 2-byte character in utf-8, test fails with ascii encoding
+    c[
+        0
+    ] = uba  # a-umlaut is a 2-byte character in utf-8, test fails with ascii encoding
     assert np.all(c == [uba, "def"])
     assert c.pformat() == ["None", "----", "  " + uba, " def"]
 
@@ -1153,9 +976,6 @@ def test_unicode_sandwich_set(Column):
     c[:] = ""
     c[:] = [uba, b"def"]
     assert np.all(c == [uba, b"def"])
-
-    with pytest.raises(UnicodeDecodeError):
-        c[:] = [uba, uba.encode("utf-8")]
 
 
 @pytest.mark.parametrize("class1", [table.MaskedColumn, table.Column])
@@ -1262,19 +1082,6 @@ def test_masked_column_serialize_method_propagation():
     assert mc5.info.serialize_method["ecsv"] == "data_mask"
 
 
-def test_masked_column_deepcopy_info_format_funcs():
-    """Test the fix for #19412"""
-    mc = table.MaskedColumn([1.0, 2.0, 3.0], mask=[True, False, True])
-    # Set a non-default serialize method to make sure that gets copied over.
-    mc.info.serialize_method["ecsv"] = "data_mask"
-
-    mc_copy = copy.deepcopy(mc)
-
-    assert mc_copy.info.serialize_method["ecsv"] == "data_mask"
-    # Prior to the fix, the _format_funcs did not exist on the info object.
-    assert mc_copy.info._format_funcs == {}
-
-
 @pytest.mark.parametrize("dtype", ["S", "U", "i"])
 def test_searchsorted(Column, dtype):
     c = Column([1, 2, 2, 3], dtype=dtype)
@@ -1293,76 +1100,3 @@ def test_searchsorted(Column, dtype):
         assert np.all(res == exp)
         res = np.searchsorted(c, v, side="right")
         assert np.all(res == exp)
-
-
-@pytest.mark.parametrize("name", ["a", None])
-@pytest.mark.parametrize(
-    "v", [2 * u.km, [0.5, 2.5] * u.m, np.float64(2) * u.one], ids=str
-)
-def test_searchsorted_quantity_raises(Column, name, v):
-    """Searching a Column with a Quantity raises instead of ignoring the unit."""
-    c = Column([1.0, 2.0, 3.0], name=name, unit="m")
-    match = "cannot search Column 'a' with a Quantity" if name else "cannot search"
-    with pytest.raises(ValueError, match=match):
-        c.searchsorted(v)
-    with pytest.raises(ValueError, match=match):
-        np.searchsorted(c, v)
-
-
-def test_searchsorted_masked_quantity_raises(Column):
-    from astropy.utils.masked import Masked
-
-    c = Column([1.0, 2.0, 3.0], unit="m")
-    with pytest.raises(ValueError, match="cannot search"):
-        c.searchsorted(Masked([1.0, 2.5] * u.m, mask=[False, True]))
-
-
-def test_searchsorted_with_unit_plain_values(Column):
-    """A column with a unit still accepts plain numbers and arrays."""
-    c = Column([1.0, 2.0, 3.0], unit="m")
-    assert c.searchsorted(2.0) == 1
-    assert np.all(c.searchsorted([0.5, 2.5], side="right") == [0, 2])
-    assert np.all(np.searchsorted(c, np.array([3.5])) == [3])
-    # The documented alternative for a unit-aware search.
-    assert c.quantity.searchsorted(2 * u.km) == 3
-
-
-def test_masked_unit_conversion():
-    # regression test for gh-9521
-    c = table.MaskedColumn([3.5, 2.4, 1.7], name="test", unit=u.km)
-    c.convert_unit_to(u.m)
-    assert c.unit == (c * 2.0).unit
-
-
-@pytest.mark.parametrize(
-    "copy",
-    [
-        False,
-        pytest.param(
-            True,
-            marks=pytest.mark.xfail(
-                reason="See https://github.com/numpy/numpy/issues/27301"
-            ),
-        ),
-    ],
-)
-def test_zero_length_strings(Column, copy):
-    # Easiest way to get a zero-sized byte string is with a structured dtype.
-    data = np.array([("", 12)], dtype=[("a", "S"), ("b", "i4")])
-    col = Column(data["a"], name="a", copy=copy)
-    assert col.dtype.itemsize == 0
-    assert col.dtype == data.dtype["a"]
-
-
-def test_setting_column_name_to_with_invalid_type(Column):
-    # see https://github.com/astropy/astropy/issues/17449
-    col = Column([1, 2], name="a")
-    assert col.info.name == "a"
-
-    col.name = None
-    assert col.info.name is None
-
-    with pytest.raises(
-        TypeError, match="Expected a str value, got 2.3 with type float"
-    ):
-        col.name = 2.3

@@ -6,62 +6,38 @@
 - vstack()
 - dstack()
 """
-
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
-from __future__ import annotations
 
 import collections
 import itertools
-import warnings
 from collections import Counter, OrderedDict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
-import numpy.typing as npt
 
-from astropy.units import Quantity, UnitConversionError
+from astropy.units import Quantity
 from astropy.utils import metadata
-from astropy.utils.compat.optional_deps import HAS_PANDAS, HAS_SCIPY
 from astropy.utils.masked import Masked
 
 from . import _np_utils
-from ._typing import ColumnLike, TableLike
+from .np_utils import TableMergeError
 from .table import Column, MaskedColumn, QTable, Row, Table
 
-if TYPE_CHECKING:
-    from astropy.coordinates import SkyCoord
-
-type JoinType = Literal["inner", "outer", "left", "right", "cartesian"]
-"""Join type accepted by `join`."""
-
-type StackJoinType = Literal["inner", "exact", "outer"]
-"""Join type accepted by `vstack`, `hstack` and `dstack`."""
-
-type MetadataConflicts = Literal["warn", "error", "silent"]
-"""How `~astropy.utils.metadata.merge` reports conflicting meta keys."""
-
 __all__ = [
-    "hstack",
     "join",
-    "join_distance",
-    "join_skycoord",
     "setdiff",
-    "unique",
+    "hstack",
     "vstack",
+    "unique",
+    "join_skycoord",
+    "join_distance",
 ]
 
 __doctest_requires__ = {"join_skycoord": ["scipy"], "join_distance": ["scipy"]}
 
 
-class TableMergeError(ValueError):
-    pass
-
-
-def _merge_table_meta(
-    out: Table, tables: Sequence[Table], metadata_conflicts: MetadataConflicts = "warn"
-) -> None:
+def _merge_table_meta(out, tables, metadata_conflicts="warn"):
     out_meta = deepcopy(tables[0].meta)
     for table in tables[1:]:
         out_meta = metadata.merge(
@@ -70,7 +46,7 @@ def _merge_table_meta(
     out.meta.update(out_meta)
 
 
-def _get_list_of_tables(tables: TableLike | Sequence[TableLike]) -> list[Table]:
+def _get_list_of_tables(tables):
     """
     Check that tables is a Table or sequence of Tables.  Returns the
     corresponding list of Tables.
@@ -85,8 +61,6 @@ def _get_list_of_tables(tables: TableLike | Sequence[TableLike]) -> list[Table]:
 
     # Convert inputs (Table, Row, or anything column-like) to Tables.
     # Special case that Quantity converts to a QTable.
-    # Do this in a separate list to not modify the original input list
-    tables = list(tables)
     for ii, val in enumerate(tables):
         if isinstance(val, Table):
             pass
@@ -103,7 +77,7 @@ def _get_list_of_tables(tables: TableLike | Sequence[TableLike]) -> list[Table]:
     return tables
 
 
-def _get_out_class(objs: Sequence[Any]) -> type:
+def _get_out_class(objs):
     """
     From a list of input objects ``objs`` get merged output object class.
 
@@ -129,9 +103,7 @@ def _get_out_class(objs: Sequence[Any]) -> type:
     return out_class
 
 
-def join_skycoord(
-    distance: Quantity, distance_func: str | Callable[..., Any] = "search_around_sky"
-) -> Callable[[SkyCoord, SkyCoord], tuple[npt.NDArray, npt.NDArray]]:
+def join_skycoord(distance, distance_func="search_around_sky"):
     """Helper function to join on SkyCoord columns using distance matching.
 
     This function is intended for use in ``table.join()`` to allow performing a
@@ -211,7 +183,7 @@ def join_skycoord(
         if not isfunction(distance_func):
             raise ValueError("distance_func must be a str or function")
 
-    def join_func(sc1: SkyCoord, sc2: SkyCoord) -> tuple[npt.NDArray, npt.NDArray]:
+    def join_func(sc1, sc2):
         # Call the appropriate SkyCoord method to find pairs within distance
         idxs1, idxs2, d2d, d3d = distance_func(sc1, sc2, distance)
 
@@ -251,11 +223,7 @@ def join_skycoord(
     return join_func
 
 
-def join_distance(
-    distance: float | Quantity,
-    kdtree_args: dict[str, Any] | None = None,
-    query_args: dict[str, Any] | None = None,
-) -> Callable[[ColumnLike, ColumnLike], tuple[npt.NDArray, npt.NDArray]]:
+def join_distance(distance, kdtree_args=None, query_args=None):
     """Helper function to join table columns using distance matching.
 
     This function is intended for use in ``table.join()`` to allow performing
@@ -264,7 +232,7 @@ def join_distance(
     "fuzzy" match can apply to 1-D or 2-D columns, where in the latter case
     the distance is a vector distance.
 
-    The distance cross-matching is done using `scipy.spatial.KDTree`. If
+    The distance cross-matching is done using `scipy.spatial.cKDTree`. If
     necessary you can tweak the default behavior by providing ``dict`` values
     for the ``kdtree_args`` or ``query_args``.
 
@@ -273,9 +241,9 @@ def join_distance(
     distance : float or `~astropy.units.Quantity` ['length']
         Maximum distance between points to be considered a join match
     kdtree_args : dict, None
-        Optional extra args for `~scipy.spatial.KDTree`
+        Optional extra args for `~scipy.spatial.cKDTree`
     query_args : dict, None
-        Optional extra args for `~scipy.spatial.KDTree.query_ball_tree`
+        Optional extra args for `~scipy.spatial.cKDTree.query_ball_tree`
 
     Returns
     -------
@@ -304,18 +272,17 @@ def join_distance(
            4    --   0.5
 
     """
-    if not HAS_SCIPY:
-        raise ModuleNotFoundError("scipy is required to use join_distance()")
-    from scipy.spatial import KDTree
+    try:
+        from scipy.spatial import cKDTree
+    except ImportError as exc:
+        raise ImportError("scipy is required to use join_distance()") from exc
 
     if kdtree_args is None:
         kdtree_args = {}
     if query_args is None:
         query_args = {}
 
-    def join_func(
-        col1: ColumnLike, col2: ColumnLike
-    ) -> tuple[npt.NDArray, npt.NDArray]:
+    def join_func(col1, col2):
         if col1.ndim > 2 or col2.ndim > 2:
             raise ValueError("columns for isclose_join must be 1- or 2-dimensional")
 
@@ -332,13 +299,13 @@ def join_distance(
 
         # Ensure columns are pure np.array and are 2-D for use with KDTree
         if col1.ndim == 1:
-            col1 = col1.reshape(col1.shape + (1,))
+            col1.shape = col1.shape + (1,)
         if col2.ndim == 1:
-            col2 = col2.reshape(col2.shape + (1,))
+            col2.shape = col2.shape + (1,)
 
         # Cross-match col1 and col2 within dist using KDTree
-        kd1 = KDTree(col1, **kdtree_args)
-        kd2 = KDTree(col2, **kdtree_args)
+        kd1 = cKDTree(col1, **kdtree_args)
+        kd2 = cKDTree(col2, **kdtree_args)
         nears = kd1.query_ball_tree(kd2, r=dist, **query_args)
 
         # Output of above is nears which is a list of lists, where the outer
@@ -384,20 +351,18 @@ def join_distance(
 
 
 def join(
-    left: TableLike,
-    right: TableLike,
-    keys: str | list[str] | None = None,
-    join_type: JoinType = "inner",
+    left,
+    right,
+    keys=None,
+    join_type="inner",
     *,
-    keys_left: str | list[str] | list[ColumnLike] | None = None,
-    keys_right: str | list[str] | list[ColumnLike] | None = None,
-    keep_order: bool = False,
-    uniq_col_name: str = "{col_name}_{table_name}",
-    table_names: list[str] = ["1", "2"],
-    metadata_conflicts: MetadataConflicts = "warn",
-    join_funcs: Mapping[str, Callable[..., Any]] | None = None,
-    engine: Literal["astropy", "pandas", "auto"] = "astropy",
-) -> Table:
+    keys_left=None,
+    keys_right=None,
+    uniq_col_name="{col_name}_{table_name}",
+    table_names=["1", "2"],
+    metadata_conflicts="warn",
+    join_funcs=None,
+):
     """
     Perform a join of the left table with the right table on specified keys.
 
@@ -414,15 +379,10 @@ def join(
         Join type ('inner' | 'outer' | 'left' | 'right' | 'cartesian'), default is 'inner'
     keys_left : str or list of str or list of column-like, optional
         Left column(s) used to match rows instead of ``keys`` arg. This can be
-        a single left table column name or list of column names, or a list of
+        be a single left table column name or list of column names, or a list of
         column-like values with the same lengths as the left table.
     keys_right : str or list of str or list of column-like, optional
         Same as ``keys_left``, but for the right side of the join.
-    keep_order : bool, optional
-        By default, rows are sorted by the join keys. If True, preserve the order of
-        rows from the left table for "inner" or "left" joins, or from the right table
-        for "right" joins. For other join types this argument is ignored except that a
-        warning is issued if ``keep_order=True``.
     uniq_col_name : str or None
         String generate a unique output column name in case of a conflict.
         The default is '{col_name}_{table_name}'.
@@ -437,12 +397,6 @@ def join(
     join_funcs : dict, None
         Dict of functions to use for matching the corresponding key column(s).
         See `~astropy.table.join_skycoord` for an example and details.
-    engine : str
-        The engine to use for the join. Supported values are ``'astropy'``,
-        ``'pandas'``, and ``'auto'``. The default is ``'astropy'`` which uses
-        the implementation in this module. The ``'pandas'`` engine uses the
-        pandas library and is typically faster for large tables. The ``'auto'``
-        engine selects ``'pandas'`` if available, otherwise ``'astropy'``.
 
     Returns
     -------
@@ -455,49 +409,20 @@ def join(
     if not isinstance(right, Table):
         right = Table(right)
 
-    # Define a magic key that won't conflict with any user column name. This is to
-    # support the keep_order argument. In this case a temporary column is added to the
-    # left or right table to keep track of the original row order. After joining, the
-    # order is restored and the temporary column is removed.
-    sort_table_index_key = "__astropy_table_keep_order_sort_index__"
-    sort_table = None
-    if keep_order:
-        if join_type not in ["left", "right", "inner"]:
-            # Keep order is not meaningful for an outer join and cartesian join is
-            # already ordered by left (primary) then right (secondary).
-            warnings.warn(
-                "keep_order=True is only supported for left, right, and inner joins",
-                UserWarning,
-                stacklevel=2,
-            )
-        else:
-            sort_table = right if join_type == "right" else left
-            sort_table[sort_table_index_key] = np.arange(len(sort_table))
-
-    # In case keep_order=True we need try/finally to ensure that the temporary column
-    # is removed even if an exception is raised.
-    try:
-        out = _join(
-            left,
-            right,
-            keys,
-            join_type,
-            uniq_col_name,
-            table_names,
-            metadata_conflicts,
-            join_funcs,
-            keys_left=keys_left,
-            keys_right=keys_right,
-            engine=engine,
-        )
-        if sort_table is not None:
-            # Sort joined table to the original order and remove the temporary column.
-            out.sort(sort_table_index_key)
-            del out[sort_table_index_key]
-    finally:
-        if sort_table is not None:
-            # If sort_table is not None that implies keep_order=True.
-            del sort_table[sort_table_index_key]
+    col_name_map = OrderedDict()
+    out = _join(
+        left,
+        right,
+        keys,
+        join_type,
+        uniq_col_name,
+        table_names,
+        col_name_map,
+        metadata_conflicts,
+        join_funcs,
+        keys_left=keys_left,
+        keys_right=keys_right,
+    )
 
     # Merge the column and table meta data. Table subclasses might override
     # these methods for custom merge behavior.
@@ -506,7 +431,7 @@ def join(
     return out
 
 
-def setdiff(table1: Table, table2: Table, keys: str | list[str] | None = None) -> Table:
+def setdiff(table1, table2, keys=None):
     """
     Take a set difference of table rows.
 
@@ -567,8 +492,8 @@ def setdiff(table1: Table, table2: Table, keys: str | list[str] | None = None) -
         diff_keys = np.setdiff1d(keys, tbl.colnames)
         if len(diff_keys) != 0:
             raise ValueError(
-                f"The {diff_keys} columns are missing from {tbl_str}, cannot take "
-                "a set difference."
+                "The {} columns are missing from {}, cannot take "
+                "a set difference.".format(diff_keys, tbl_str)
             )
 
     # Make a light internal copy of both tables
@@ -601,11 +526,7 @@ def setdiff(table1: Table, table2: Table, keys: str | list[str] | None = None) -
     return t12_diff
 
 
-def dstack(
-    tables: TableLike | Sequence[TableLike],
-    join_type: StackJoinType = "outer",
-    metadata_conflicts: MetadataConflicts = "warn",
-) -> Table:
+def dstack(tables, join_type="outer", metadata_conflicts="warn"):
     """
     Stack columns within tables depth-wise.
 
@@ -679,7 +600,10 @@ def dstack(
         # [x x x y y y] => [[x x x],
         #                   [y y y]]
         new_shape = (len(tables), n_row) + col.shape[1:]
-        col = col.reshape(new_shape)
+        try:
+            col.shape = (len(tables), n_row) + col.shape[1:]
+        except AttributeError:
+            col = col.reshape(new_shape)
 
         # Transpose the table and row axes to get to
         # [[x, y],
@@ -695,11 +619,7 @@ def dstack(
     return out
 
 
-def vstack(
-    tables: TableLike | Sequence[TableLike],
-    join_type: StackJoinType = "outer",
-    metadata_conflicts: MetadataConflicts = "warn",
-) -> Table:
+def vstack(tables, join_type="outer", metadata_conflicts="warn"):
     """
     Stack tables vertically (along rows).
 
@@ -756,9 +676,10 @@ def vstack(
 
     tables = _get_list_of_tables(tables)  # validates input
     if len(tables) == 1:
-        return tables[0].copy()
+        return tables[0]  # no point in stacking a single table
+    col_name_map = OrderedDict()
 
-    out = _vstack(tables, join_type, metadata_conflicts)
+    out = _vstack(tables, join_type, col_name_map, metadata_conflicts)
 
     # Merge table metadata
     _merge_table_meta(out, tables, metadata_conflicts=metadata_conflicts)
@@ -767,12 +688,12 @@ def vstack(
 
 
 def hstack(
-    tables: TableLike | Sequence[TableLike],
-    join_type: StackJoinType = "outer",
-    uniq_col_name: str = "{col_name}_{table_name}",
-    table_names: Sequence[str] | None = None,
-    metadata_conflicts: MetadataConflicts = "warn",
-) -> Table:
+    tables,
+    join_type="outer",
+    uniq_col_name="{col_name}_{table_name}",
+    table_names=None,
+    metadata_conflicts="warn",
+):
     """
     Stack tables along columns (horizontally).
 
@@ -838,22 +759,18 @@ def hstack(
     tables = _get_list_of_tables(tables)  # validates input
     if len(tables) == 1:
         return tables[0]  # no point in stacking a single table
+    col_name_map = OrderedDict()
 
-    out = _hstack(tables, join_type, uniq_col_name, table_names)
+    out = _hstack(tables, join_type, uniq_col_name, table_names, col_name_map)
 
     _merge_table_meta(out, tables, metadata_conflicts=metadata_conflicts)
 
     return out
 
 
-def unique(
-    input_table: Table,
-    keys: str | list[str] | None = None,
-    silent: bool = False,
-    keep: Literal["first", "last", "none"] = "first",
-) -> Table:
+def unique(input_table, keys=None, silent=False, keep="first"):
     """
-    Return a new table with unique rows, sorted by ``keys``.
+    Returns the unique rows of a table.
 
     Parameters
     ----------
@@ -861,17 +778,17 @@ def unique(
     keys : str or list of str
         Name(s) of column(s) used to create unique rows.
         Default is to use all columns.
-    silent : bool
-        If `True`, masked value column(s) are silently removed from
-        ``keys``. If `False`, an exception is raised when ``keys``
-        contains masked value column(s).
-        Default is `False`.
     keep : {'first', 'last', 'none'}
         Whether to keep the first or last row for each set of
         duplicates. If 'none', all rows that are duplicate are
         removed, leaving only rows that are already unique in
         the input.
         Default is 'first'.
+    silent : bool
+        If `True`, masked value column(s) are silently removed from
+        ``keys``. If `False`, an exception is raised when ``keys``
+        contains masked value column(s).
+        Default is `False`.
 
     Returns
     -------
@@ -959,8 +876,8 @@ def unique(
             if not silent:
                 raise ValueError(
                     "cannot use columns with masked values as keys; "
-                    f"remove column '{key}' from keys and rerun "
-                    "unique()"
+                    "remove column '{}' from keys and rerun "
+                    "unique()".format(key)
                 )
             del keys[keys.index(key)]
     if len(keys) == 0:
@@ -983,11 +900,8 @@ def unique(
 
 
 def get_col_name_map(
-    arrays: Sequence[Table],
-    common_names: Sequence[str],
-    uniq_col_name: str = "{col_name}_{table_name}",
-    table_names: Sequence[str] | None = None,
-) -> OrderedDict[str, list[str | None]]:
+    arrays, common_names, uniq_col_name="{col_name}_{table_name}", table_names=None
+):
     """
     Find the column names mapping when merging the list of tables
     ``arrays``.  It is assumed that col names in ``common_names`` are to be
@@ -1034,8 +948,10 @@ def get_col_name_map(
     repeated_names = [name for name, count in col_name_count.items() if count > 1]
     if repeated_names:
         raise TableMergeError(
-            f"Merging column names resulted in duplicates: {repeated_names}.  "
-            "Change uniq_col_name or table_names args to fix this."
+            "Merging column names resulted in duplicates: {}.  "
+            "Change uniq_col_name or table_names args to fix this.".format(
+                repeated_names
+            )
         )
 
     # Convert col_name_map to a regular dict with tuple (immutable) values
@@ -1044,9 +960,7 @@ def get_col_name_map(
     return col_name_map
 
 
-def get_descrs(
-    arrays: Sequence[Table], col_name_map: Mapping[str, Sequence[str | None]]
-) -> list[tuple[str, Any, tuple[int, ...]]]:
+def get_descrs(arrays, col_name_map):
     """
     Find the dtypes descrs resulting from merging the list of arrays' dtypes,
     using the column name mapping ``col_name_map``.
@@ -1064,13 +978,14 @@ def get_descrs(
 
         # Output dtype is the superset of all dtypes in in_arrays
         try:
-            dtype = result_type(in_cols)
+            dtype = common_dtype(in_cols)
         except TableMergeError as tme:
             # Beautify the error message when we are trying to merge columns with incompatible
             # types by including the name of the columns that originated the error.
             raise TableMergeError(
-                f"The '{names[0]}' columns have incompatible types: "
-                f"{tme._incompat_types}"
+                "The '{}' columns have incompatible types: {}".format(
+                    names[0], tme._incompat_types
+                )
             ) from tme
 
         # Make sure all input shapes are the same
@@ -1086,7 +1001,7 @@ def get_descrs(
     return out_descrs
 
 
-def result_type(cols: Sequence[Any]) -> np.dtype:
+def common_dtype(cols):
     """
     Use numpy to find the common dtype for a list of columns.
 
@@ -1094,58 +1009,19 @@ def result_type(cols: Sequence[Any]) -> np.dtype:
     np.bool_, np.object_, np.number, np.character, np.void
     """
     try:
-        return metadata.utils.result_type(cols)
+        return metadata.common_dtype(cols)
     except metadata.MergeConflictError as err:
         tme = TableMergeError(f"Columns have incompatible types {err._incompat_types}")
         tme._incompat_types = err._incompat_types
         raise tme from err
 
 
-def _get_join_sortable_arrays(
-    keys: Sequence[str], left: Table, right: Table
-) -> tuple[
-    list[tuple[str, np.dtype]],
-    list[str],
-    dict[str, npt.NDArray],
-    dict[str, npt.NDArray],
-]:
-    """Get sortable key arrays used to build join index inputs.
-
-    For each join key column, this helper calls ``Column.info.get_sortable_arrays()`` on
-    both tables to obtain one or more 1-D arrays that represent lexical sort order for
-    that key. Some key column types expand into multiple sortable arrays.
-
-    Parameters
-    ----------
-    keys : list[str]
-        Join key column names.
-    left : Table
-        Left input table.
-    right : Table
-        Right input table.
-
-    Returns
-    -------
-    sort_keys_dtypes : list[tuple[str, dtype]]
-        Structured-dtype specification for sortable key fields.
-    sort_keys : list[str]
-        Generated sortable key field names (``"0"``, ``"1"``, ...).
-    sort_left : dict[str, ndarray]
-        Mapping of sortable key field name to 1-D array for ``left``.
-    sort_right : dict[str, ndarray]
-        Mapping of sortable key field name to 1-D array for ``right``.
-
-    Raises
-    ------
-    TypeError
-        If any key column is not sortable.
-    RuntimeError
-        If left/right sortable array shapes or expansion lengths differ.
-    ValueError
-        If any sortable key array is not 1-D.
-    """
-    # Go through each of the key columns in order and make columns for that represent
-    # the lexical ordering of those key columns.
+def _get_join_sort_idxs(keys, left, right):
+    # Go through each of the key columns in order and make columns for
+    # a new structured array that represents the lexical ordering of those
+    # key columns. This structured array is then argsort'ed. The trick here
+    # is that some columns (e.g. Time) may need to be expanded into multiple
+    # columns for ordering here.
 
     ii = 0  # Index for uniquely naming the sort columns
     # sortable_table dtypes as list of (name, dtype_str, shape) tuples
@@ -1158,29 +1034,8 @@ def _get_join_sortable_arrays(
         # get_sortable_arrays() returns a list of ndarrays that can be lexically
         # sorted to represent the order of the column. In most cases this is just
         # a single element of the column itself.
-        left_col = left[key]
-        right_col = right[key]
-
-        # Quantity keys are compared as raw values, so express the right key in the
-        # unit of the left key. Otherwise 1 m would match 1 km.
-        if (
-            isinstance(left_col, Quantity)
-            and isinstance(right_col, Quantity)
-            and right_col.unit != left_col.unit
-        ):
-            try:
-                right_col = right_col.to(left_col.unit)
-            except UnitConversionError as err:
-                raise TableMergeError(
-                    f"key column {key!r} has incompatible units in left and right "
-                    f"tables ({left_col.unit} and {right_col.unit})"
-                ) from err
-
-        try:
-            left_sort_cols = left_col.info.get_sortable_arrays()
-            right_sort_cols = right_col.info.get_sortable_arrays()
-        except NotImplementedError as err:
-            raise TypeError("one or more key columns are not sortable") from err
+        left_sort_cols = left[key].info.get_sortable_arrays()
+        right_sort_cols = right[key].info.get_sortable_arrays()
 
         if len(left_sort_cols) != len(right_sort_cols):
             # Should never happen because cols are screened beforehand for compatibility
@@ -1201,48 +1056,9 @@ def _get_join_sortable_arrays(
             sort_right[sort_key] = right_sort_col
 
             # Build up dtypes for the structured array that gets sorted.
-            dtype_str = result_type([left_sort_col, right_sort_col])
+            dtype_str = common_dtype([left_sort_col, right_sort_col])
             sort_keys_dtypes.append((sort_key, dtype_str))
             ii += 1
-
-    return sort_keys_dtypes, sort_keys, sort_left, sort_right
-
-
-def _get_join_sort_idxs(
-    keys: Sequence[str], left: Table, right: Table
-) -> tuple[npt.NDArray, npt.NDArray]:
-    """Compute sorted-row and group-boundary indices for join keys.
-
-    This helper builds sortable key arrays for ``left`` and ``right``, combines them
-    into a single structured array, and sorts that array lexically by key. It then
-    identifies boundaries between unique key groups in the sorted result.
-
-    Parameters
-    ----------
-    keys : list[str]
-        Join key column names.
-    left : Table
-        Left input table.
-    right : Table
-        Right input table.
-
-    Returns
-    -------
-    idxs : ndarray
-        Indices of key-group boundaries in the sorted combined table, including
-        leading 0 and trailing ``len(sorted_table)`` sentinels.
-    idx_sort : ndarray
-        Row indices that sort the concatenated rows from ``left`` then ``right``
-        by join key.
-    """
-    # Go through each of the key columns in order and make columns for
-    # a new structured array that represents the lexical ordering of those
-    # key columns. This structured array is then argsort'ed. The trick here
-    # is that some columns (e.g. Time) may need to be expanded into multiple
-    # columns for ordering here.
-    sort_keys_dtypes, sort_keys, sort_left, sort_right = _get_join_sortable_arrays(
-        keys, left, right
-    )
 
     # Make the empty sortable table and fill it
     len_left = len(left)
@@ -1251,14 +1067,8 @@ def _get_join_sort_idxs(
         sortable_table[key][:len_left] = sort_left[key]
         sortable_table[key][len_left:] = sort_right[key]
 
-    # Finally do the argsort and make a new sorted version. For a single key it is much
-    # faster to argsort the column directly instead of a lexical sort using a structured
-    # array. In this case force a (slightly slower) stable sort for back-compatibility
-    # with the original behavior from argsort(order=sort_keys).
-    if len(sort_keys) == 1:
-        idx_sort = np.argsort(sortable_table[sort_keys[0]], kind="stable")
-    else:
-        idx_sort = sortable_table.argsort(order=sort_keys)
+    # Finally do the (lexical) argsort and make a new sorted version
+    idx_sort = sortable_table.argsort(order=sort_keys)
     sorted_table = sortable_table[idx_sort]
 
     # Get indexes of unique elements (i.e. the group boundaries)
@@ -1268,12 +1078,7 @@ def _get_join_sort_idxs(
     return idxs, idx_sort
 
 
-def _apply_join_funcs(
-    left: Table,
-    right: Table,
-    keys: tuple[str, ...],
-    join_funcs: Mapping[str, Callable[..., Any]],
-) -> tuple[Table, Table, tuple[str, ...]]:
+def _apply_join_funcs(left, right, keys, join_funcs):
     """Apply join_funcs."""
     # Make light copies of left and right, then add new index columns.
     left = left.copy(copy_data=False)
@@ -1293,55 +1098,19 @@ def _apply_join_funcs(
     return left, right, keys
 
 
-def _select_join_engine(engine: str) -> tuple[str, Callable[..., Any]]:
-    """Select the concrete join engine from a user request.
-
-    Parameters
-    ----------
-    engine : str
-        Requested engine. Allowed values are ``"astropy"``, ``"pandas"``,
-        and ``"auto"``.
-
-    Returns
-    -------
-    engine : str
-        Concrete engine name (``"astropy"`` or ``"pandas"``).
-    compute_join_indices : callable
-        Function used to compute row index arrays and masks for the selected
-        engine.
-
-    Raises
-    ------
-    ValueError
-        If ``engine`` is not one of the supported values.
-    """
-    if engine == "auto":
-        engine = "pandas" if HAS_PANDAS else "astropy"
-
-    if engine not in ("astropy", "pandas"):
-        raise ValueError(f"Invalid join engine: {engine!r}")
-
-    compute_join_indices = {
-        "astropy": _compute_join_indices_astropy,
-        "pandas": _compute_join_indices_pandas,
-    }[engine]
-
-    return engine, compute_join_indices
-
-
-def _join(  # ruff: ignore[PLR0917]
-    left: Table,
-    right: Table,
-    keys: str | list[str] | None = None,
-    join_type: JoinType = "inner",
-    uniq_col_name: str = "{col_name}_{table_name}",
-    table_names: list[str] = ["1", "2"],
-    metadata_conflicts: MetadataConflicts = "warn",
-    join_funcs: Mapping[str, Callable[..., Any]] | None = None,
-    keys_left: str | list[str] | list[ColumnLike] | None = None,
-    keys_right: str | list[str] | list[ColumnLike] | None = None,
-    engine: Literal["astropy", "pandas", "auto"] = "astropy",
-) -> Table:
+def _join(
+    left,
+    right,
+    keys=None,
+    join_type="inner",
+    uniq_col_name="{col_name}_{table_name}",
+    table_names=["1", "2"],
+    col_name_map=None,
+    metadata_conflicts="warn",
+    join_funcs=None,
+    keys_left=None,
+    keys_right=None,
+):
     """
     Perform a join of the left and right Tables on specified keys.
 
@@ -1362,6 +1131,9 @@ def _join(  # ruff: ignore[PLR0917]
     table_names : list of str or None
         Two-element list of table names used when generating unique output
         column names.  The default is ['1', '2'].
+    col_name_map : empty dict or None
+        If passed as a dict then it will be updated in-place with the
+        mapping of output to input column names.
     metadata_conflicts : str
         How to proceed with metadata conflicts. This should be one of:
             * ``'silent'``: silently pick the last conflicting meta-data value
@@ -1370,24 +1142,15 @@ def _join(  # ruff: ignore[PLR0917]
     join_funcs : dict, None
         Dict of functions to use for matching the corresponding key column(s).
         See `~astropy.table.join_skycoord` for an example and details.
-    keys_left : str or list of str or list of column-like, optional
-        Left column(s) used to match rows instead of ``keys`` arg. This can be
-        a single left table column name or list of column names, or a list of
-        column-like values with the same lengths as the left table.
-    keys_right : str or list of str or list of column-like, optional
-        Same as ``keys_left``, but for the right side of the join.
-    engine : str
-        The engine to use for the join. Supported values are ``'astropy'``,
-        ``'pandas'``, and ``'auto'``. The default is ``'astropy'`` which uses
-        the implementation in this module. The ``'pandas'`` engine uses the
-        pandas library and is typically faster for large tables. The ``'auto'``
-        engine selects ``'pandas'`` if available, otherwise ``'astropy'``.
 
     Returns
     -------
     joined_table : `~astropy.table.Table` object
         New table containing the result of the join operation.
     """
+    # Store user-provided col_name_map until the end
+    _col_name_map = col_name_map
+
     # Special column name for cartesian join, should never collide with real column
     cartesian_index_name = "__table_cartesian_join_temp_index__"
 
@@ -1395,7 +1158,7 @@ def _join(  # ruff: ignore[PLR0917]
         raise ValueError(
             "The 'join_type' argument should be in 'inner', "
             "'outer', 'left', 'right', or 'cartesian' "
-            f"(got '{join_type}' instead)"
+            "(got '{}' instead)".format(join_type)
         )
 
     if join_type == "cartesian":
@@ -1458,14 +1221,13 @@ def _join(  # ruff: ignore[PLR0917]
     if len_left == 0 or len_right == 0:
         raise ValueError("input tables for join must both have at least one row")
 
-    engine, compute_join_indices = _select_join_engine(engine)
-
-    masked, n_out, left_out, left_mask, right_out, right_mask = compute_join_indices(
-        left, right, keys, join_type, len_left
-    )
+    try:
+        idxs, idx_sort = _get_join_sort_idxs(keys, left, right)
+    except NotImplementedError:
+        raise TypeError("one or more key columns are not sortable")
 
     # Now that we have idxs and idx_sort, revert to the original table args to
-    # carry on with making the output joined table. `keys` is set to an empty
+    # carry on with making the output joined table. `keys` is set to to an empty
     # list so that all original left and right columns are included in the
     # output table.
     if keys_left is not None or keys_right is not None:
@@ -1477,9 +1239,18 @@ def _join(  # ruff: ignore[PLR0917]
     col_name_map = get_col_name_map([left, right], keys, uniq_col_name, table_names)
     out_descrs = get_descrs([left, right], col_name_map)
 
+    # Main inner loop in Cython to compute the cartesian product
+    # indices for the given join type
+    int_join_type = {"inner": 0, "outer": 1, "left": 2, "right": 3, "cartesian": 1}[
+        join_type
+    ]
+    masked, n_out, left_out, left_mask, right_out, right_mask = _np_utils.join_inner(
+        idxs, idx_sort, len_left, int_join_type
+    )
+
     out = _get_out_class([left, right])()
 
-    for out_name, _dtype, _shape in out_descrs:
+    for out_name, dtype, shape in out_descrs:
         if out_name == cartesian_index_name:
             continue
 
@@ -1496,19 +1267,11 @@ def _join(  # ruff: ignore[PLR0917]
             out[out_name] = col_cls.info.new_like(
                 cols, n_out, metadata_conflicts, out_name
             )
-            # Take unmatched rows from the left and the rest from the right.  Assign
-            # each side separately so that bytes and text keys are not promoted.
-            for col, indices, mask in zip(
-                cols, (left_out, right_out), (right_mask, ~right_mask)
-            ):
-                indices = indices[mask]
-                if len(indices) == 0:  # e.g., the left side of an inner join
-                    continue
-                values = col.take(indices)
-                if _dtype.kind == "U" and col.dtype.kind == "S":
-                    # Decode here so the setitem truncation check doesn't decode again.
-                    values = values.astype("U")
-                out[out_name][mask] = values
+            out[out_name][:] = np.where(
+                right_mask,
+                left[left_name].take(left_out),
+                right[right_name].take(right_out),
+            )
             continue
         elif left_name:  # out_name came from the left table
             name, array, array_out, array_mask = left_name, left, left_out, left_mask
@@ -1539,8 +1302,7 @@ def _join(  # ruff: ignore[PLR0917]
             # array_mask is 1-d corresponding to length of output column.  We need
             # make it have the correct shape for broadcasting, i.e. (length, 1, 1, ..).
             # Mixin columns might not have ndim attribute so use len(col.shape).
-            new_shape = (col.shape[0],) + (1,) * (len(col.shape) - 1)
-            array_mask = array_mask.reshape(new_shape)
+            array_mask.shape = (col.shape[0],) + (1,) * (len(col.shape) - 1)
 
             # Now broadcast to the correct final shape
             array_mask = np.broadcast_to(array_mask, col.shape)
@@ -1549,154 +1311,23 @@ def _join(  # ruff: ignore[PLR0917]
                 col[array_mask] = col.info.mask_val
             except Exception as err:  # Not clear how different classes will fail here
                 raise NotImplementedError(
-                    f"join requires masking column '{out_name}' but column"
-                    f" type {col.__class__.__name__} does not support masking"
+                    "join requires masking column '{}' but column"
+                    " type {} does not support masking".format(
+                        out_name, col.__class__.__name__
+                    )
                 ) from err
 
         # Set the output table column to the new joined column
         out[out_name] = col
 
+    # If col_name_map supplied as a dict input, then update.
+    if isinstance(_col_name_map, Mapping):
+        _col_name_map.update(col_name_map)
+
     return out
 
 
-def _compute_join_indices_astropy(
-    left: Table,
-    right: Table,
-    keys: tuple[str, ...],
-    join_type: JoinType,
-    len_left: int,
-) -> tuple[bool, int, npt.NDArray, npt.NDArray, npt.NDArray, npt.NDArray]:
-    """Compute row index arrays and masks for joins using the astropy engine.
-
-    This helper sorts the concatenated join keys from ``left`` and ``right`` to
-    identify matching groups, then delegates to ``_np_utils.join_inner`` to
-    build output row indices and masks for the requested join type.
-
-    Parameters
-    ----------
-    left : Table
-        Left input table.
-    right : Table
-        Right input table.
-    keys : tuple[str]
-        Join key column names.
-    join_type : {'inner', 'outer', 'left', 'right', 'cartesian'}
-        Requested join type.
-    len_left : int
-        Number of rows in ``left``.
-
-    Returns
-    -------
-    masked : bool
-        Whether any output columns require masking due to missing side rows.
-    n_out : int
-        Number of output rows.
-    left_out : ndarray
-        Row indices into ``left`` for each output row.
-    left_mask : ndarray
-        Boolean mask indicating output rows without a matching ``left`` row.
-    right_out : ndarray
-        Row indices into ``right`` for each output row.
-    right_mask : ndarray
-        Boolean mask indicating output rows without a matching ``right`` row.
-    """
-    idxs, idx_sort = _get_join_sort_idxs(keys, left, right)
-
-    # Main inner loop in Cython to compute the cartesian product
-    # indices for the given join type
-    int_join_type = {"inner": 0, "outer": 1, "left": 2, "right": 3, "cartesian": 1}[
-        join_type
-    ]
-    masked, n_out, left_out, left_mask, right_out, right_mask = _np_utils.join_inner(
-        idxs, idx_sort, len_left, int_join_type
-    )
-
-    return masked, n_out, left_out, left_mask, right_out, right_mask
-
-
-def _compute_join_indices_pandas(
-    left: Table,
-    right: Table,
-    keys: tuple[str, ...],
-    join_type: JoinType,
-    len_left: int,
-) -> tuple[bool, int, npt.NDArray, npt.NDArray, npt.NDArray, npt.NDArray]:
-    """Compute row index arrays and masks for joins using the pandas engine.
-
-    This helper uses pandas.merge() to do the work. It is typically faster than the
-    astropy engine for large tables, but requires the pandas library.
-
-    Parameters
-    ----------
-    left : Table
-        Left input table.
-    right : Table
-        Right input table.
-    keys : tuple[str]
-        Join key column names.
-    join_type : {'inner', 'outer', 'left', 'right', 'cartesian'}
-        Requested join type.
-    len_left : int
-        Number of rows in ``left``.
-
-    Returns
-    -------
-    masked : bool
-        Whether any output columns require masking due to missing side rows.
-    n_out : int
-        Number of output rows.
-    left_out : ndarray
-        Row indices into ``left`` for each output row.
-    left_mask : ndarray
-        Boolean mask indicating output rows without a matching ``left`` row.
-    right_out : ndarray
-        Row indices into ``right`` for each output row.
-    right_mask : ndarray
-        Boolean mask indicating output rows without a matching ``right`` row.
-    """
-    if not HAS_PANDAS:
-        raise ImportError("pandas library is required for pandas join engine")
-    import pandas as pd
-
-    _, sort_keys, sort_left, sort_right = _get_join_sortable_arrays(keys, left, right)
-
-    left_pd = pd.DataFrame(sort_left)
-    left_pd["idx_left"] = pd.Series(np.arange(len(left_pd)), dtype=pd.Int64Dtype())
-    right_pd = pd.DataFrame(sort_right)
-    right_pd["idx_right"] = pd.Series(np.arange(len(right_pd)), dtype=pd.Int64Dtype())
-
-    # Cartesian join is handled differently in pandas
-    kwargs = (
-        {"how": "cross"}
-        if join_type == "cartesian"
-        else {"on": sort_keys, "how": join_type}
-    )
-
-    merged = pd.merge(
-        left_pd,
-        right_pd,
-        sort=False,
-        **kwargs,
-    )
-
-    left_out = np.asarray(merged["idx_left"].fillna(0))
-    right_out = np.asarray(merged["idx_right"].fillna(0))
-    left_mask = merged["idx_left"].isna().values
-    right_mask = merged["idx_right"].isna().values
-    masked = right_mask.any() or left_mask.any()
-    n_out = len(merged)
-
-    return masked, n_out, left_out, left_mask, right_out, right_mask
-
-
-def _join_keys_left_right(  # ruff: ignore[PLR0917]
-    left: Table,
-    right: Table,
-    keys: str | list[str] | None,
-    keys_left: str | list[str] | list[ColumnLike] | None,
-    keys_right: str | list[str] | list[ColumnLike] | None,
-    join_funcs: Mapping[str, Callable[..., Any]] | None,
-) -> tuple[Table, Table, list[str]]:
+def _join_keys_left_right(left, right, keys, keys_left, keys_right, join_funcs):
     """Do processing to handle keys_left / keys_right args for join.
 
     This takes the keys_left/right inputs and turns them into a list of left/right
@@ -1705,9 +1336,7 @@ def _join_keys_left_right(  # ruff: ignore[PLR0917]
     of "1", "2", etc.) that correspond to the input keys.
     """
 
-    def _keys_to_cols(
-        keys: str | list[str] | list[ColumnLike], table: Table, label: str
-    ) -> list[ColumnLike]:
+    def _keys_to_cols(keys, table, label):
         # Process input `keys`, which is a str or list of str column names in
         # `table` or a list of column-like objects. The `label` is just for
         # error reporting.
@@ -1755,7 +1384,7 @@ def _join_keys_left_right(  # ruff: ignore[PLR0917]
     return left, right, keys
 
 
-def _check_join_type(join_type: str, func_name: str) -> None:
+def _check_join_type(join_type, func_name):
     """Check join_type arg in hstack and vstack.
 
     This specifically checks for the common mistake of call vstack(t1, t2)
@@ -1776,11 +1405,7 @@ def _check_join_type(join_type: str, func_name: str) -> None:
         raise ValueError("`join_type` arg must be one of 'inner', 'exact' or 'outer'")
 
 
-def _vstack(
-    arrays: Sequence[Table],
-    join_type: StackJoinType = "outer",
-    metadata_conflicts: MetadataConflicts = "warn",
-) -> Table:
+def _vstack(arrays, join_type="outer", col_name_map=None, metadata_conflicts="warn"):
     """
     Stack Tables vertically (by rows).
 
@@ -1797,17 +1422,18 @@ def _vstack(
         Tables to stack by rows (vertically)
     join_type : str
         Join type ('inner' | 'exact' | 'outer'), default is 'outer'
-    metadata_conflicts : str
-        How to proceed with metadata conflicts. This should be one of:
-            * ``'silent'``: silently pick the last conflicting meta-data value
-            * ``'warn'``: pick the last conflicting meta-data value, but emit a warning (default)
-            * ``'error'``: raise an exception.
+    col_name_map : empty dict or None
+        If passed as a dict then it will be updated in-place with the
+        mapping of output to input column names.
 
     Returns
     -------
     stacked_table : `~astropy.table.Table` object
         New table containing the stacked data from the input tables.
     """
+    # Store user-provided col_name_map until the end
+    _col_name_map = col_name_map
+
     # Trivial case of one input array
     if len(arrays) == 1:
         return arrays[0]
@@ -1857,8 +1483,9 @@ def _vstack(
             # Beautify the error message when we are trying to merge columns with incompatible
             # types by including the name of the columns that originated the error.
             raise TableMergeError(
-                f"The '{out_name}' columns have incompatible types: "
-                f"{err._incompat_types}"
+                "The '{}' columns have incompatible types: {}".format(
+                    out_name, err._incompat_types
+                )
             ) from err
 
         idx0 = 0
@@ -1879,22 +1506,29 @@ def _vstack(
                     col[idx0:idx1] = col.info.mask_val
                 except Exception as err:
                     raise NotImplementedError(
-                        f"vstack requires masking column '{out_name}' but column"
-                        f" type {col.__class__.__name__} does not support masking"
+                        "vstack requires masking column '{}' but column"
+                        " type {} does not support masking".format(
+                            out_name, col.__class__.__name__
+                        )
                     ) from err
             idx0 = idx1
 
         out[out_name] = col
 
+    # If col_name_map supplied as a dict input, then update.
+    if isinstance(_col_name_map, Mapping):
+        _col_name_map.update(col_name_map)
+
     return out
 
 
 def _hstack(
-    arrays: Sequence[Table],
-    join_type: StackJoinType = "outer",
-    uniq_col_name: str = "{col_name}_{table_name}",
-    table_names: Sequence[str] | None = None,
-) -> Table:
+    arrays,
+    join_type="outer",
+    uniq_col_name="{col_name}_{table_name}",
+    table_names=None,
+    col_name_map=None,
+):
     """
     Stack tables horizontally (by columns).
 
@@ -1922,6 +1556,9 @@ def _hstack(
     stacked_table : `~astropy.table.Table` object
         New table containing the stacked data from the input tables.
     """
+    # Store user-provided col_name_map until the end
+    _col_name_map = col_name_map
+
     if table_names is None:
         table_names = [f"{ii + 1}" for ii in range(len(arrays))]
     if len(arrays) != len(table_names):
@@ -1980,12 +1617,18 @@ def _hstack(
                     col[arr_len:] = col.info.mask_val
                 except Exception as err:
                     raise NotImplementedError(
-                        f"hstack requires masking column '{out_name}' but column"
-                        f" type {col.__class__.__name__} does not support masking"
+                        "hstack requires masking column '{}' but column"
+                        " type {} does not support masking".format(
+                            out_name, col.__class__.__name__
+                        )
                     ) from err
             else:
                 col = array[name][:n_rows]
 
             out[out_name] = col
+
+    # If col_name_map supplied as a dict input, then update.
+    if isinstance(_col_name_map, Mapping):
+        _col_name_map.update(col_name_map)
 
     return out

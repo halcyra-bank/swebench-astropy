@@ -1,7 +1,6 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
 from collections import defaultdict
-from contextlib import nullcontext
 from functools import partial
 
 import numpy as np
@@ -10,21 +9,13 @@ from matplotlib.artist import Artist
 from matplotlib.axes import Axes, subplot_class_factory
 from matplotlib.transforms import Affine2D, Bbox, Transform
 
+import astropy.units as u
 from astropy.coordinates import BaseCoordinateFrame, SkyCoord
+from astropy.utils import minversion
 from astropy.utils.compat.optional_deps import HAS_PIL
-from astropy.utils.decorators import deprecated_renamed_argument
 from astropy.wcs import WCS
 from astropy.wcs.wcsapi import BaseHighLevelWCS, BaseLowLevelWCS
 
-from ._auto import auto_assign_coord_positions
-from ._quantity_helpers import (
-    convert_grid_args,
-    convert_plot_args,
-    convert_quantities,
-    get_frame_input_units,
-    get_transform_input_units,
-    wrap_data,
-)
 from .coordinates_map import CoordinatesMap
 from .frame import RectangularFrame, RectangularFrame1D
 from .transforms import CoordinateTransform
@@ -34,9 +25,6 @@ from .wcsapi import IDENTITY, transform_coord_meta_from_wcs
 __all__ = ["WCSAxes", "WCSAxesSubplot"]
 
 VISUAL_PROPERTIES = ["facecolor", "edgecolor", "linewidth", "alpha", "linestyle"]
-
-if HAS_PIL:
-    from PIL.Image import Image, Transpose
 
 
 class _WCSAxesArtist(Artist):
@@ -54,7 +42,7 @@ class _WCSAxesArtist(Artist):
     and gridlines in the standary way.
     """
 
-    def draw(self, renderer):
+    def draw(self, renderer, *args, **kwargs):
         self.axes.draw_wcsaxes(renderer)
 
 
@@ -65,7 +53,7 @@ class WCSAxes(Axes):
     Parameters
     ----------
     fig : `~matplotlib.figure.Figure`
-        The figure to add the axes to.
+        The figure to add the axes to
     *args
         ``*args`` can be a single ``(left, bottom, width, height)``
         rectangle or a single `matplotlib.transforms.Bbox`.  This specifies
@@ -108,18 +96,11 @@ class WCSAxes(Axes):
         an index of 50, the second WCS and Numpy dimension will be shown on the
         x axis, and the final WCS dimension (first Numpy dimension) will be
         shown on the y-axis (and therefore the data will be plotted using
-        ``data[:, :, 50].transpose()``).
+        ``data[:, :, 50].transpose()``)
     frame_class : type, optional
         The class for the frame, which should be a subclass of
         :class:`~astropy.visualization.wcsaxes.frame.BaseFrame`. The default is to use a
-        :class:`~astropy.visualization.wcsaxes.frame.RectangularFrame`.
-    **kwargs
-        Additional keyword arguments are passed to `~matplotlib.axes.Axes`.
-
-    Attributes
-    ----------
-    coords : :class:`~astropy.visualization.wcsaxes.CoordinatesMap`
-        Container for coordinate information.
+        :class:`~astropy.visualization.wcsaxes.frame.RectangularFrame`
     """
 
     def __init__(
@@ -134,10 +115,8 @@ class WCSAxes(Axes):
         frame_class=None,
         **kwargs,
     ):
-        # The empty docstring is deliberate: without it, Sphinx inherits the
-        # docstring from matplotlib's Axes.__init__, which contains references
-        # that do not resolve in the astropy documentation.
         """ """
+
         super().__init__(fig, *args, **kwargs)
         self._bboxes = []
 
@@ -155,12 +134,12 @@ class WCSAxes(Axes):
             # data->pixel mapping
             self.transData = transData
 
-        self._display_coords_index = 0
         self.reset_wcs(
             wcs=wcs, slices=slices, transform=transform, coord_meta=coord_meta
         )
         self._hide_parent_artists()
         self.format_coord = self._display_world_coords
+        self._display_coords_index = 0
         fig.canvas.mpl_connect("key_press_event", self._set_cursor_prefs)
         self.patch = self.coords.frame.patch
         self._wcsaxesartist = _WCSAxesArtist()
@@ -181,7 +160,7 @@ class WCSAxes(Axes):
         world = coords._transform.transform(np.array([pixel]))[0]
 
         coord_strings = []
-        for coord in coords:
+        for idx, coord in enumerate(coords):
             if coord.coord_index is not None:
                 coord_strings.append(
                     coord.format_coord(world[coord.coord_index], format="ascii")
@@ -194,7 +173,9 @@ class WCSAxes(Axes):
         else:
             system = f"world, overlay {self._display_coords_index}"
 
-        return f"{coord_string} ({system})"
+        coord_string = f"{coord_string} ({system})"
+
+        return coord_string
 
     def _set_cursor_prefs(self, event, **kwargs):
         if event.key == "w":
@@ -224,14 +205,7 @@ class WCSAxes(Axes):
         left pixel of the image (whereas RGB images have the origin in the top
         left).
 
-        Parameters
-        ----------
-        X : array-like
-            The image data, as for :meth:`~matplotlib.axes.Axes.imshow`. A PIL
-            image is also accepted.
-        *args, **kwargs
-            All other arguments are passed to
-            :meth:`~matplotlib.axes.Axes.imshow`.
+        All arguments are passed to :meth:`~matplotlib.axes.Axes.imshow`.
         """
         origin = kwargs.pop("origin", "lower")
 
@@ -241,8 +215,18 @@ class WCSAxes(Axes):
         elif origin == "upper":
             raise ValueError("Cannot use images with origin='upper' in WCSAxes.")
 
-        if HAS_PIL and (isinstance(X, Image) or hasattr(X, "getpixel")):
-            X = X.transpose(Transpose.FLIP_TOP_BOTTOM)
+        if HAS_PIL:
+            from PIL.Image import Image
+
+            if minversion("PIL", "9.1"):
+                from PIL.Image import Transpose
+
+                FLIP_TOP_BOTTOM = Transpose.FLIP_TOP_BOTTOM
+            else:
+                from PIL.Image import FLIP_TOP_BOTTOM
+
+            if isinstance(X, Image) or hasattr(X, "getpixel"):
+                X = X.transpose(FLIP_TOP_BOTTOM)
 
         return super().imshow(X, *args, origin=origin, **kwargs)
 
@@ -252,13 +236,9 @@ class WCSAxes(Axes):
 
         This is a custom implementation of :meth:`~matplotlib.axes.Axes.contour`
         which applies the transform (if specified) to all contours in one go for
-        performance rather than to each contour line individually.
-
-        Parameters
-        ----------
-        *args, **kwargs
-            All positional and keyword arguments are the same as for
-            :meth:`~matplotlib.axes.Axes.contour`.
+        performance rather than to each contour line individually. All
+        positional and keyword arguments are the same as for
+        :meth:`~matplotlib.axes.Axes.contour`.
         """
         # In Matplotlib, when calling contour() with a transform, each
         # individual path in the contour map is transformed separately. However,
@@ -268,11 +248,6 @@ class WCSAxes(Axes):
         # the Matplotlib one with no transform, then apply the transform in one
         # go to all the segments that make up the contour map.
 
-        args = convert_grid_args(
-            args,
-            *get_transform_input_units(self, kwargs.get("transform")),
-            wrap_data(kwargs),
-        )
         transform = kwargs.pop("transform", None)
 
         cset = super().contour(*args, **kwargs)
@@ -292,21 +267,12 @@ class WCSAxes(Axes):
 
         This is a custom implementation of :meth:`~matplotlib.axes.Axes.contourf`
         which applies the transform (if specified) to all contours in one go for
-        performance rather than to each contour line individually.
-
-        Parameters
-        ----------
-        *args, **kwargs
-            All positional and keyword arguments are the same as for
-            :meth:`~matplotlib.axes.Axes.contourf`.
+        performance rather than to each contour line individually. All
+        positional and keyword arguments are the same as for
+        :meth:`~matplotlib.axes.Axes.contourf`.
         """
         # See notes for contour above.
 
-        args = convert_grid_args(
-            args,
-            *get_transform_input_units(self, kwargs.get("transform")),
-            wrap_data(kwargs),
-        )
         transform = kwargs.pop("transform", None)
 
         cset = super().contourf(*args, **kwargs)
@@ -320,26 +286,10 @@ class WCSAxes(Axes):
 
         return cset
 
-    plot = convert_quantities(Axes.plot, convert_args=convert_plot_args)
-    fill = convert_quantities(Axes.fill, convert_args=convert_plot_args)
-    pcolor = convert_quantities(Axes.pcolor, convert_args=convert_grid_args)
-    pcolormesh = convert_quantities(Axes.pcolormesh, convert_args=convert_grid_args)
-    scatter = convert_quantities(Axes.scatter, x=["x"], y=["y"])
-    text = convert_quantities(Axes.text, x=["x"], y=["y"])
-    errorbar = convert_quantities(Axes.errorbar, x=["x", "xerr"], y=["y", "yerr"])
-
     def _transform_plot_args(self, *args, **kwargs):
         """
-        Apply transformations to arguments to ``plot_coord``, ``text_coord``,
-        and ``scatter_coord``.
-
-        Parameters
-        ----------
-        *args, **kwargs
-            The arguments passed to ``plot_coord``, ``text_coord``, or
-            ``scatter_coord``. If the first positional argument is a coordinate
-            object, it is converted to plain plotting arguments and an
-            appropriate ``transform`` keyword argument is added.
+        Apply transformations to arguments to ``plot_coord`` and
+        ``scatter_coord``.
         """
         if isinstance(args[0], (SkyCoord, BaseCoordinateFrame)):
             # Extract the frame from the first argument.
@@ -352,22 +302,16 @@ class WCSAxes(Axes):
             frame0 = frame0.transform_to(native_frame)
 
             plot_data = []
-            coord_types = {coord.coord_type for coord in self.coords}
-            if "longitude" in coord_types and "latitude" in coord_types:
-                for coord in self.coords:
-                    if coord.coord_type == "longitude":
-                        plot_data.append(
-                            frame0.spherical.lon.to_value(coord.coord_unit)
-                        )
-                    elif coord.coord_type == "latitude":
-                        plot_data.append(
-                            frame0.spherical.lat.to_value(coord.coord_unit)
-                        )
-            else:
-                raise NotImplementedError(
-                    "Coordinates cannot be plotted with this "
-                    "method because the WCS does not represent longitude/latitude."
-                )
+            for coord in self.coords:
+                if coord.coord_type == "longitude":
+                    plot_data.append(frame0.spherical.lon.to_value(u.deg))
+                elif coord.coord_type == "latitude":
+                    plot_data.append(frame0.spherical.lat.to_value(u.deg))
+                else:
+                    raise NotImplementedError(
+                        "Coordinates cannot be plotted with this "
+                        "method because the WCS does not represent longitude/latitude."
+                    )
 
             if "transform" in kwargs.keys():
                 raise TypeError(
@@ -375,7 +319,7 @@ class WCSAxes(Axes):
                     " as it is automatically determined by the input coordinate frame."
                 )
 
-            transform = self.get_transform("world")
+            transform = self.get_transform(native_frame)
             kwargs.update({"transform": transform})
 
             args = tuple(plot_data) + args[1:]
@@ -396,67 +340,19 @@ class WCSAxes(Axes):
 
         Parameters
         ----------
-        *args
-            The first positional argument should be the coordinate object to
-            plot on the axes, as a `~astropy.coordinates.SkyCoord` or
-            `~astropy.coordinates.BaseCoordinateFrame` instance. This is
-            converted to the first two arguments to
-            `matplotlib.axes.Axes.plot`, and any remaining positional
-            arguments are passed on unchanged.
-        **kwargs
-            All keyword arguments are passed to `matplotlib.axes.Axes.plot`.
+        coordinate : `~astropy.coordinates.SkyCoord` or `~astropy.coordinates.BaseCoordinateFrame`
+            The coordinate object to plot on the axes. This is converted to the
+            first two arguments to `matplotlib.axes.Axes.plot`.
 
         See Also
         --------
         matplotlib.axes.Axes.plot :
             This method is called from this function with all arguments passed to it.
-            Unlike this method, it interprets plain numbers as pixel coordinates by
-            default, and world coordinates only if a ``transform`` constructed with
-            :meth:`~astropy.visualization.wcsaxes.WCSAxes.get_transform` is passed.
-        scatter_coord : The equivalent method for `matplotlib.axes.Axes.scatter`.
-        text_coord : The equivalent method for `matplotlib.axes.Axes.text`.
+
         """
         args, kwargs = self._transform_plot_args(*args, **kwargs)
 
         return super().plot(*args, **kwargs)
-
-    def text_coord(self, *args, **kwargs):
-        """
-        Print a text string using `~astropy.coordinates.SkyCoord` or
-        `~astropy.coordinates.BaseCoordinateFrame` objects onto the axes.
-
-        The first argument to
-        :meth:`~astropy.visualization.wcsaxes.WCSAxes.text_coord` should be a
-        coordinate, which will then be converted to the first two parameters to
-        `matplotlib.axes.Axes.text`. All other arguments are the same as
-        `matplotlib.axes.Axes.text`. If not specified a ``transform`` keyword
-        argument will be created based on the coordinate.
-
-        Parameters
-        ----------
-        *args
-            The first positional argument should be the coordinate object to
-            plot on the axes, as a `~astropy.coordinates.SkyCoord` or
-            `~astropy.coordinates.BaseCoordinateFrame` instance. This is
-            converted to the first two arguments to
-            `matplotlib.axes.Axes.text`, and any remaining positional
-            arguments are passed on unchanged.
-        **kwargs
-            All keyword arguments are passed to `matplotlib.axes.Axes.text`.
-
-        See Also
-        --------
-        matplotlib.axes.Axes.text :
-            This method is called from this function with all arguments passed to it.
-            Unlike this method, it interprets plain numbers as pixel coordinates by
-            default, and world coordinates only if a ``transform`` constructed with
-            :meth:`~astropy.visualization.wcsaxes.WCSAxes.get_transform` is passed.
-        plot_coord : The equivalent method for `matplotlib.axes.Axes.plot`.
-        scatter_coord : The equivalent method for `matplotlib.axes.Axes.scatter`.
-        """
-        args, kwargs = self._transform_plot_args(*args, **kwargs)
-
-        return super().text(*args, **kwargs)
 
     def scatter_coord(self, *args, **kwargs):
         """
@@ -472,25 +368,13 @@ class WCSAxes(Axes):
 
         Parameters
         ----------
-        *args
-            The first positional argument should be the coordinate object to
-            scatter on the axes, as a `~astropy.coordinates.SkyCoord` or
-            `~astropy.coordinates.BaseCoordinateFrame` instance. This is
-            converted to the first two arguments to
-            `matplotlib.axes.Axes.scatter`, and any remaining positional
-            arguments are passed on unchanged.
-        **kwargs
-            All keyword arguments are passed to `matplotlib.axes.Axes.scatter`.
+        coordinate : `~astropy.coordinates.SkyCoord` or `~astropy.coordinates.BaseCoordinateFrame`
+            The coordinate object to scatter on the axes. This is converted to
+            the first two arguments to `matplotlib.axes.Axes.scatter`.
 
         See Also
         --------
-        matplotlib.axes.Axes.scatter :
-            This method is called from this function with all arguments passed to it.
-            Unlike this method, it interprets plain numbers as pixel coordinates by
-            default, and world coordinates only if a ``transform`` constructed with
-            :meth:`~astropy.visualization.wcsaxes.WCSAxes.get_transform` is passed.
-        plot_coord : The equivalent method for `matplotlib.axes.Axes.plot`.
-        text_coord : The equivalent method for `matplotlib.axes.Axes.text`.
+        matplotlib.axes.Axes.scatter : This method is called from this function with all arguments passed to it.
         """
         args, kwargs = self._transform_plot_args(*args, **kwargs)
 
@@ -499,22 +383,6 @@ class WCSAxes(Axes):
     def reset_wcs(self, wcs=None, slices=None, transform=None, coord_meta=None):
         """
         Reset the current Axes, to use a new WCS object.
-
-        Parameters
-        ----------
-        wcs : :class:`~astropy.wcs.WCS`, optional
-            The new WCS for the data. See the
-            `~astropy.visualization.wcsaxes.WCSAxes` documentation for a full
-            description of this and the following arguments.
-        slices : tuple, optional
-            For WCS transformations with more than two dimensions, the
-            dimensions being shown in the 2D image.
-        transform : `~matplotlib.transforms.Transform`, optional
-            The transform for the data, as an alternative to ``wcs``.
-        coord_meta : dict, optional
-            A dictionary providing additional metadata when ``transform`` is
-            specified. See the `~astropy.visualization.wcsaxes.WCSAxes`
-            documentation for a full description of the accepted keys.
         """
         # Here determine all the coordinate axes that should be shown.
         if wcs is None and transform is None:
@@ -571,13 +439,6 @@ class WCSAxes(Axes):
 
         self._all_coords = [self.coords]
 
-        # Any overlays added via get_coords_overlay have been dropped above,
-        # so make sure the cursor position display does not try to index
-        # into a now out-of-range overlay. The -1 (pixel display) state
-        # remains valid, so leave it alone.
-        if self._display_coords_index >= len(self._all_coords):
-            self._display_coords_index = 0
-
         # Common default settings for Rectangular Frame
         for ind, pos in enumerate(
             coord_meta.get("default_axislabel_position", ["b", "l"])
@@ -597,35 +458,6 @@ class WCSAxes(Axes):
         if rcParams["axes.grid"]:
             self.grid()
 
-    def _update_tick_and_label_positions(self, keep_coord_range=False):
-        """
-        This method will update the tick positions and will then optionally
-        decide on which axes to show ticks/tick labels/axis labels on if in
-        automatic mode.
-
-        Parameters
-        ----------
-        keep_coord_range : bool, optional
-            Whether to keep ``coords._coord_range`` at the end of the method
-            or whether to clean it up.
-        """
-        # Start off by updating the frame, pre-computing the coordinate range
-        # in the figure, and updating the tick positions.
-        for coords in self._all_coords:
-            coords.frame.update()
-            coords._coord_range = coords.get_coord_range()
-
-            for coord in coords:
-                coord._update_ticks()
-
-        # At this point, if any of the tick/ticklabel/axislabel positions are
-        # set to be automatic, we need to determine the optimal positions.
-        auto_assign_coord_positions(self)
-
-        if not keep_coord_range:
-            for coords in self._all_coords:
-                del coords._coord_range
-
     def draw_wcsaxes(self, renderer):
         if not self.axison:
             return
@@ -638,24 +470,21 @@ class WCSAxes(Axes):
 
         visible_ticks = []
 
-        self._update_tick_and_label_positions(keep_coord_range=True)
-
         for coords in self._all_coords:
+            # Draw grids
+            coords.frame.update()
             for coord in coords:
                 coord._draw_grid(renderer)
-
-            # Delete the computation to protect from accidental use of a stale range
-            del coords._coord_range
 
         for coords in self._all_coords:
             # Draw tick labels
             for coord in coords:
-                coord._draw_ticks(renderer, self._bboxes)
-
-                visible_ticks.extend(coord._ticklabels.get_visible_axes())
-                # Save ticklabel bboxes
-                ticklabels_bbox[coord] = coord._ticklabels._axis_bboxes
-                self._bboxes += coord._ticklabels._all_bboxes
+                coord._draw_ticks(
+                    renderer,
+                    bboxes=self._bboxes,
+                    ticklabels_bbox=ticklabels_bbox[coord],
+                )
+                visible_ticks.extend(coord.ticklabels.get_visible_axes())
 
         for coords in self._all_coords:
             # Draw axis labels
@@ -669,14 +498,8 @@ class WCSAxes(Axes):
 
         self.coords.frame.draw(renderer)
 
-    def draw(self, renderer):
-        """Draw the axes.
-
-        Parameters
-        ----------
-        renderer : `~matplotlib.backend_bases.RendererBase`
-            The renderer to draw with.
-        """
+    def draw(self, renderer, **kwargs):
+        """Draw the axes."""
         # Before we do any drawing, we need to remove any existing grid lines
         # drawn with contours, otherwise if we try and remove the contours
         # part way through drawing, we end up with the issue mentioned in
@@ -706,27 +529,13 @@ class WCSAxes(Axes):
         # We need to make sure that that frame path is up to date
         self.coords.frame._update_patch_path()
 
-        super().draw(renderer)
+        super().draw(renderer, **kwargs)
 
         self._drawn = True
 
     # Matplotlib internally sometimes calls set_xlabel(label=...).
     def set_xlabel(self, xlabel=None, labelpad=1, loc=None, **kwargs):
-        """Set x-label.
-
-        Parameters
-        ----------
-        xlabel : str
-            The label text.
-        labelpad : float, optional
-            The minimum distance between the label and the axis, in points.
-        loc : str, optional
-            Not supported by WCSAxes and ignored.
-        **kwargs
-            Additional keyword arguments are passed to
-            `~astropy.visualization.wcsaxes.CoordinateHelper.set_axislabel`.
-        """
-        self._update_tick_and_label_positions()
+        """Set x-label."""
         if xlabel is None:
             xlabel = kwargs.pop("label", None)
             if xlabel is None:
@@ -735,28 +544,14 @@ class WCSAxes(Axes):
                 )
         for coord in self.coords:
             if (
-                "b" in coord._axislabels.get_visible_axes()
-                or "h" in coord._axislabels.get_visible_axes()
+                "b" in coord.axislabels.get_visible_axes()
+                or "h" in coord.axislabels.get_visible_axes()
             ):
                 coord.set_axislabel(xlabel, minpad=labelpad, **kwargs)
                 break
 
     def set_ylabel(self, ylabel=None, labelpad=1, loc=None, **kwargs):
-        """Set y-label.
-
-        Parameters
-        ----------
-        ylabel : str
-            The label text.
-        labelpad : float, optional
-            The minimum distance between the label and the axis, in points.
-        loc : str, optional
-            Not supported by WCSAxes and ignored.
-        **kwargs
-            Additional keyword arguments are passed to
-            `~astropy.visualization.wcsaxes.CoordinateHelper.set_axislabel`.
-        """
-        self._update_tick_and_label_positions()
+        """Set y-label."""
         if ylabel is None:
             ylabel = kwargs.pop("label", None)
             if ylabel is None:
@@ -769,30 +564,28 @@ class WCSAxes(Axes):
 
         for coord in self.coords:
             if (
-                "l" in coord._axislabels.get_visible_axes()
-                or "c" in coord._axislabels.get_visible_axes()
+                "l" in coord.axislabels.get_visible_axes()
+                or "c" in coord.axislabels.get_visible_axes()
             ):
                 coord.set_axislabel(ylabel, minpad=labelpad, **kwargs)
                 break
 
     def get_xlabel(self):
-        self._update_tick_and_label_positions()
         for coord in self.coords:
             if (
-                "b" in coord._axislabels.get_visible_axes()
-                or "h" in coord._axislabels.get_visible_axes()
+                "b" in coord.axislabels.get_visible_axes()
+                or "h" in coord.axislabels.get_visible_axes()
             ):
                 return coord.get_axislabel()
 
     def get_ylabel(self):
-        self._update_tick_and_label_positions()
         if self.frame_class is RectangularFrame1D:
             return super().get_ylabel()
 
         for coord in self.coords:
             if (
-                "l" in coord._axislabels.get_visible_axes()
-                or "c" in coord._axislabels.get_visible_axes()
+                "l" in coord.axislabels.get_visible_axes()
+                or "c" in coord.axislabels.get_visible_axes()
             ):
                 return coord.get_axislabel()
 
@@ -817,11 +610,9 @@ class WCSAxes(Axes):
         # Here we can't use get_transform because that deals with
         # pixel-to-pixel transformations when passing a WCS object.
         if isinstance(frame, WCS):
-            transform, wcs_coord_meta = transform_coord_meta_from_wcs(
+            transform, coord_meta = transform_coord_meta_from_wcs(
                 frame, self.frame_class
             )
-            if coord_meta is None:
-                coord_meta = wcs_coord_meta
         else:
             transform = self._get_transform_no_transdata(frame)
 
@@ -837,22 +628,11 @@ class WCSAxes(Axes):
 
         self._all_coords.append(coords)
 
-        # Common settings for overlay: place overlay labels on the
-        # opposite side from the main axes labels. For rectangular frames
-        # this means 't' (top) and 'r' (right). For non-rectangular
-        # frames (e.g., EllipticalFrame), 't' and 'r' are not valid spine
-        # names so we leave the tick label positions empty (no tick labels
-        # shown by default for overlays on non-rectangular frames).
-        if issubclass(self.frame_class, RectangularFrame):
-            coords[0].set_axislabel_position("t")
-            coords[1].set_axislabel_position("r")
-            coords[0].set_ticklabel_position("t")
-            coords[1].set_ticklabel_position("r")
-        else:
-            coords[0].set_axislabel_position("")
-            coords[1].set_axislabel_position("")
-            coords[0].set_ticklabel_position("")
-            coords[1].set_ticklabel_position("")
+        # Common settings for overlay
+        coords[0].set_axislabel_position("t")
+        coords[1].set_axislabel_position("r")
+        coords[0].set_ticklabel_position("t")
+        coords[1].set_ticklabel_position("r")
 
         self.overlay_coords = coords
 
@@ -862,7 +642,7 @@ class WCSAxes(Axes):
         """
         Return a transform from the specified frame to display coordinates.
 
-        This includes the transData transformation
+        This does not include the transData transformation
 
         Parameters
         ----------
@@ -884,41 +664,17 @@ class WCSAxes(Axes):
                   allows users to plot in pixel/data coordinates (essentially
                   an identity transform) and ``world`` (the default
                   world-to-pixel transformation used to instantiate the
-                  ``WCSAxes`` instance). For ``'world'``, the values are
-                  assumed to be in the world units of the WCS.
+                  ``WCSAxes`` instance).
                 * ``'fk5'`` or ``'galactic'``: return a transformation from
-                  the specified frame to the pixel/data coordinates. In this
-                  case, the values are assumed to be in degrees.
+                  the specified frame to the pixel/data coordinates.
                 * :class:`~astropy.coordinates.BaseCoordinateFrame` instance.
-                  In this case, the values are assumed to be in degrees.
-
-        Notes
-        -----
-        Coordinates given as `~astropy.units.Quantity` objects to plotting
-        methods such as :meth:`~astropy.visualization.wcsaxes.WCSAxes.plot`
-        and :meth:`~astropy.visualization.wcsaxes.WCSAxes.scatter` together
-        with the transform returned by this method are converted to the units
-        given above, apart from when ``frame`` is a
-        :class:`~matplotlib.transforms.Transform`, for which the units are not
-        known.
         """
-        transform = self._get_transform_no_transdata(frame).inverted() + self.transData
-        transform._wcsaxes_input_units = get_frame_input_units(self, frame)
-        return transform
+        return self._get_transform_no_transdata(frame).inverted() + self.transData
 
     def _get_transform_no_transdata(self, frame):
         """
         Return a transform from data to the specified frame.
-
-        Parameters
-        ----------
-        frame : :class:`~astropy.wcs.WCS`, :class:`~matplotlib.transforms.Transform`, or str
-            The frame to transform to, as for
-            `~astropy.visualization.wcsaxes.WCSAxes.get_transform`.
         """
-        # If the frames that are accepted here or the units of the values that
-        # the transforms expect change, get_frame_input_units in
-        # _quantity_helpers.py has to be updated to match.
         if isinstance(frame, (BaseLowLevelWCS, BaseHighLevelWCS)):
             if isinstance(frame, BaseHighLevelWCS):
                 frame = frame.low_level_wcs
@@ -928,11 +684,7 @@ class WCSAxes(Axes):
             )
             transform_world2pixel = transform.inverted()
 
-            if (
-                self._transform_pixel2world.frame_out == transform_world2pixel.frame_in
-                and self._transform_pixel2world.units_out
-                == transform_world2pixel.units_in
-            ):
+            if self._transform_pixel2world.frame_out == transform_world2pixel.frame_in:
                 return self._transform_pixel2world + transform_world2pixel
 
             else:
@@ -940,9 +692,7 @@ class WCSAxes(Axes):
                     self._transform_pixel2world
                     + CoordinateTransform(
                         self._transform_pixel2world.frame_out,
-                        self._transform_pixel2world.units_out,
                         transform_world2pixel.frame_in,
-                        transform_world2pixel.units_in,
                     )
                     + transform_world2pixel
                 )
@@ -959,14 +709,10 @@ class WCSAxes(Axes):
 
             else:
                 coordinate_transform = CoordinateTransform(
-                    self._transform_pixel2world.frame_out,
-                    self._transform_pixel2world.units_out,
-                    frame,
-                    ["deg", "deg"],
+                    self._transform_pixel2world.frame_out, frame
                 )
 
-                # The frame and the units both have to match, the world units are not necessarily in degrees.
-                if coordinate_transform.same_frames and coordinate_transform.same_units:
+                if coordinate_transform.same_frames:
                     return self._transform_pixel2world
                 else:
                     return self._transform_pixel2world + coordinate_transform
@@ -979,18 +725,18 @@ class WCSAxes(Axes):
         if not self.get_visible():
             return
 
-        # Do a draw to populate the self._bboxes list, disabling any actual
-        # drawing commands since some renderers used for layout (e.g. the PGF
-        # measurement renderer) cannot accept them.
-        with getattr(renderer, "_draw_disabled", nullcontext)():
-            self.draw_wcsaxes(renderer)
+        # Do a draw to populate the self._bboxes list
+        self.draw_wcsaxes(renderer)
         bb = [b for b in self._bboxes if b and (b.width != 0 or b.height != 0)]
         bb.append(super().get_tightbbox(renderer, *args, **kwargs))
 
-        return Bbox.union(bb)
+        if bb:
+            _bbox = Bbox.union(bb)
+            return _bbox
+        else:
+            return self.get_window_extent(renderer)
 
-    @deprecated_renamed_argument("b", "visible", since="8.1")
-    def grid(self, visible=None, axis="both", *, which="major", **kwargs):
+    def grid(self, b=None, axis="both", *, which="major", **kwargs):
         """
         Plot gridlines for both coordinates.
 
@@ -1001,15 +747,12 @@ class WCSAxes(Axes):
 
         Parameters
         ----------
-        visible : bool
+        b : bool
             Whether to show the gridlines.
         axis : 'both', 'x', 'y'
             Which axis to turn the gridlines on/off for.
         which : str
             Currently only ``'major'`` is supported.
-        **kwargs
-            Standard matplotlib appearance keyword arguments (color, alpha,
-            etc.) to use for the grid lines.
         """
         if not hasattr(self, "coords"):
             return
@@ -1020,11 +763,11 @@ class WCSAxes(Axes):
             )
 
         if axis == "both":
-            self.coords.grid(draw_grid=visible, **kwargs)
+            self.coords.grid(draw_grid=b, **kwargs)
         elif axis == "x":
-            self.coords[0].grid(draw_grid=visible, **kwargs)
+            self.coords[0].grid(draw_grid=b, **kwargs)
         elif axis == "y":
-            self.coords[1].grid(draw_grid=visible, **kwargs)
+            self.coords[1].grid(draw_grid=b, **kwargs)
         else:
             raise ValueError("axis should be one of x/y/both")
 
@@ -1108,10 +851,8 @@ class WCSAxes(Axes):
         elif axis in ("x", "y") and self.frame_class is RectangularFrame:
             spine = "b" if axis == "x" else "l"
 
-            self._update_tick_and_label_positions()
-
             for coord in self.coords:
-                if spine in coord._axislabels.get_visible_axes():
+                if spine in coord.axislabels.get_visible_axes():
                     coord.tick_params(**kwargs)
 
 
@@ -1124,3 +865,5 @@ class WCSAxesSubplot(subplot_class_factory(WCSAxes)):
     """
     A subclass class for WCSAxes.
     """
+
+    pass

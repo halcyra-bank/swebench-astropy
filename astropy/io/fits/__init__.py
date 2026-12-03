@@ -27,8 +27,8 @@ class Conf(_config.ConfigNamespace):
     enable_record_valued_keyword_cards = _config.ConfigItem(
         True,
         "If True, enable support for record-valued keywords as described by "
-        "the draft FITS WCS distortion paper. Otherwise they are treated as "
-        "normal keywords.",
+        "FITS WCS distortion paper. Otherwise they are treated as normal "
+        "keywords.",
         aliases=["astropy.io.fits.enabled_record_valued_keyword_cards"],
     )
     extension_name_case_sensitive = _config.ConfigItem(
@@ -78,7 +78,6 @@ from .convenience import *
 from .diff import *
 from .fitsrec import FITS_rec, FITS_record
 from .hdu import *
-from .hdu.compressed import CompImageSection
 from .hdu.groups import GroupData
 from .hdu.hdulist import fitsopen as open
 from .hdu.image import Section

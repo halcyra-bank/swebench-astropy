@@ -2,12 +2,12 @@
 # the mix-in class on its own (since it's not functional without being used as
 # a mix-in)
 
-import re
 import warnings
+from itertools import product
 
 import numpy as np
 import pytest
-from numpy.testing import assert_allclose, assert_array_equal, assert_equal
+from numpy.testing import assert_allclose, assert_equal
 from packaging.version import Version
 
 from astropy import units as u
@@ -19,21 +19,19 @@ from astropy.coordinates import (
     Galactic,
     SkyCoord,
     SpectralCoord,
-    StokesCoord,
 )
-from astropy.io import fits
 from astropy.io.fits import Header
 from astropy.io.fits.verify import VerifyWarning
 from astropy.tests.helper import assert_quantity_allclose
 from astropy.time import Time
-from astropy.units import Quantity, UnitsWarning
+from astropy.units import Quantity
+from astropy.units.core import UnitsWarning
 from astropy.utils import iers
 from astropy.utils.data import get_pkg_data_filename
-from astropy.utils.exceptions import AstropyDeprecationWarning, AstropyUserWarning
-from astropy.utils.masked import Masked
-from astropy.wcs.wcs import WCS, WCSLIB_VERSION, FITSFixedWarning, NoConvergence, Sip
+from astropy.utils.exceptions import AstropyUserWarning
+from astropy.wcs._wcs import __version__ as wcsver
+from astropy.wcs.wcs import WCS, FITSFixedWarning, NoConvergence, Sip
 from astropy.wcs.wcsapi.fitswcs import VELOCITY_FRAMES, custom_ctype_to_ucd_mapping
-from astropy.wcs.wcsapi.tests.helpers import assert_celestial_component
 
 ###############################################################################
 # The following example is the simplest WCS with default values
@@ -139,15 +137,15 @@ def test_simple_celestial():
 
     assert_equal(wcs.axis_correlation_matrix, True)
 
-    components = wcs.world_axis_object_components
-    assert len(components) == 2
-    assert_celestial_component(components[0], 0)
-    assert_celestial_component(components[1], 1)
+    assert wcs.world_axis_object_components == [
+        ("celestial", 0, "spherical.lon.degree"),
+        ("celestial", 1, "spherical.lat.degree"),
+    ]
 
     assert wcs.world_axis_object_classes["celestial"][0] is SkyCoord
     assert wcs.world_axis_object_classes["celestial"][1] == ()
     assert isinstance(wcs.world_axis_object_classes["celestial"][2]["frame"], ICRS)
-    assert wcs.world_axis_object_classes["celestial"][2]["unit"] == (u.deg, u.deg)
+    assert wcs.world_axis_object_classes["celestial"][2]["unit"] is u.deg
 
     assert_allclose(wcs.pixel_to_world_values(29, 39), (10, 20))
     assert_allclose(wcs.array_index_to_world_values(39, 29), (10, 20))
@@ -261,16 +259,23 @@ def test_spectral_cube():
         [[True, False, True], [False, True, False], [True, False, True]],
     )
 
-    components = wcs.world_axis_object_components
-    assert len(components) == 3
-    assert_celestial_component(components[0], 1)
-    assert components[1][:2] == ("spectral", 0)
-    assert_celestial_component(components[2], 0)
+    assert len(wcs.world_axis_object_components) == 3
+    assert wcs.world_axis_object_components[0] == (
+        "celestial",
+        1,
+        "spherical.lat.degree",
+    )
+    assert wcs.world_axis_object_components[1][:2] == ("spectral", 0)
+    assert wcs.world_axis_object_components[2] == (
+        "celestial",
+        0,
+        "spherical.lon.degree",
+    )
 
     assert wcs.world_axis_object_classes["celestial"][0] is SkyCoord
     assert wcs.world_axis_object_classes["celestial"][1] == ()
     assert isinstance(wcs.world_axis_object_classes["celestial"][2]["frame"], Galactic)
-    assert wcs.world_axis_object_classes["celestial"][2]["unit"] == (u.deg, u.deg)
+    assert wcs.world_axis_object_classes["celestial"][2]["unit"] is u.deg
 
     assert wcs.world_axis_object_classes["spectral"][0] is Quantity
     assert wcs.world_axis_object_classes["spectral"][1] == ()
@@ -303,24 +308,28 @@ def test_spectral_cube():
     coord = SkyCoord(25, 10, unit="deg", frame="galactic")
     spec = 20 * u.Hz
 
-    x, y, z = wcs.world_to_pixel(coord, spec)
+    with pytest.warns(AstropyUserWarning, match="No observer defined on WCS"):
+        x, y, z = wcs.world_to_pixel(coord, spec)
     assert_allclose(x, 29.0)
     assert_allclose(y, 39.0)
     assert_allclose(z, 44.0)
 
     # Order of world coordinates shouldn't matter
-    x, y, z = wcs.world_to_pixel(spec, coord)
+    with pytest.warns(AstropyUserWarning, match="No observer defined on WCS"):
+        x, y, z = wcs.world_to_pixel(spec, coord)
     assert_allclose(x, 29.0)
     assert_allclose(y, 39.0)
     assert_allclose(z, 44.0)
 
-    i, j, k = wcs.world_to_array_index(coord, spec)
+    with pytest.warns(AstropyUserWarning, match="No observer defined on WCS"):
+        i, j, k = wcs.world_to_array_index(coord, spec)
     assert_equal(i, 44)
     assert_equal(j, 39)
     assert_equal(k, 29)
 
     # Order of world coordinates shouldn't matter
-    i, j, k = wcs.world_to_array_index(spec, coord)
+    with pytest.warns(AstropyUserWarning, match="No observer defined on WCS"):
+        i, j, k = wcs.world_to_array_index(spec, coord)
     assert_equal(i, 44)
     assert_equal(j, 39)
     assert_equal(k, 29)
@@ -370,16 +379,23 @@ def test_spectral_cube_nonaligned():
     # again here because in the past this failed when non-aligned axes were
     # present, so this serves as a regression test.
 
-    components = wcs.world_axis_object_components
-    assert len(components) == 3
-    assert_celestial_component(components[0], 1)
-    assert components[1][:2] == ("spectral", 0)
-    assert_celestial_component(components[2], 0)
+    assert len(wcs.world_axis_object_components) == 3
+    assert wcs.world_axis_object_components[0] == (
+        "celestial",
+        1,
+        "spherical.lat.degree",
+    )
+    assert wcs.world_axis_object_components[1][:2] == ("spectral", 0)
+    assert wcs.world_axis_object_components[2] == (
+        "celestial",
+        0,
+        "spherical.lon.degree",
+    )
 
     assert wcs.world_axis_object_classes["celestial"][0] is SkyCoord
     assert wcs.world_axis_object_classes["celestial"][1] == ()
     assert isinstance(wcs.world_axis_object_classes["celestial"][2]["frame"], Galactic)
-    assert wcs.world_axis_object_classes["celestial"][2]["unit"] == (u.deg, u.deg)
+    assert wcs.world_axis_object_classes["celestial"][2]["unit"] is u.deg
 
     assert wcs.world_axis_object_classes["spectral"][0] is Quantity
     assert wcs.world_axis_object_classes["spectral"][1] == ()
@@ -467,15 +483,15 @@ def test_time_cube():
     )
 
     components = wcs.world_axis_object_components
-    assert_celestial_component(components[0], 1)
-    assert_celestial_component(components[1], 0)
+    assert components[0] == ("celestial", 1, "spherical.lat.degree")
+    assert components[1] == ("celestial", 0, "spherical.lon.degree")
     assert components[2][:2] == ("time", 0)
     assert callable(components[2][2])
 
     assert wcs.world_axis_object_classes["celestial"][0] is SkyCoord
     assert wcs.world_axis_object_classes["celestial"][1] == ()
     assert isinstance(wcs.world_axis_object_classes["celestial"][2]["frame"], ICRS)
-    assert wcs.world_axis_object_classes["celestial"][2]["unit"] == (u.deg, u.deg)
+    assert wcs.world_axis_object_classes["celestial"][2]["unit"] is u.deg
 
     assert wcs.world_axis_object_classes["time"][0] is Time
     assert wcs.world_axis_object_classes["time"][1] == ()
@@ -566,7 +582,7 @@ OBSGEO-B= -70
 OBSGEO-H= 2530
 """
 
-if Version(WCSLIB_VERSION) >= Version("7.1"):
+if Version(wcsver) >= Version("7.1"):
     HEADER_TIME_1D += "DATEREF = '1995-10-12T14:24:00'\n"
 
 
@@ -789,15 +805,8 @@ def test_time_1d_unsupported_ctype(header_time_1d_no_obs):
     header_time_1d_no_obs["CTYPE1"] = "UT(WWV)"
 
     wcs = WCS(header_time_1d_no_obs)
-    with (
-        pytest.warns(
-            UserWarning,
-            match="Dropping unsupported sub-scale WWV from scale UT",
-        ),
-        pytest.warns(
-            UserWarning,
-            match="Missing or incomplete observer location information",
-        ),
+    with pytest.warns(
+        UserWarning, match="Dropping unsupported sub-scale WWV from scale UT"
     ):
         time = wcs.pixel_to_world(10)
 
@@ -888,15 +897,15 @@ def test_caching_components_and_classes():
 
     wcs = WCS_SIMPLE_CELESTIAL.deepcopy()
 
-    components = wcs.world_axis_object_components
-    assert len(components) == 2
-    assert_celestial_component(components[0], 0)
-    assert_celestial_component(components[1], 1)
+    assert wcs.world_axis_object_components == [
+        ("celestial", 0, "spherical.lon.degree"),
+        ("celestial", 1, "spherical.lat.degree"),
+    ]
 
     assert wcs.world_axis_object_classes["celestial"][0] is SkyCoord
     assert wcs.world_axis_object_classes["celestial"][1] == ()
     assert isinstance(wcs.world_axis_object_classes["celestial"][2]["frame"], ICRS)
-    assert wcs.world_axis_object_classes["celestial"][2]["unit"] == (u.deg, u.deg)
+    assert wcs.world_axis_object_classes["celestial"][2]["unit"] is u.deg
 
     wcs.wcs.radesys = "FK5"
 
@@ -909,30 +918,6 @@ def test_caching_components_and_classes():
     frame = wcs.world_axis_object_classes["celestial"][2]["frame"]
     assert isinstance(frame, FK5)
     assert frame.equinox.jyear == 2010.0
-
-
-@pytest.mark.parametrize("unit", ["arcsec", "mas"])
-def test_world_to_pixel_preserves_non_degree_celestial_units(unit):
-    header = Header()
-    header["NAXIS"] = 2
-    header["NAXIS1"] = 100
-    header["NAXIS2"] = 100
-    header["CTYPE1"] = "RA---TAN"
-    header["CTYPE2"] = "DEC--TAN"
-    header["CUNIT1"] = unit
-    header["CUNIT2"] = unit
-    header["CRPIX1"] = 1
-    header["CRPIX2"] = 1
-    header["CRVAL1"] = 0
-    header["CRVAL2"] = 0
-    header["CDELT1"] = 1
-    header["CDELT2"] = 1
-
-    wcs = WCS(header, preserve_units=True)
-    sky = wcs.pixel_to_world(0, 56)
-
-    assert wcs.world_axis_units == [unit, unit]
-    assert_allclose(wcs.world_to_pixel(sky), (0, 56), atol=1e-14)
 
 
 def test_sub_wcsapi_attributes():
@@ -1005,6 +990,23 @@ def test_sub_wcsapi_attributes():
     ]
     assert wcs_sub4.world_axis_units == ["deg", "deg"]
     assert wcs_sub4.world_axis_names == ["", ""]
+
+
+HEADER_POLARIZED = """
+CTYPE1  = 'HPLT-TAN'
+CTYPE2  = 'HPLN-TAN'
+CTYPE3  = 'STOKES'
+"""
+
+
+@pytest.fixture
+def header_polarized():
+    return Header.fromstring(HEADER_POLARIZED, sep="\n")
+
+
+def test_phys_type_polarization(header_polarized):
+    w = WCS(header_polarized)
+    assert w.world_axis_physical_types[2] == "phys.polarization.stokes"
 
 
 ###############################################################################
@@ -1093,8 +1095,10 @@ def test_spectralcoord_frame(header_spectral_frames):
             assert_quantity_allclose(sc.quantity, sc_check.quantity)
 
 
-@pytest.mark.parametrize("ctype3", ["ZOPT", "BETA", "VELO", "VRAD", "VOPT"])
-@pytest.mark.parametrize("observer", [False, True])
+@pytest.mark.parametrize(
+    ("ctype3", "observer"),
+    product(["ZOPT", "BETA", "VELO", "VRAD", "VOPT"], [False, True]),
+)
 def test_different_ctypes(header_spectral_frames, ctype3, observer):
     header = header_spectral_frames.copy()
     header["CTYPE3"] = ctype3
@@ -1106,7 +1110,7 @@ def test_different_ctypes(header_spectral_frames, ctype3, observer):
     else:
         header["CUNIT3"] = ""
 
-    header["RESTWAV"] = 0.21106114
+    header["RESTWAV"] = 1.420405752e09
     header["MJD-OBS"] = 55197
 
     if observer:
@@ -1123,7 +1127,12 @@ def test_different_ctypes(header_spectral_frames, ctype3, observer):
 
     assert isinstance(spectralcoord, SpectralCoord)
 
-    pix = wcs.world_to_pixel(skycoord, spectralcoord)
+    if observer:
+        pix = wcs.world_to_pixel(skycoord, spectralcoord)
+    else:
+        with pytest.warns(AstropyUserWarning, match="No observer defined on WCS"):
+            pix = wcs.world_to_pixel(skycoord, spectralcoord)
+
     assert_allclose(pix, [0, 0, 31], rtol=1e-6, atol=1e-9)
 
 
@@ -1151,13 +1160,7 @@ def test_non_convergence_warning():
 
     # at last check that world_to_pixel_values raises a warning but returns
     # the same 'low accuray' result
-    with pytest.warns(
-        UserWarning,
-        match=(
-            r"^'WCS.all_world2pix' failed to converge to the requested accuracy\.\n"
-            r"After 20 iterations, the solution is diverging at least for one input point\.$"
-        ),
-    ):
+    with pytest.warns(UserWarning):
         assert_allclose(wcs.world_to_pixel_values(test_pos_x, test_pos_y), expected)
 
 
@@ -1178,8 +1181,10 @@ def header_spectral_1d():
     return Header.fromstring(HEADER_SPECTRAL_1D, sep="\n")
 
 
-@pytest.mark.parametrize("ctype1", ["ZOPT", "BETA", "VELO", "VRAD", "VOPT"])
-@pytest.mark.parametrize("observer", [False, True])
+@pytest.mark.parametrize(
+    ("ctype1", "observer"),
+    product(["ZOPT", "BETA", "VELO", "VRAD", "VOPT"], [False, True]),
+)
 def test_spectral_1d(header_spectral_1d, ctype1, observer):
     # This is a regression test for issues that happened with 1-d WCS
     # where the target is not defined but observer is.
@@ -1194,7 +1199,7 @@ def test_spectral_1d(header_spectral_1d, ctype1, observer):
     else:
         header["CUNIT1"] = ""
 
-    header["RESTWAV"] = 0.21106114
+    header["RESTWAV"] = 1.420405752e09
     header["MJD-OBS"] = 55197
 
     if observer:
@@ -1216,14 +1221,11 @@ def test_spectral_1d(header_spectral_1d, ctype1, observer):
     assert (spectralcoord.observer is not None) is observer
 
     if observer:
-        # WCS has observer, SpectralCoord has observer but no target,
-        # so we still warn that the target is missing.
-        with pytest.warns(
-            AstropyUserWarning, match="No target defined on SpectralCoord"
-        ):
-            pix = wcs.world_to_pixel(spectralcoord)
+        expected_message = "No target defined on SpectralCoord"
     else:
-        # Neither WCS nor SpectralCoord has an observer, so no warning.
+        expected_message = "No observer defined on WCS"
+
+    with pytest.warns(AstropyUserWarning, match=expected_message):
         pix = wcs.world_to_pixel(spectralcoord)
 
     assert_allclose(pix, [31], rtol=1e-6)
@@ -1240,12 +1242,11 @@ def test_spectral_1d(header_spectral_1d, ctype1, observer):
         )
 
     if observer:
-        with pytest.warns(
-            AstropyUserWarning, match="No observer defined on SpectralCoord"
-        ):
-            pix2 = wcs.world_to_pixel(spectralcoord_no_obs)
+        expected_message = "No observer defined on SpectralCoord"
     else:
-        # Neither WCS nor SpectralCoord has an observer, so no warning.
+        expected_message = "No observer defined on WCS"
+
+    with pytest.warns(AstropyUserWarning, match=expected_message):
         pix2 = wcs.world_to_pixel(spectralcoord_no_obs)
     assert_allclose(pix2, [31], rtol=1e-6)
 
@@ -1347,434 +1348,3 @@ def test_spectral_with_time_kw(header_spectral_with_time):
     # Check fall back to scale='utc'
     del hdr["TIMESYS"]
     check_wcs(hdr)
-
-
-def test_fits_tab_time_and_units():
-    """
-    This test is a regression test for https://github.com/astropy/astropy/issues/12095
-
-    It checks the following:
-      - If a spatial WCS isn't converted to units of deg by wcslib it still works.
-      - If TIMESYS is upper case we parse it correctly
-      - If a TIME CTYPE key has an algorithm code (in this case -TAB) it still works.
-
-    The file used here was generated by gWCS and then edited to add the TIMESYS key.
-    """
-    with (
-        fits.open(get_pkg_data_filename("data/example_4d_tab.fits")) as hdul,
-        pytest.warns(FITSFixedWarning),
-    ):
-        w = WCS(header=hdul[0].header, fobj=hdul)
-
-    with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", message=r".*dubious year \(Note \d\)")
-        world = w.pixel_to_world(0, 0, 0, 0)
-
-    assert isinstance(world[0], SkyCoord)
-    assert world[0].data.lat.unit is u.arcsec
-    assert world[0].data.lon.unit is u.arcsec
-    assert u.allclose(world[0].l, 0.06475506 * u.deg)
-    assert u.allclose(world[0].b, -0.02430561 * u.deg)
-    assert isinstance(world[1], SpectralCoord)
-    assert u.allclose(world[1], 24.96 * u.Hz)
-    assert isinstance(world[2], Time)
-    assert world[2].scale == "utc"
-    assert u.allclose(world[2].mjd, 0.00032986111111110716)
-
-
-################################################################################
-# Tests with Stokes
-################################################################################
-
-
-HEADER_POLARIZED = """
-CTYPE1  = 'HPLT-TAN'
-CTYPE2  = 'HPLN-TAN'
-CTYPE3  = 'STOKES'
-"""
-
-
-@pytest.fixture
-def header_polarized():
-    return Header.fromstring(HEADER_POLARIZED, sep="\n")
-
-
-@pytest.fixture
-def wcs_polarized(header_polarized):
-    return WCS(header_polarized)
-
-
-def test_phys_type_polarization(wcs_polarized):
-    w = wcs_polarized
-    assert w.world_axis_physical_types[2] == "phys.polarization.stokes"
-
-
-def test_pixel_to_world_stokes(wcs_polarized):
-    w = wcs_polarized
-    world = w.pixel_to_world(0, 0, 0)
-    assert world[2] == 1
-    assert isinstance(world[2], StokesCoord)
-    assert_equal(world[2].symbol, "I")
-
-    world = w.pixel_to_world(0, 0, [0, 1, 2, 3])
-    assert isinstance(world[2], StokesCoord)
-    assert_array_equal(world[2], [1, 2, 3, 4])
-    assert_array_equal(world[2].symbol, ["I", "Q", "U", "V"])
-
-
-@pytest.mark.parametrize("direction", ("world_to_pixel", "pixel_to_world"))
-def test_out_of_bounds(direction):
-    # Make sure that we correctly deal with any out-of-bound values in the
-    # low-level API.
-
-    wcs = WCS(naxis=2)
-    wcs.wcs.crpix = (1, 1)
-    wcs.wcs.set()
-
-    func = (
-        wcs.world_to_pixel_values
-        if direction == "world_to_pixel"
-        else wcs.pixel_to_world_values
-    )
-
-    xp = np.arange(5) + 1
-    yp = np.arange(5) + 1
-
-    # Before setting bounds
-
-    # Python Scalars
-    xw, yw = func(1, 1)
-    assert_array_equal(xw, 1)
-    assert_array_equal(yw, 1)
-
-    # Numpy Scalars
-    xw, yw = func(xp[0], yp[0])
-    assert_array_equal(xw, 1)
-    assert_array_equal(yw, 1)
-
-    # Arrays
-    xw, yw = func(xp, yp)
-    assert_array_equal(xw, [1, 2, 3, 4, 5])
-    assert_array_equal(yw, [1, 2, 3, 4, 5])
-
-    # Mixed
-    xw, yw = func(xp[0], yp)
-    assert_array_equal(xw, 1)
-    assert_array_equal(yw, [1, 2, 3, 4, 5])
-
-    # Setting bounds on one dimension
-
-    wcs.pixel_bounds = [(-0.5, 3.5), None]
-
-    # Python Scalars
-
-    xw, yw = func(1, 1)
-    assert_array_equal(xw, 1)
-    assert_array_equal(yw, 1)
-
-    xw, yw = func(5, 5)
-    assert_array_equal(xw, np.nan)
-    assert_array_equal(yw, 5)
-
-    # Numpy Scalars
-
-    xw, yw = func(xp[0], yp[0])
-    assert_array_equal(xw, 1)
-    assert_array_equal(yw, 1)
-
-    xw, yw = func(xp[-1], yp[-1])
-    assert_array_equal(xw, np.nan)
-    assert_array_equal(yw, 5)
-
-    # Arrays
-    xw, yw = func(xp, yp)
-    assert_array_equal(xw, [1, 2, 3, np.nan, np.nan])
-    assert_array_equal(yw, [1, 2, 3, 4, 5])
-
-    # Mixed
-    xw, yw = func(xp[-1], yp)
-    assert_array_equal(xw, np.nan)
-    assert_array_equal(yw, [1, 2, 3, 4, 5])
-
-    # Setting bounds on both dimensions
-
-    wcs.pixel_bounds = [(-0.5, 3.5), (2.5, 5.5)]
-
-    # Python Scalars
-
-    xw, yw = func(1, 1)
-    assert_array_equal(xw, 1)
-    assert_array_equal(yw, np.nan)
-
-    xw, yw = func(5, 5)
-    assert_array_equal(xw, np.nan)
-    assert_array_equal(yw, 5)
-
-    # Numpy Scalars
-
-    xw, yw = func(xp[0], yp[0])
-    assert_array_equal(xw, 1)
-    assert_array_equal(yw, np.nan)
-
-    xw, yw = func(xp[-1], yp[-1])
-    assert_array_equal(xw, np.nan)
-    assert_array_equal(yw, 5)
-
-    # Arrays
-    xw, yw = func(xp, yp)
-    assert_array_equal(xw, [1, 2, 3, np.nan, np.nan])
-    assert_array_equal(yw, [np.nan, np.nan, 3, 4, 5])
-
-    # Mixed
-    xw, yw = func(xp[-1], yp)
-    assert_array_equal(xw, np.nan)
-    assert_array_equal(yw, [np.nan, np.nan, 3, 4, 5])
-
-
-def test_restfrq_restwav():
-    # Regression test for a bug that caused an incorrect rest
-    # frequency/wavelength to be used. This happened for example when using
-    # VOPT but with only restfrq defined.
-
-    wcs = WCS(
-        header={
-            "CRVAL1": 100,
-            "CTYPE1": "VOPT",
-            "CDELT1": 1.0,
-            "CUNIT1": "m/s",
-            "CRPIX1": 1,
-            "RESTFRQ": 1e9,
-        }
-    )
-
-    scoord1 = wcs.pixel_to_world(5)
-
-    assert scoord1.doppler_convention == "optical"
-    assert_quantity_allclose(scoord1.doppler_rest, (1 * u.GHz).to(u.m, u.spectral()))
-
-    wcs = WCS(
-        header={
-            "CRVAL1": 100,
-            "CTYPE1": "VRAD",
-            "CDELT1": 1.0,
-            "CUNIT1": "m/s",
-            "CRPIX1": 1,
-            "RESTWAV": 1e-6,
-        }
-    )
-
-    scoord2 = wcs.pixel_to_world(5)
-
-    assert scoord2.doppler_convention == "radio"
-    assert_quantity_allclose(scoord2.doppler_rest, (1 * u.um).to(u.Hz, u.spectral()))
-
-    wcs = WCS(
-        header={
-            "CRVAL1": 100,
-            "CTYPE1": "VRAD",
-            "CDELT1": 1.0,
-            "CUNIT1": "m/s",
-            "CRPIX1": 1,
-            "RESTWAV": 1,
-            "RESTFRQ": 295000000.0,
-        }
-    )
-
-    # Once we switch from a deprecation warning to an exception, convert the
-    # following to pytest.raises
-    with pytest.warns(
-        AstropyDeprecationWarning,
-        match=re.escape(
-            "restfrq=295000000.0 Hz and restwav=1.0 m=299792458.0 Hz are not consistent to rtol=1e-4"
-        ),
-    ):
-        scoord3 = wcs.pixel_to_world(5)
-
-
-def test_array_index_conversions_arrays_1d():
-    # Regression test for a bug that caused world_to_array_index to return lists
-    # instead of Numpy arrays - 1D version
-    # Also ensures that pixels are plain arrays if the array is not Masked.
-
-    wcs = WCS(naxis=1)
-    wcs.wcs.ctype = ("FREQ",)
-
-    coord = SpectralCoord([10, 12], unit="Hz")
-
-    i = wcs.world_to_array_index(coord)
-    assert isinstance(i, np.ndarray)
-
-    x = wcs.world_to_pixel(coord)
-    assert isinstance(x, np.ndarray) and not isinstance(x, Masked)
-
-
-def test_array_index_conversions_arrays_2d():
-    # Regression test for a bug that caused world_to_array_index to return lists
-    # instead of Numpy arrays - 2D versions
-
-    wcs = WCS(naxis=2)
-    wcs.wcs.ctype = "RA---TAN", "DEC--TAN"
-
-    coord = SkyCoord([10, 12], [20, 22], unit="deg", frame="icrs")
-
-    i, j = wcs.world_to_array_index(coord)
-    assert isinstance(i, np.ndarray)
-    assert isinstance(j, np.ndarray)
-
-    x, y = wcs.world_to_pixel(coord)
-    assert isinstance(x, np.ndarray)
-    assert isinstance(y, np.ndarray)
-
-    # Also check that pixels are plain arrays if the array is not Masked.
-    assert not isinstance(x, Masked) and not isinstance(y, Masked)
-    # But will be masked once mask has been set on any item.
-    coord[0] = np.ma.masked
-    x, y = wcs.world_to_pixel(coord)
-    assert isinstance(x, Masked) and isinstance(y, Masked)
-    assert_array_equal(x.mask, coord.mask)
-    assert_array_equal(y.mask, coord.mask)
-    # Even if the mask is later unset.
-    coord[:] = np.ma.nomask
-    x, y = wcs.world_to_pixel(coord)
-    assert isinstance(x, Masked) and isinstance(y, Masked)
-    assert not x.mask.any() and not y.mask.any()
-
-
-def test_array_index_conversions_scalars_1d():
-    # And check that things works properly for scalars (1D)
-
-    wcs = WCS(naxis=1)
-    wcs.wcs.ctype = ("FREQ",)
-
-    coord = SpectralCoord(10, unit="Hz")
-
-    i = wcs.world_to_array_index(coord)
-    assert isinstance(i, np.ndarray) and i.ndim == 0
-
-    x = wcs.world_to_pixel(coord)
-    assert isinstance(x, np.ndarray) and x.ndim == 0
-
-
-def test_array_index_conversions_scalars_2d():
-    # And check that things works properly for scalars (2D)
-
-    wcs = WCS(naxis=2)
-    wcs.wcs.ctype = "RA---TAN", "DEC--TAN"
-
-    scoord = SkyCoord(10, 20, unit="deg", frame="icrs")
-
-    i, j = wcs.world_to_array_index(scoord)
-    assert isinstance(i, np.ndarray) and i.ndim == 0
-    assert isinstance(j, np.ndarray) and j.ndim == 0
-
-    x, y = wcs.world_to_pixel(scoord)
-    assert isinstance(x, np.ndarray) and x.ndim == 0
-    assert isinstance(y, np.ndarray) and y.ndim == 0
-
-
-class TestMaskedData:
-    wcs = WCS_SIMPLE_CELESTIAL
-
-    def test_pixel_to_world(self):
-        mask = [False, True]
-        x = Masked([4.907, -75.09299637], mask=mask)
-        y = Masked([73.8485, 223.84849637], mask=mask)
-        world = self.wcs.pixel_to_world(x, y)
-        assert_array_equal(world.mask, mask)
-
-    def test_world_to_pixel(self):
-        coord = SkyCoord(
-            l=Masked([0, 1] * u.deg, mask=[False, True]),
-            b=Masked([0, 1] * u.deg, mask=[False, True]),
-            frame="galactic",
-        )
-        x, y = self.wcs.world_to_pixel(coord)
-        assert_array_equal(x.mask, coord.mask)
-        assert_array_equal(y.mask, coord.mask)
-
-
-def test_components_and_classes_cache():
-    # Regression test for the components and classes cache never hitting
-    # when the equinox was undefined, because the NaN it contributed to the
-    # cache key compares unequal to itself
-    wcs = WCS(naxis=2)
-    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
-    wcs.wcs.set()
-    assert wcs.world_axis_object_components is wcs.world_axis_object_components
-
-
-def test_components_and_classes_cache_obsgeo():
-    # Regression test for the components and classes cache not being
-    # invalidated when the observer location changes
-    wcs = WCS(naxis=1)
-    wcs.wcs.ctype = ["FREQ"]
-    wcs.wcs.cunit = ["Hz"]
-    wcs.wcs.specsys = "TOPOCENT"
-    wcs.wcs.mjdobs = 54746.0
-    wcs.wcs.set()
-
-    assert wcs.pixel_to_world(0).observer is None
-
-    wcs.wcs.obsgeo[:3] = [3828764.0, 442449.0, 5064921.0]
-    observer = wcs.pixel_to_world(0).observer
-    assert_allclose(
-        observer.cartesian.xyz.to_value(u.m), [3828764.0, 442449.0, 5064921.0]
-    )
-
-    wcs.wcs.obsgeo[:3] = [-2353621.22, -4641341.47, 3677052.32]
-    observer = wcs.pixel_to_world(0).observer
-    assert_allclose(
-        observer.cartesian.xyz.to_value(u.m), [-2353621.22, -4641341.47, 3677052.32]
-    )
-
-
-@pytest.mark.parametrize("specsys", (None, "TOPOCENT"))
-def test_obsgeo_without_observation_time(specsys):
-    """
-    Regression test: WCS with OBSGEO-X/Y/Z defined but no MJD-OBS or MJD-AVG
-    (both default to NaN) must not crash when accessing world_axis_object_classes
-    or performing pixel_to_world conversions.
-
-    Previously, the code fell through to ``Time(np.nan, format="mjd")`` which
-    raised ``ValueError: Input values for mjd class must be finite doubles``.
-    The fix sets observer=None when no finite time is available.
-    """
-    hdr = fits.Header()
-    hdr["NAXIS"] = 1
-    hdr["CTYPE1"] = "FREQ"
-    hdr["CUNIT1"] = "Hz"
-    hdr["CRPIX1"] = 1
-    hdr["CRVAL1"] = 1.4e9
-    hdr["CDELT1"] = 1e6
-    # Observatory position defined — but no MJD-OBS / MJD-AVG
-    hdr["OBSGEO-X"] = 3828764.0
-    hdr["OBSGEO-Y"] = 442449.0
-    hdr["OBSGEO-Z"] = 5064921.0
-
-    if specsys is not None:
-        hdr["SPECSYS"] = specsys
-
-    with pytest.warns(FITSFixedWarning):
-        w = WCS(hdr)
-
-    # Confirm both time keywords are indeed NaN (the default wcslib value)
-    assert np.isnan(w.wcs.mjdobs)
-    assert np.isnan(w.wcs.mjdavg)
-
-    # world_axis_object_classes must not raise
-    with pytest.warns(UserWarning, match=r"OBSGEO is set but no observation time"):
-        classes = w.world_axis_object_classes
-    assert "spectral" in classes
-
-    # pixel_to_world must also work end-to-end
-    result = w.pixel_to_world(0)
-    assert result is not None
-
-    # Check that setting mjdobs invalidates the cache
-    w.wcs.mjdobs = 54746.0
-
-    if specsys is None:
-        with pytest.warns(UserWarning, match=r"OBSGEO is set but SPECSYS is not set"):
-            w.world_axis_object_classes
-    else:
-        w.world_axis_object_classes

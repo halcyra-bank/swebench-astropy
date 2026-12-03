@@ -6,7 +6,7 @@ FITS WCS keywords.
 Note that the default value of ``relax`` is `True` for reading (to
 accept all non standard keywords), and `False` for writing (to write
 out only standard keywords), in accordance with `Postel's prescription
-<https://en.wikipedia.org/wiki/Robustness_principle>`_:
+<http://catb.org/jargon/html/P/Postels-Prescription.html>`_:
 
     “Be liberal in what you accept, and conservative in what you send.”
 
@@ -27,7 +27,7 @@ either `True`, `False` or an `int`.
   the same way as non-WCS keywords in the header, i.e. by simply
   ignoring them.
 
-- If an `int`, it is a bit field to provide fine-grained control over
+- If an `int`, is is a bit field to provide fine-grained control over
   what non-standard WCS keywords to accept.  The flag bits are subject
   to change in future and should be set by using the constants
   beginning with ``WCSHDR_`` in the `astropy.wcs` module.
@@ -107,8 +107,8 @@ The flag bits are:
 - ``WCSHDR_PV0i_0ma``: Accept ``PV0i_0ja`` (wcspih()).
 - ``WCSHDR_PS0i_0ma``: Accept ``PS0i_0ja`` (wcspih()).
 
-        Allow the numerical index to have a leading zero in
-        doubly-parameterized keywords, for example, ``PC01_01``.  WCS Paper I
+        Allow the numerical index to have a leading zero in doubly-
+        parameterized keywords, for example, ``PC01_01``.  WCS Paper I
         (Sects 2.1.2 & 2.1.4) explicitly disallows leading zeroes.
         The FITS 3.0 standard document (Sect. 4.1.2.1) states that the
         index in singly-parameterized keywords (e.g. ``CTYPEia``) "shall
@@ -149,8 +149,8 @@ The flag bits are:
   where the primary and standard alternate forms together with the
   image-header equivalent are shown rightwards of the colon.
 
-  The long form of these keywords could be described as
-  quasi-standard.  ``TPCn_ka``, ``iPVn_ma``, and ``TPVn_ma`` appeared by
+  The long form of these keywords could be described as quasi-
+  standard.  ``TPCn_ka``, ``iPVn_ma``, and ``TPVn_ma`` appeared by
   mistake in the examples in WCS Paper II and subsequently these and
   also ``TCDn_ka``, ``iPSn_ma`` and ``TPSn_ma`` were legitimized by
   the errata to the WCS papers.
@@ -318,7 +318,7 @@ has a *relax* argument which may be either `True`, `False` or an
 - If `False` (default), write all extensions that are considered to be
   safe and recommended, equivalent to ``WCSHDO_safe`` (described below).
 
-- If an `int`, it is a bit field to provide fine-grained control over
+- If an `int`, is is a bit field to provide fine-grained control over
   what non-standard WCS keywords to accept.  The flag bits are subject
   to change in future and should be set by using the constants
   beginning with ``WCSHDO_`` in the `astropy.wcs` module.

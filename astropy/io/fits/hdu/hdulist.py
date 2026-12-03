@@ -7,7 +7,6 @@ import re
 import shutil
 import sys
 import warnings
-from textwrap import indent
 
 import numpy as np
 
@@ -24,15 +23,19 @@ from astropy.io.fits.util import (
     isfile,
 )
 from astropy.io.fits.verify import VerifyError, VerifyWarning, _ErrList, _Verify
+from astropy.utils import indent
 
 # NOTE: Python can be built without bz2.
+from astropy.utils.compat.optional_deps import HAS_BZ2
 from astropy.utils.exceptions import AstropyUserWarning
 
+from . import compressed
 from .base import ExtensionHDU, _BaseHDU, _NonstandardHDU, _ValidHDU
-from .compressed.compressed import CompImageHDU
 from .groups import GroupsHDU
 from .image import ImageHDU, PrimaryHDU
-from .table import BinTableHDU
+
+if HAS_BZ2:
+    import bz2
 
 __all__ = ["HDUList", "fitsopen"]
 
@@ -51,7 +54,6 @@ def fitsopen(
     *,
     use_fsspec=None,
     fsspec_kwargs=None,
-    decompress_in_memory=False,
     **kwargs,
 ):
     """Factory function to open a FITS file and return an `HDUList` object.
@@ -144,14 +146,6 @@ def fitsopen(
         are returned, but this does not respect memory mapping and loads the
         whole column in memory when accessed. Default is `False`.
 
-    logical_as_bytes : bool, optional
-        Whether to return raw bytes for logical columns, otherwise boolean
-        values are returned. When `True`, columns with format ``L`` are
-        returned as single-byte string arrays (dtype ``|S1``) whose elements
-        are ``b'T'`` for True, ``b'F'`` for False, and ``b'\x00'`` for
-        undefined (NULL). This allows distinguishing between False and NULL
-        values in logical columns. Default is `False`.
-
     ignore_blank : bool, optional
         If `True`, the BLANK keyword is ignored if present.
         Default is `False`.
@@ -190,14 +184,6 @@ def fitsopen(
 
         .. versionadded:: 5.2
 
-    decompress_in_memory : bool, optional
-        By default files are decompressed progressively depending on what data
-        is needed.  This is good for memory usage, avoiding decompression of
-        the whole file, but it can be slow. With decompress_in_memory=True it
-        is possible to decompress instead the whole file in memory.
-
-        .. versionadded:: 6.0
-
     Returns
     -------
     hdulist : `HDUList`
@@ -234,7 +220,6 @@ def fitsopen(
         ignore_missing_simple,
         use_fsspec=use_fsspec,
         fsspec_kwargs=fsspec_kwargs,
-        decompress_in_memory=decompress_in_memory,
         **kwargs,
     )
 
@@ -273,7 +258,7 @@ class HDUList(list, _Verify):
         self._in_read_next_hdu = False
 
         # If we have read all the HDUs from the file or not
-        # This assumes that all HDUs have been written when we first opened the
+        # The assumes that all HDUs have been written when we first opened the
         # file; we do not currently support loading additional HDUs from a file
         # while it is being streamed to.  In the future that might be supported
         # but for now this is only used for the purpose of lazy-loading of
@@ -455,7 +440,7 @@ class HDUList(list, _Verify):
 
         self._try_while_unread_hdus(super().__delitem__, key)
 
-        if key == end_index or (key == -1 and not self._resize):
+        if key == end_index or key == -1 and not self._resize:
             self._truncate = True
         else:
             self._truncate = False
@@ -739,10 +724,6 @@ class HDUList(list, _Verify):
         if not isinstance(hdu, _BaseHDU):
             raise ValueError("HDUList can only append an HDU.")
 
-        # store BZERO and BSCALE if present
-        bzero = hdu.header.get("BZERO")
-        bscale = hdu.header.get("BSCALE")
-
         if len(self) > 0:
             if isinstance(hdu, GroupsHDU):
                 raise ValueError("Can't append a GroupsHDU to a non-empty HDUList")
@@ -752,11 +733,7 @@ class HDUList(list, _Verify):
                 # so create an Extension HDU from the input Primary HDU.
                 # TODO: This isn't necessarily sufficient to copy the HDU;
                 # _header_offset and friends need to be copied too.
-                hdu = ImageHDU(
-                    hdu.data,
-                    hdu.header,
-                    do_not_scale_image_data=hdu._do_not_scale_image_data,
-                )
+                hdu = ImageHDU(hdu.data, hdu.header)
         else:
             if not isinstance(hdu, (PrimaryHDU, _NonstandardHDU)):
                 # You passed in an Extension HDU but we need a Primary
@@ -764,24 +741,13 @@ class HDUList(list, _Verify):
                 # If you provided an ImageHDU then we can convert it to
                 # a primary HDU and use that.
                 if isinstance(hdu, ImageHDU):
-                    hdu = PrimaryHDU(
-                        hdu.data,
-                        hdu.header,
-                        do_not_scale_image_data=hdu._do_not_scale_image_data,
-                    )
+                    hdu = PrimaryHDU(hdu.data, hdu.header)
                 else:
                     # You didn't provide an ImageHDU so we create a
                     # simple Primary HDU and append that first before
                     # we append the new Extension HDU.
                     phdu = PrimaryHDU()
                     super().append(phdu)
-
-        # Add back BZERO and BSCALE if relevant
-        if getattr(hdu, "_do_not_scale_image_data", False):
-            if bzero is not None:
-                hdu.header["BZERO"] = bzero
-            if bscale is not None:
-                hdu.header["BSCALE"] = bscale
 
         super().append(hdu)
         hdu._new = True
@@ -840,8 +806,9 @@ class HDUList(list, _Verify):
 
         if not isinstance(_key, str):
             raise KeyError(
-                f"{type(self).__name__} indices must be integers, extension "
-                f"names as strings, or (extname, version) tuples; got {_key}"
+                "{} indices must be integers, extension names as strings, "
+                "or (extname, version) tuples; got {}"
+                "".format(self.__class__.__name__, _key)
             )
 
         _key = (_key.strip()).upper()
@@ -923,7 +890,7 @@ class HDUList(list, _Verify):
         if save_backup and self._file.mode in ("append", "update"):
             filename = self._file.name
             if os.path.exists(filename):
-                # The file doesn't actually exist anymore for some reason
+                # The the file doesn't actually exist anymore for some reason
                 # then there's no point in trying to make a backup
                 backup = filename + ".bak"
                 idx = 1
@@ -952,7 +919,7 @@ class HDUList(list, _Verify):
 
                 # only append HDU's which are "new"
                 if hdu._new:
-                    hdu._prewriteto()
+                    hdu._prewriteto(checksum=hdu._output_checksum)
                     with _free_space_check(self):
                         hdu._writeto(self._file)
                         if verbose:
@@ -1021,13 +988,6 @@ class HDUList(list, _Verify):
         checksum : bool
             When `True` adds both ``DATASUM`` and ``CHECKSUM`` cards
             to the headers of all HDU's written to the file.
-
-        Notes
-        -----
-        gzip, zip, bzip2 and lzma compression algorithms are natively supported.
-        Compression mode is determined from the filename extension
-        ('.gz', '.zip', '.bz2' or '.xz' respectively).  It is also possible to
-        pass a compressed file object, e.g. `gzip.GzipFile`.
         """
         if len(self) == 0:
             warnings.warn("There is nothing to write.", AstropyUserWarning)
@@ -1037,11 +997,6 @@ class HDUList(list, _Verify):
 
         # make sure the EXTEND keyword is there if there is extension
         self.update_extend()
-
-        if fileobj is sys.stdout:
-            # special case stdout for debugging convenience
-            # see https://github.com/astropy/astropy/issues/3427
-            fileobj = fileobj.buffer
 
         # make note of whether the input file object is already open, in which
         # case we should not close it after writing (that should be the job
@@ -1062,8 +1017,7 @@ class HDUList(list, _Verify):
         try:
             with _free_space_check(self, dirname=dirname):
                 for hdu in self:
-                    hdu._output_checksum = checksum
-                    hdu._prewriteto()
+                    hdu._prewriteto(checksum=checksum)
                     hdu._writeto(hdulist._file)
                     hdu._postwriteto()
         finally:
@@ -1179,7 +1133,6 @@ class HDUList(list, _Verify):
         *,
         use_fsspec=None,
         fsspec_kwargs=None,
-        decompress_in_memory=False,
         **kwargs,
     ):
         """
@@ -1197,7 +1150,6 @@ class HDUList(list, _Verify):
                     cache=cache,
                     use_fsspec=use_fsspec,
                     fsspec_kwargs=fsspec_kwargs,
-                    decompress_in_memory=decompress_in_memory,
                 )
             # The Astropy mode is determined by the _File initializer if the
             # supplied mode was None
@@ -1308,6 +1260,7 @@ class HDUList(list, _Verify):
         if self._read_all:
             return False
 
+        saved_compression_enabled = compressed.COMPRESSION_ENABLED
         fileobj, data, kwargs = self._file, self._data, self._open_kwargs
 
         if fileobj is not None and fileobj.closed:
@@ -1315,6 +1268,12 @@ class HDUList(list, _Verify):
 
         try:
             self._in_read_next_hdu = True
+
+            if (
+                "disable_image_compression" in kwargs
+                and kwargs["disable_image_compression"]
+            ):
+                compressed.COMPRESSION_ENABLED = False
 
             # read all HDUs
             try:
@@ -1351,17 +1310,6 @@ class HDUList(list, _Verify):
                     hdu = _BaseHDU.fromstring(data, **kwargs)
                     self._data = data[hdu._data_offset + hdu._data_size :]
 
-                if not kwargs.get("disable_image_compression", False):
-                    if isinstance(hdu, BinTableHDU) and CompImageHDU.match_header(
-                        hdu.header
-                    ):
-                        kwargs_comp = {
-                            key: val
-                            for key, val in kwargs.items()
-                            if key in ("scale_back", "uint", "do_not_scale_image_data")
-                        }
-                        hdu = CompImageHDU(bintable=hdu, **kwargs_comp)
-
                 super().append(hdu)
                 if len(self) == 1:
                     # Check for an extension HDU and update the EXTEND
@@ -1375,16 +1323,17 @@ class HDUList(list, _Verify):
             # corrupted HDU
             except (VerifyError, ValueError) as exc:
                 warnings.warn(
-                    f"Error validating header for HDU #{len(self)} (note: Astropy "
-                    f"uses zero-based indexing).\n{indent(str(exc), 4 * ' ')}\n"
+                    "Error validating header for HDU #{} (note: Astropy "
+                    "uses zero-based indexing).\n{}\n"
                     "There may be extra bytes after the last HDU or the "
-                    "file is corrupted.",
+                    "file is corrupted.".format(len(self), indent(str(exc))),
                     VerifyWarning,
                 )
                 del exc
                 self._read_all = True
                 return False
         finally:
+            compressed.COMPRESSION_ENABLED = saved_compression_enabled
             self._in_read_next_hdu = False
 
         return True
@@ -1431,7 +1380,7 @@ class HDUList(list, _Verify):
         # each element calls their own verify
         for idx, hdu in enumerate(self):
             if idx > 0 and (not isinstance(hdu, ExtensionHDU)):
-                err_text = f"HDUList's element {idx} is not an extension HDU."
+                err_text = f"HDUList's element {str(idx)} is not an extension HDU."
 
                 err = self.run_option(option, err_text=err_text, fixable=False)
                 errs.append(err)
@@ -1447,7 +1396,7 @@ class HDUList(list, _Verify):
         for hdu in self:
             # Need to all _prewriteto() for each HDU first to determine if
             # resizing will be necessary
-            hdu._prewriteto(inplace=True)
+            hdu._prewriteto(checksum=hdu._output_checksum, inplace=True)
 
         try:
             self._wasresized()
@@ -1484,6 +1433,12 @@ class HDUList(list, _Verify):
             # original file, and rename the tmp file to the original file.
             if self._file.compression == "gzip":
                 new_file = gzip.GzipFile(name, mode="ab+")
+            elif self._file.compression == "bzip2":
+                if not HAS_BZ2:
+                    raise ModuleNotFoundError(
+                        "This Python installation does not provide the bz2 module."
+                    )
+                new_file = bz2.BZ2File(name, mode="w")
             else:
                 new_file = name
 
@@ -1535,21 +1490,19 @@ class HDUList(list, _Verify):
                 # On Windows, all the original data mmaps were closed above.
                 # However, it's possible that the user still has references to
                 # the old data which would no longer work (possibly even cause
-                # a segfault if they try to access it). Here warn if that may
-                # be the case.
+                # a segfault if they try to access it).  This replaces the
+                # buffers used by the original arrays with the buffers of mmap
+                # arrays created from the new file.  This seems to work, but
+                # it's a flaming hack and carries no guarantees that it won't
+                # lead to odd behavior in practice.  Better to just not keep
+                # references to data from files that had to be resized upon
+                # flushing (on Windows--again, this is no problem on Linux).
                 for idx, mmap, arr in mmaps:
-                    if mmap is None or sys.getrefcount(arr) <= 2:
-                        continue
-                    # 2 is the minimum number of references to this object
-                    # counting `arr` and a reference as an argument to getrefcount(),
-                    # see  https://docs.python.org/3/library/sys.html#sys.getrefcount
-                    warnings.warn(
-                        "Memory map object was closed but appears to still "
-                        "be referenced. Further access will result in undefined "
-                        "behavior (possibly including segmentation faults).",
-                        category=UserWarning,
-                        stacklevel=2,
-                    )
+                    if mmap is not None:
+                        # https://github.com/numpy/numpy/issues/8628
+                        with warnings.catch_warnings():
+                            warnings.simplefilter("ignore", category=DeprecationWarning)
+                            arr.data = self[idx].data.data
                 del mmaps  # Just to be sure
 
         else:
@@ -1591,13 +1544,6 @@ class HDUList(list, _Verify):
         if not self._resize:
             # determine if any of the HDU is resized
             for hdu in self:
-                # for CompImageHDU, we need to handle things a little differently
-                # because the HDU matching the header/data on disk is hdu._bintable
-                if isinstance(hdu, CompImageHDU):
-                    hdu = hdu._bintable
-                    if hdu is None:
-                        continue
-
                 # Header:
                 nbytes = len(str(hdu._header))
                 if nbytes != (hdu._data_offset - hdu._header_offset):

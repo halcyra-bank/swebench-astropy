@@ -4,63 +4,22 @@
 import concurrent.futures
 import dataclasses
 import warnings
-from collections.abc import Callable
-from typing import NamedTuple
+from collections import namedtuple
 
 import numpy as np
 import pytest
 from erfa import ufunc as erfa_ufunc
-from numpy._core import umath as np_umath
 from numpy.testing import assert_allclose, assert_array_equal
 
 from astropy import units as u
 from astropy.units import quantity_helper as qh
 from astropy.units.quantity_helper.converters import UfuncHelpers
-from astropy.units.quantity_helper.scipy_special import _has_scipy_array_api
-from astropy.utils.compat.numpycompat import NUMPY_LT_2_3, NUMPY_LT_2_6
+from astropy.units.quantity_helper.helpers import helper_sqrt
 from astropy.utils.compat.optional_deps import HAS_SCIPY
 
-
-class testcase(NamedTuple):
-    """A test case for a ufunc."""
-
-    f: Callable
-    """The ufunc to test."""
-
-    q_in: tuple[u.Quantity]
-    """The input quantities."""
-
-    q_out: tuple[u.Quantity]
-    """The expected output quantities."""
-
-
-class testexc(NamedTuple):
-    """A test case for a ufunc that should raise an exception."""
-
-    f: Callable
-    """The ufunc to test."""
-
-    q_in: tuple[u.Quantity]
-    """The input quantities."""
-
-    exc: type
-    """The expected exception type."""
-
-    msg: str | None
-    """The expected exception message."""
-
-
-class testwarn(NamedTuple):
-    """A test case for a ufunc that should raise a warning."""
-
-    f: Callable
-    """The ufunc to test."""
-
-    q_in: tuple[u.Quantity]
-    """The input quantities."""
-
-    wfilter: str
-    """The expected warning filter."""
+testcase = namedtuple("testcase", ["f", "q_in", "q_out"])
+testexc = namedtuple("testexc", ["f", "q_in", "exc", "msg"])
+testwarn = namedtuple("testwarn", ["f", "q_in", "wfilter"])
 
 
 @pytest.mark.skip
@@ -90,51 +49,32 @@ def test_testwarn(tw):
 
 
 class TestUfuncHelpers:
+    # Note that this test should work even if scipy is present, since
+    # the scipy.special ufuncs are only loaded on demand.
+    # The test passes independently of whether erfa is already loaded
+    # (which will be the case for a full test, since coordinates uses it).
     def test_coverage(self):
         """Test that we cover all ufunc's"""
+
         all_np_ufuncs = {
-            ufunc for ufunc in np_umath.__dict__.values() if isinstance(ufunc, np.ufunc)
+            ufunc
+            for ufunc in np.core.umath.__dict__.values()
+            if isinstance(ufunc, np.ufunc)
         }
 
         all_q_ufuncs = qh.UNSUPPORTED_UFUNCS | set(qh.UFUNC_HELPERS.keys())
         # Check that every numpy ufunc is covered.
         assert all_np_ufuncs - all_q_ufuncs == set()
-        # Check all ufuncs we cover come from numpy, erfa, or scipy.
-        # (Since coverage for erfa and scipy are incomplete, we do not check
+        # Check that all ufuncs we cover come from numpy or erfa.
+        # (Since coverage for erfa is incomplete, we do not check
         # this the other way).
         all_erfa_ufuncs = {
             ufunc
             for ufunc in erfa_ufunc.__dict__.values()
             if isinstance(ufunc, np.ufunc)
         }
-        if HAS_SCIPY:
-            from astropy.units.quantity_helper.scipy_special import (
-                get_scipy_special_helpers,
-            )
+        assert all_q_ufuncs - all_np_ufuncs - all_erfa_ufuncs == set()
 
-            if _has_scipy_array_api():
-                import scipy.special._ufuncs as sps
-            else:
-                import scipy.special as sps
-
-            all_sps_ufuncs = {
-                ufunc for ufunc in sps.__dict__.values() if isinstance(ufunc, np.ufunc)
-            }
-            # Include the scipy helpers even if they have not been loaded yet,
-            # so that the result does not depend on which tests ran before.
-            all_q_ufuncs |= set(get_scipy_special_helpers())
-        else:
-            all_sps_ufuncs = set()
-
-        assert all_q_ufuncs - all_np_ufuncs - all_erfa_ufuncs - all_sps_ufuncs == set()
-
-    @pytest.mark.skipif(
-        HAS_SCIPY,
-        reason=(
-            "UFUNC_HELPERS.modules might be in a different state "
-            "(by design) if scipy.special already registered"
-        ),
-    )
     def test_scipy_registered(self):
         # Should be registered as existing even if scipy is not available.
         assert "scipy.special" in qh.UFUNC_HELPERS.modules
@@ -155,11 +95,11 @@ class TestUfuncHelpers:
             return np.sqrt(*args, **kwargs)
 
         def register():
-            return {dummy_ufunc: qh.UFUNC_HELPERS[np.sqrt]}
+            return {dummy_ufunc: helper_sqrt}
 
         workers = 8
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
-            for _ in range(10000):
+            for p in range(10000):
                 helpers = UfuncHelpers()
                 helpers.register_module(
                     "astropy.units.tests.test_quantity_ufuncs",
@@ -171,7 +111,7 @@ class TestUfuncHelpers:
                     for i in range(workers)
                 ]
                 values = [future.result() for future in futures]
-                assert values == [qh.UFUNC_HELPERS[np.sqrt]] * workers
+                assert values == [helper_sqrt] * workers
 
 
 class TestQuantityTrigonometricFuncs:
@@ -334,27 +274,6 @@ class TestQuantityTrigonometricFuncs:
     def test_testwarns(self, tw):
         return test_testwarn(tw)
 
-    def test_sin_with_quantity_out(self):
-        # Test for a useful error message - see gh-16873.
-        # Non-quantity input should be treated as dimensionless and thus cannot
-        # be converted to radians.
-        out = u.Quantity(0)
-        with pytest.raises(
-            AttributeError,
-            match=(
-                "'NoneType' object has no attribute '_get_converter'"
-                ".*\n.*treated as dimensionless"
-            ),
-        ):
-            np.sin(0.5, out=out)
-
-        # Except if we have the right equivalency in place.
-        with u.add_enabled_equivalencies(u.dimensionless_angles()):
-            result = np.sin(0.5, out=out)
-
-        assert result is out
-        assert result == np.sin(0.5) * u.dimensionless_unscaled
-
 
 class TestQuantityMathFuncs:
     """
@@ -372,6 +291,10 @@ class TestQuantityMathFuncs:
             == np.arange(0, 6.0, 2.0) * u.m / u.s
         )
 
+    @pytest.mark.skipif(
+        not isinstance(getattr(np, "matmul", None), np.ufunc),
+        reason="np.matmul is not yet a gufunc",
+    )
     def test_matmul(self):
         q = np.arange(3.0) * u.m
         r = np.matmul(q, q)
@@ -391,35 +314,6 @@ class TestQuantityMathFuncs:
         ) / u.s  # fmt: skip
         r2 = np.matmul(q1, q2)
         assert np.all(r2 == np.matmul(q1.value, q2.value) * q1.unit * q2.unit)
-
-    def test_vecdot(self):
-        q1 = np.array([1j, 2j, 3j]) * u.m
-        q2 = np.array([4j, 5j, 6j]) / u.s
-        o = np.vecdot(q1, q2)
-        assert o == (32.0 + 0j) * u.m / u.s
-
-    @pytest.mark.skipif(
-        NUMPY_LT_2_3, reason="np.matvec and np.vecmat are new in NumPy 2.3"
-    )
-    def test_matvec(self):
-        vec = np.arange(3) << u.s
-        mat = (
-            np.array(
-                [
-                    [1.0, -1.0, 2.0],
-                    [0.0, 3.0, -1.0],
-                    [-1.0, -1.0, 1.0],
-                ]
-            )
-            << u.m
-        )
-        ref_matvec = (vec * mat).sum(-1)
-        res_matvec = np.matvec(mat, vec)
-        assert_array_equal(res_matvec, ref_matvec)
-
-        ref_vecmat = (vec * mat.T).sum(-1)
-        res_vecmat = np.vecmat(vec, mat)
-        assert_array_equal(res_vecmat, ref_vecmat)
 
     @pytest.mark.parametrize("function", (np.divide, np.true_divide))
     def test_divide_scalar(self, function):
@@ -527,17 +421,6 @@ class TestQuantityMathFuncs:
         )
         # regression check on #1696
         assert np.power(4.0 * u.m, 0.0) == 1.0 * u.dimensionless_unscaled
-
-    def test_power_scalar_filledarray(self):
-        result = np.power(4.0 * u.m, np.array([2.0, 2.0]))
-        assert np.all(result == 16.0 * u.m**2)
-
-    def test_power_scalar_strarray(self):
-        with pytest.raises(
-            expected_exception=ValueError,
-            match="could not convert string to float",
-        ):
-            np.power(4.0 * u.m, np.array(["foo"]))
 
     def test_power_array(self):
         assert np.all(
@@ -794,13 +677,6 @@ class TestInvariantUfuncs:
             np.hypot,
             np.maximum,
             np.minimum,
-            pytest.param(
-                "umath_minimummaximum",
-                marks=pytest.mark.skipif(
-                    NUMPY_LT_2_6,
-                    reason="minimummaximum is new in NumPy 2.6",
-                ),
-            ),
             np.nextafter,
             np.remainder,
             np.mod,
@@ -810,22 +686,10 @@ class TestInvariantUfuncs:
     def test_invariant_twoarg_array(self, ufunc):
         q_i1 = np.array([-3.3, 2.1, 10.2]) * u.kg / u.s
         q_i2 = np.array([10.0, -5.0, 1.0e6]) * u.g / u.us
-        if isinstance(ufunc, str):
-            if ufunc.startswith("umath_"):
-                ufunc = getattr(np_umath, ufunc.removeprefix("umath_"))
-            else:
-                raise NotImplementedError
-
-        result = ufunc(q_i1, q_i2)
-        ref = ufunc(q_i1.value, q_i2.to_value(q_i1.unit))
-        if not isinstance(result, tuple):
-            result = (result,)
-            ref = (ref,)
-
-        for q_o, r_o in zip(result, ref, strict=True):
-            assert isinstance(q_o, u.Quantity)
-            assert q_o.unit == q_i1.unit
-            assert_allclose(q_o.value, r_o)
+        q_o = ufunc(q_i1, q_i2)
+        assert isinstance(q_o, u.Quantity)
+        assert q_o.unit == q_i1.unit
+        assert_allclose(q_o.value, ufunc(q_i1.value, q_i2.to_value(q_i1.unit)))
 
     @pytest.mark.parametrize(
         ("ufunc", "arbitrary"),
@@ -1138,33 +1002,10 @@ class TestInplaceUfuncs:
         a[:2] += q  # This used to fail
         assert_array_equal(a, np.array([0.125, 1.25, 2.0]))
 
-    def test_ndarray_inplace_op_with_dimensionless_quantity(self):
-        # Regression test for #18866 - multiplying a bare array inplace with
-        # a dimensionless Quantity required the unit to be u.dimensionless_unscaled.
-        # Mere equality was not good enough.
-        arr = np.ones((1,))
-        arr *= 1 / np.cos(0 * u.deg)
-        assert arr[0] == 1
 
-
-class TestWhere:
-    """Test the where argument in ufuncs."""
-
-    def test_where(self):
-        q = np.arange(4.0) << u.m
-        out = np.zeros(4) << u.m
-        result = np.add(q, 1 * u.km, out=out, where=[True, True, True, False])
-        assert result is out
-        assert_array_equal(result, [1000.0, 1001.0, 1002.0, 0.0] << u.m)
-
-    def test_exception_with_where_quantity(self):
-        a = np.ones(2)
-        where = np.ones(2, bool) << u.m
-        with pytest.raises(TypeError, match="all returned NotImplemented"):
-            np.add(a, a, out=a, where=where)
-
-
-@pytest.mark.skipif(not hasattr(np_umath, "clip"), reason="no clip ufunc available")
+@pytest.mark.skipif(
+    not hasattr(np.core.umath, "clip"), reason="no clip ufunc available"
+)
 class TestClip:
     """Test the clip ufunc.
 
@@ -1173,7 +1014,7 @@ class TestClip:
     """
 
     def setup_method(self):
-        self.clip = np_umath.clip
+        self.clip = np.core.umath.clip
 
     def test_clip_simple(self):
         q = np.arange(-1.0, 10.0) * u.m
@@ -1249,35 +1090,6 @@ class TestClip:
             self.clip(q, -1, 0.0)
         with pytest.raises(u.UnitsError):
             self.clip(q, 0.0, 1.0)
-
-
-@pytest.mark.skipif(NUMPY_LT_2_6, reason="no _unwrap ufunc available")
-class TestUnwrap:
-    """Test the np._core.umath._unwrap ufunc.
-
-    In numpy, this is hidden behind `~numpy.unwrap`, a function that inserts
-    dimensionless defaults for discont and period that are a bit strange to
-    deal with (unless one wanted an implicitly ``u.dimensionless_angles()``.
-    So, we continue to override the function, which means that in practice
-    this ufunc is never called with Quantity.  But we support it for
-    completeness.
-
-    """
-
-    @classmethod
-    def setup_class(cls):
-        cls.unwrap = np_umath._unwrap
-
-    def test_unwrap_simple(self):
-        a = [10.0, 90.0, 440.0] * u.deg
-        discont = np.pi * u.rad
-        period = 1 * u.cycle
-        got = self.unwrap(a, discont, period)
-        assert got.unit == a.unit
-        exp_value = self.unwrap(
-            a.value, discont.to_value(a.unit), period.to_value(a.unit)
-        )
-        assert_array_equal(got.value, exp_value)
 
 
 class TestUfuncAt:
@@ -1498,12 +1310,14 @@ class DuckQuantity2(DuckQuantity1):
 @dataclasses.dataclass(eq=False)
 class DuckQuantity3(DuckQuantity2):
     def __array_ufunc__(self, function, method, *inputs, **kwargs):
+
         inputs = [inp.data if isinstance(inp, type(self)) else inp for inp in inputs]
 
-        out = kwargs.get("out")
+        out = kwargs.get("out", None)
 
         kwargs_copy = {}
-        for k, kwarg in kwargs.items():
+        for k in kwargs:
+            kwarg = kwargs[k]
             if isinstance(kwarg, type(self)):
                 kwargs_copy[k] = kwarg.data
             elif isinstance(kwarg, (list, tuple)):
@@ -1530,12 +1344,6 @@ class DuckQuantity3(DuckQuantity2):
         return NotImplemented
 
 
-class DuckQuantity4(DuckQuantity3):
-    @property
-    def unit(self):
-        return DuckQuantity1(1 * self.data.unit)
-
-
 class TestUfuncReturnsNotImplemented:
     @pytest.mark.parametrize("ufunc", (np.negative, np.abs))
     class TestUnaryUfuncs:
@@ -1548,12 +1356,7 @@ class TestUfuncReturnsNotImplemented:
                 ufunc(duck_quantity)
 
         @pytest.mark.parametrize(
-            "duck_quantity",
-            [
-                DuckQuantity3(1 * u.mm),
-                DuckQuantity3([1, 2] * u.mm),
-                DuckQuantity4(1 * u.mm),
-            ],
+            "duck_quantity", [DuckQuantity3(1 * u.mm), DuckQuantity3([1, 2] * u.mm)]
         )
         @pytest.mark.parametrize("out", [None, "empty"])
         def test_full(self, ufunc, duck_quantity, out):
@@ -1589,11 +1392,7 @@ class TestUfuncReturnsNotImplemented:
 
         @pytest.mark.parametrize(
             "duck_quantity",
-            [
-                DuckQuantity3(1 * u.mm),
-                DuckQuantity3([1, 2] * u.mm),
-                DuckQuantity4(1 * u.mm),
-            ],
+            [DuckQuantity3(1 * u.mm), DuckQuantity3([1, 2] * u.mm)],
         )
         @pytest.mark.parametrize("out", [None, "empty"])
         def test_full(self, ufunc, quantity, duck_quantity, out):
@@ -1627,16 +1426,13 @@ if HAS_SCIPY:
 
     def test_scipy_registration():
         """Check that scipy gets loaded upon first use."""
-        if _has_scipy_array_api():
-            erf_ufunc = sps._ufuncs.erf
-        else:
-            erf_ufunc = sps.erf
-
-        if erf_ufunc in qh.UFUNC_HELPERS:
-            # Generally, scipy will not be loaded here, but in a double run it might.
-            pytest.skip()
+        assert sps.erf not in qh.UFUNC_HELPERS
         sps.erf(1.0 * u.percent)
-        assert erf_ufunc in qh.UFUNC_HELPERS
+        assert sps.erf in qh.UFUNC_HELPERS
+        if isinstance(sps.erfinv, np.ufunc):
+            assert sps.erfinv in qh.UFUNC_HELPERS
+        else:
+            assert sps.erfinv not in qh.UFUNC_HELPERS
 
     class TestScipySpecialUfuncs:
         @pytest.mark.parametrize("function", erf_like_ufuncs)
@@ -1689,7 +1485,7 @@ if HAS_SCIPY:
 
         @pytest.mark.parametrize("function", jv_like_ufuncs)
         def test_jv_scalar(self, function):
-            q = function(200.0 * u.cm / (2.0 * u.m), 3.0 * u.km / (6000.0 * u.m))
+            q = function(2.0 * u.m / (2.0 * u.m), 3.0 * u.m / (6.0 * u.m))
             assert q.unit == u.dimensionless_unscaled
             assert q.value == function(1.0, 0.5)
 
@@ -1725,317 +1521,3 @@ if HAS_SCIPY:
                 ),
             ):
                 function(1.0 * u.kg, 3.0 * u.m / u.s)
-
-        @pytest.mark.parametrize("function", (sps.beta, sps.betaln))
-        def test_two_arg_dimensionless(self, function):
-            q_out = function(200.0 * u.cm / (2.0 * u.m), 3.0 * u.km / (6000.0 * u.m))
-            assert q_out.unit == u.dimensionless_unscaled
-            assert_allclose(q_out.value, function(1.0, 0.5))
-
-            with pytest.raises(u.UnitsError):
-                function(1.0 * u.kg, 3.0 * u.m / u.s)
-
-        @pytest.mark.parametrize("function", (sps.betainc,))
-        def test_three_arg_dimensionless(self, function):
-            q_out = function(
-                200.0 * u.cm / (2.0 * u.m),
-                3.0 * u.km / (6000.0 * u.m),
-                400.0 * u.mm / (0.8 * u.m),
-            )
-            assert q_out.unit == u.dimensionless_unscaled
-            assert_allclose(q_out.value, function(1.0, 0.5, 0.5))
-
-            with pytest.raises(u.UnitsError):
-                function(1.0 * u.kg, 0.5 * u.one, 0.5 * u.one)
-
-        @pytest.mark.parametrize("function", (sps.hyp2f1,))
-        def test_four_arg_dimensionless(self, function):
-            q_out = function(
-                200.0 * u.cm / (2.0 * u.m),
-                3.0 * u.km / (6000.0 * u.m),
-                400.0 * u.mm / (0.8 * u.m),
-                0.2 * u.dimensionless_unscaled,
-            )
-            assert q_out.unit == u.dimensionless_unscaled
-            assert_allclose(q_out.value, function(1.0, 0.5, 0.5, 0.2))
-
-            with pytest.raises(u.UnitsError):
-                function(1.0 * u.kg, 0.5 * u.one, 0.5 * u.one, 0.2 * u.one)
-
-        @pytest.mark.parametrize("function", (sps.fresnel,))
-        def test_one_arg_dimensionless_2out(self, function):
-            q_out = function(200.0 * u.cm / (2.0 * u.m))
-            assert isinstance(q_out, tuple)
-            assert len(q_out) == 2
-            assert q_out[0].unit == u.dimensionless_unscaled
-            assert q_out[1].unit == u.dimensionless_unscaled
-            v_out = function(1.0)
-            assert_allclose(q_out[0].value, v_out[0])
-            assert_allclose(q_out[1].value, v_out[1])
-
-            with pytest.raises(u.UnitsError):
-                function(1.0 * u.kg)
-
-        @pytest.mark.parametrize("function", (sps.airy,))
-        def test_one_arg_dimensionless_4out(self, function):
-            q_out = function(200.0 * u.cm / (2.0 * u.m))
-            assert isinstance(q_out, tuple)
-            assert len(q_out) == 4
-            for i in range(4):
-                assert q_out[i].unit == u.dimensionless_unscaled
-            v_out = function(1.0)
-            for i in range(4):
-                assert_allclose(q_out[i].value, v_out[i])
-
-            with pytest.raises(u.UnitsError):
-                function(1.0 * u.kg)
-
-        @pytest.mark.parametrize("function", (sps.pbdv,))
-        def test_two_arg_dimensionless_2out(self, function):
-            q_out = function(200.0 * u.cm / (2.0 * u.m), 3.0 * u.km / (6000.0 * u.m))
-            assert isinstance(q_out, tuple)
-            assert len(q_out) == 2
-            assert q_out[0].unit == u.dimensionless_unscaled
-            assert q_out[1].unit == u.dimensionless_unscaled
-            v_out = function(1.0, 0.5)
-            assert_allclose(q_out[0].value, v_out[0])
-            assert_allclose(q_out[1].value, v_out[1])
-
-            with pytest.raises(u.UnitsError):
-                function(1.0 * u.kg, 3.0 * u.m / u.s)
-
-        @pytest.mark.parametrize("function", (sps.ellipj,))
-        def test_two_arg_dimensionless_4out(self, function):
-            q_out = function(200.0 * u.cm / (2.0 * u.m), 3.0 * u.km / (6000.0 * u.m))
-            assert isinstance(q_out, tuple)
-            assert len(q_out) == 4
-            for i in range(4):
-                assert q_out[i].unit == u.dimensionless_unscaled
-            v_out = function(1.0, 0.5)
-            for i in range(4):
-                assert_allclose(q_out[i].value, v_out[i])
-
-            with pytest.raises(u.UnitsError):
-                function(1.0 * u.kg, 3.0 * u.m / u.s)
-
-        @pytest.mark.parametrize("function", (sps.mathieu_modcem1,))
-        def test_mathieu_mod_angle_input(self, function):
-            # mathieu_modcem1(m, q, x): m,q dimensionless, x is angle (degrees).
-            q_out = function(1.0 * u.one, 1.0 * u.one, 45.0 * u.deg)
-            assert isinstance(q_out, tuple)
-            assert len(q_out) == 2
-            assert q_out[0].unit == u.dimensionless_unscaled
-            v_out = function(1.0, 1.0, 45.0)
-            assert_allclose(q_out[0].value, v_out[0])
-
-            # Accept radians, convert to degrees internally.
-            q_rad = function(1.0 * u.one, 1.0 * u.one, (np.pi / 4) * u.rad)
-            assert_allclose(q_rad[0].value, v_out[0], rtol=1e-10)
-
-            with pytest.raises(u.UnitsError):
-                function(1.0 * u.one, 0.5 * u.one, 45.0 * u.kg)
-
-        @pytest.mark.parametrize("function", (sps.obl_ang1,))
-        def test_four_arg_dimensionless_2out(self, function):
-            q_out = function(
-                200.0 * u.cm / (2.0 * u.m),
-                3.0 * u.km / (6000.0 * u.m),
-                400.0 * u.mm / (0.8 * u.m),
-                0.2 * u.dimensionless_unscaled,
-            )
-            assert isinstance(q_out, tuple)
-            assert len(q_out) == 2
-            assert q_out[0].unit == u.dimensionless_unscaled
-            assert q_out[1].unit == u.dimensionless_unscaled
-
-            with pytest.raises(u.UnitsError):
-                function(1.0 * u.kg, 0.5 * u.one, 0.5 * u.one, 0.2 * u.one)
-
-        @pytest.mark.parametrize("function", (sps.obl_ang1_cv,))
-        def test_five_arg_dimensionless_2out(self, function):
-            q_out = function(
-                200.0 * u.cm / (2.0 * u.m),
-                3.0 * u.km / (6000.0 * u.m),
-                400.0 * u.mm / (0.8 * u.m),
-                0.2 * u.dimensionless_unscaled,
-                0.1 * u.dimensionless_unscaled,
-            )
-            assert isinstance(q_out, tuple)
-            assert len(q_out) == 2
-            assert q_out[0].unit == u.dimensionless_unscaled
-            assert q_out[1].unit == u.dimensionless_unscaled
-
-            with pytest.raises(u.UnitsError):
-                function(1.0 * u.kg, 0.5 * u.one, 0.5 * u.one, 0.2 * u.one, 0.1 * u.one)
-
-        # --- Angle-input function tests ---
-
-        def test_cosm1_angle_input(self):
-            # cosm1(x) = cos(x) - 1, x is an angle.
-            q_rad = sps.cosm1(np.pi * u.rad)
-            assert q_rad.unit == u.dimensionless_unscaled
-            assert_allclose(q_rad.value, sps.cosm1(np.pi))
-
-            # Accept degrees, convert to radians internally.
-            q_deg = sps.cosm1(180.0 * u.deg)
-            assert q_deg.unit == u.dimensionless_unscaled
-            assert_allclose(q_deg.value, sps.cosm1(np.pi), atol=1e-15)
-
-            # A dimensionless input is interpreted as an angle in radian if
-            # the dimensionless_angles equivalency is enabled.
-            with u.add_enabled_equivalencies(u.dimensionless_angles()):
-                q_plain = sps.cosm1(np.pi / 2.0 * u.one)
-            assert q_plain.unit == u.dimensionless_unscaled
-            assert_allclose(q_plain.value, sps.cosm1(np.pi / 2.0))
-
-            with pytest.raises(u.UnitsError):
-                sps.cosm1(np.pi / 2.0 * u.one)
-
-            with pytest.raises(u.UnitsError):
-                sps.cosm1(1.0 * u.kg)
-
-        def test_ellipeinc_angle_input(self):
-            # ellipeinc(phi, m): phi is angle, m is dimensionless.
-            phi = 0.5 * u.rad
-            m = 0.5 * u.dimensionless_unscaled
-            q_out = sps.ellipeinc(phi, m)
-            assert q_out.unit == u.dimensionless_unscaled
-            assert_allclose(q_out.value, sps.ellipeinc(0.5, 0.5))
-
-            # Accept degrees for phi.
-            q_deg = sps.ellipeinc(30.0 * u.deg, m)
-            expected = sps.ellipeinc(np.deg2rad(30.0), 0.5)
-            assert_allclose(q_deg.value, expected)
-
-            # A dimensionless phi is interpreted as radian under
-            # dimensionless_angles.
-            with u.add_enabled_equivalencies(u.dimensionless_angles()):
-                q_plain = sps.ellipeinc(0.5 * u.one, m)
-            assert q_plain.unit == u.dimensionless_unscaled
-            assert_allclose(q_plain.value, sps.ellipeinc(0.5, 0.5))
-
-            with pytest.raises(u.UnitsError):
-                sps.ellipeinc(1.0 * u.kg, 0.5 * u.one)
-
-        # mathieu_cem is deprecated in scipy 2.0 in favour of mathieu_ce.
-        @pytest.mark.filterwarnings(
-            "ignore:`scipy.special.mathieu_cem` is deprecated:DeprecationWarning"
-        )
-        def test_mathieu_cem_angle_input(self):
-            # mathieu_cem(m, q, x): m,q dimensionless, x is angle (degrees).
-            q_out = sps.mathieu_cem(1.0 * u.one, 0.5 * u.one, 45.0 * u.deg)
-            assert isinstance(q_out, tuple)
-            assert len(q_out) == 2
-            assert q_out[0].unit == u.dimensionless_unscaled
-            v_out = sps.mathieu_cem(1.0, 0.5, 45.0)
-            assert_allclose(q_out[0].value, v_out[0])
-
-            # Accept radians, convert to degrees internally.
-            q_rad = sps.mathieu_cem(1.0 * u.one, 0.5 * u.one, (np.pi / 4) * u.rad)
-            assert_allclose(q_rad[0].value, v_out[0], rtol=1e-10)
-
-            # A dimensionless x is interpreted as radian (not degrees!) if
-            # the dimensionless_angles equivalency is enabled.
-            with u.add_enabled_equivalencies(u.dimensionless_angles()):
-                q_plain = sps.mathieu_cem(1.0 * u.one, 0.5 * u.one, np.pi / 4.0)
-            assert_allclose(q_plain[0].value, v_out[0], rtol=1e-10)
-
-            with pytest.raises(u.UnitsError):
-                sps.mathieu_cem(1.0 * u.one, 0.5 * u.one, 45.0 * u.kg)
-
-        @pytest.mark.skipif(
-            not hasattr(sps, "mathieu_ce"), reason="mathieu_ce needs scipy>=2.0"
-        )
-        @pytest.mark.parametrize("name", ("mathieu_ce", "mathieu_se"))
-        def test_mathieu_ce_se_angle_input(self, name):
-            # mathieu_ce/se(m, q, x): m,q dimensionless, x is angle (radians).
-            function = getattr(sps, name)
-            q_out = function(1.0 * u.one, 0.5 * u.one, 0.5 * u.rad)
-            assert isinstance(q_out, tuple)
-            assert len(q_out) == 2
-            assert q_out[0].unit == u.dimensionless_unscaled
-            assert q_out[1].unit == u.dimensionless_unscaled
-            v_out = function(1.0, 0.5, 0.5)
-            assert_allclose(q_out[0].value, v_out[0])
-            assert_allclose(q_out[1].value, v_out[1])
-
-            # Accept degrees, convert to radians internally.
-            q_deg = function(1.0 * u.one, 0.5 * u.one, 45.0 * u.deg)
-            assert_allclose(q_deg[0].value, function(1.0, 0.5, np.pi / 4)[0])
-
-            # A dimensionless x is interpreted as radian if the
-            # dimensionless_angles equivalency is enabled.
-            with u.add_enabled_equivalencies(u.dimensionless_angles()):
-                q_plain = function(1.0 * u.one, 0.5 * u.one, 0.5 * u.one)
-            assert_allclose(q_plain[0].value, v_out[0])
-
-            with pytest.raises(u.UnitsError):
-                function(1.0 * u.one, 0.5 * u.one, 0.5 * u.kg)
-
-        # --- Arithmetic-like function tests ---
-
-        def test_agm_preserves_units(self):
-            # agm(a, b): arithmetic-geometric mean, preserves units.
-            q_out = sps.agm(1.0 * u.m, 2.0 * u.m)
-            assert q_out.unit == u.m
-            assert_allclose(q_out.value, sps.agm(1.0, 2.0))
-
-            # Compatible units should work (cm -> m conversion).
-            q_out2 = sps.agm(1.0 * u.m, 200.0 * u.cm)
-            assert q_out2.unit == u.m
-            assert_allclose(q_out2.value, sps.agm(1.0, 2.0))
-
-            # Incompatible units should fail.
-            with pytest.raises(u.UnitsError):
-                sps.agm(1.0 * u.m, 2.0 * u.s)
-
-        # --- Loss function tests ---
-
-        @pytest.mark.parametrize("function", (sps.huber, sps.pseudo_huber))
-        def test_loss_function_units(self, function):
-            # huber(delta, r) and pseudo_huber(delta, r): if delta and r share
-            # compatible units U, the output has unit U**2.
-            q_out = function(1.5 * u.km, 2.0 * u.km)
-            assert q_out.unit == u.km**2
-            assert_allclose(q_out.value, function(1.5, 2.0))
-
-            # Compatible units are converted to the first input's unit.
-            q_mixed = function(1500.0 * u.m, 2.0 * u.km)
-            assert q_mixed.unit == u.m**2
-            assert_allclose(q_mixed.value, function(1500.0, 2000.0))
-
-            # Dimensionless input gives a dimensionless result.
-            q_dimless = function(1.5 * u.dimensionless_unscaled, 2.0)
-            assert q_dimless.unit == u.dimensionless_unscaled
-            assert_allclose(q_dimless.value, function(1.5, 2.0))
-
-            with pytest.raises(u.UnitsError):
-                function(1.5 * u.km, 2.0 * u.s)
-
-        @pytest.mark.parametrize("function", (sps.round,))
-        def test_round(self, function):
-            q_out = function(2.5 * u.kg)
-            assert q_out.unit == u.kg
-            assert_allclose(q_out.value, function(2.5))
-
-
-class TestLinalg:
-    def test_matrix_rank(self):
-        q = np.eye(3) * u.m
-        rank = np.linalg.matrix_rank(q)
-        assert rank == 3
-        # Rank is an integer, typically np.int64,
-        # but size might vary across architectures
-        assert isinstance(rank, np.integer)
-        q2 = np.ones((3, 3)) * u.s
-        rank2 = np.linalg.matrix_rank(q2)
-        assert rank2 == 1
-
-    @pytest.mark.parametrize(
-        "function, expected_unit", [(np.linalg.det, u.m**2), (np.linalg.norm, u.m)]
-    )
-    def test_other_linalg(self, function, expected_unit):
-        # Det and Norm are often used with Quantities
-        q = np.eye(2) * u.m
-        result = function(q)
-        assert result.unit == expected_unit

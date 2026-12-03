@@ -3,7 +3,7 @@ import numpy as np
 from .mle import design_matrix
 
 
-def lombscargle_chi2(  # ruff: ignore[PLR0917]
+def lombscargle_chi2(
     t,
     y,
     dy,
@@ -21,22 +21,22 @@ def lombscargle_chi2(  # ruff: ignore[PLR0917]
     Parameters
     ----------
     t, y, dy : array-like
-        Times, values, and errors of the data points. These should be
-        broadcastable to the same shape. None should be `~astropy.units.Quantity`.
+        times, values, and errors of the data points. These should be
+        broadcastable to the same shape. None should be `~astropy.units.Quantity``.
     frequency : array-like
-        Frequencies (not angular frequencies) at which to calculate periodogram.
+        frequencies (not angular frequencies) at which to calculate periodogram
     normalization : str, optional
         Normalization to use for the periodogram.
         Options are 'standard', 'model', 'log', or 'psd'.
     fit_mean : bool, optional
-        If True, include a constant offset as part of the model at each
+        if True, include a constant offset as part of the model at each
         frequency. This can lead to more accurate results, especially in the
         case of incomplete phase coverage.
     center_data : bool, optional
-        If True, pre-center the data by subtracting the weighted mean
-        of the input data. This is especially important if ``fit_mean = False``.
+        if True, pre-center the data by subtracting the weighted mean
+        of the input data. This is especially important if ``fit_mean = False``
     nterms : int, optional
-        Number of Fourier terms in the fit.
+        Number of Fourier terms in the fit
 
     Returns
     -------

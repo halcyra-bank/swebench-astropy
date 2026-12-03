@@ -1,8 +1,10 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
+
+
 import numpy as np
 
 from astropy import units as u
-from astropy.coordinates import BaseCoordinateFrame, UnitSphericalRepresentation
+from astropy.coordinates import BaseCoordinateFrame
 
 __all__ = [
     "select_step_degree",
@@ -90,6 +92,8 @@ def select_step_scalar(dv):
 def get_coord_meta(frame):
     coord_meta = {}
     coord_meta["type"] = ("longitude", "latitude")
+    coord_meta["wrap"] = (None, None)
+    coord_meta["unit"] = (u.deg, u.deg)
 
     from astropy.coordinates import frame_transform_graph
 
@@ -105,12 +109,6 @@ def get_coord_meta(frame):
     names = list(frame.representation_component_names.keys())
     coord_meta["name"] = names[:2]
 
-    # Add dummy data to the frame to determine the longitude wrap angle and the units
-    frame = frame.realize_frame(UnitSphericalRepresentation(0 * u.deg, 0 * u.deg))
-    coord_meta["wrap"] = (frame.spherical.lon.wrap_angle, None)
-    coord_meta["unit"] = (u.deg, u.deg)
-    coord_meta["format_unit"] = (frame.spherical.lon.unit, frame.spherical.lat.unit)
-
     return coord_meta
 
 
@@ -124,13 +122,6 @@ def transform_contour_set_inplace(cset, transform):
     WCS/SkyCoord transforms) since the transform is called for each individual
     contour line. It is more efficient to stack all the contour lines together
     temporarily and transform them in one go.
-
-    Parameters
-    ----------
-    cset : `~matplotlib.contour.ContourSet`
-        The contour set to transform.
-    transform : `~matplotlib.transforms.Transform`
-        The transform to apply to the contour set.
     """
     # The contours are represented as paths grouped into levels. Each can have
     # one or more paths. The approach we take here is to stack the vertices of
@@ -141,8 +132,11 @@ def transform_contour_set_inplace(cset, transform):
     all_paths = []
     pos_level = []
     pos_segments = []
-    paths = cset.get_paths()
-    if len(paths) > 0:
+
+    for collection in cset.collections:
+        paths = collection.get_paths()
+        if len(paths) == 0:
+            continue
         all_paths.append(paths)
         # The last item in pos isn't needed for np.split and in fact causes
         # issues if we keep it because it will cause an extra empty array to be

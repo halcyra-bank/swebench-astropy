@@ -3,7 +3,6 @@
 import gc
 import locale
 import re
-import warnings
 
 import numpy as np
 import pytest
@@ -12,7 +11,7 @@ from packaging.version import Version
 
 from astropy import units as u
 from astropy.io import fits
-from astropy.units import UnitsWarning
+from astropy.units.core import UnitsWarning
 from astropy.utils.data import (
     get_pkg_data_contents,
     get_pkg_data_filename,
@@ -94,21 +93,6 @@ def test_cdelt():
     assert_array_equal(w.cdelt, [1, 1])
     w.cdelt = [42, 54]
     assert_array_equal(w.cdelt, [42, 54])
-
-
-def test_cdelt_with_cd_warning_as_error():
-    # Regression test for a bug that caused a SystemError instead of the
-    # warning being raised as an exception when warnings were errors.
-    w = _wcs.Wcsprm()
-    w.cd = [[1, 0], [0, 1]]
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        with pytest.raises(RuntimeWarning, match="cdelt will be ignored"):
-            w.cdelt
-        with pytest.raises(RuntimeWarning, match="cdelt will be ignored"):
-            w.cdelt = [2, 2]
-    with pytest.warns(RuntimeWarning, match="cdelt will be ignored"):
-        assert_array_equal(w.cdelt, [1, 1])
 
 
 def test_cdelt_delete():
@@ -426,7 +410,7 @@ def test_fix():
         "celfix": "No change",
     }
 
-    version = _wcs.WCSLIB_VERSION
+    version = wcs._wcs.__version__
     if Version(version) <= Version("5"):
         del fix_ref["obsfix"]
 
@@ -454,7 +438,7 @@ def test_fix2():
         "unitfix": "No change",
         "celfix": "No change",
     }
-    version = _wcs.WCSLIB_VERSION
+    version = wcs._wcs.__version__
     if Version(version) <= Version("5"):
         del fix_ref["obsfix"]
         fix_ref["datfix"] = "Changed '31/12/99' to '1999-12-31'"
@@ -487,7 +471,7 @@ def test_fix3():
         "celfix": "No change",
     }
 
-    version = _wcs.WCSLIB_VERSION
+    version = wcs._wcs.__version__
     if Version(version) <= Version("5"):
         del fix_ref["obsfix"]
         fix_ref["datfix"] = "Invalid parameter value: invalid date '31/12/F9'"
@@ -702,37 +686,11 @@ def test_piximg_matrix2():
         w.piximg_matrix = None
 
 
-def test_str():
+def test_print_contents():
     # In general, this is human-consumable, so we don't care if the
     # content changes, just check the type
     w = _wcs.Wcsprm()
     assert isinstance(str(w), str)
-
-
-def test_print_contents(capfd):
-    # This is both a check that print_contents() runs and outputs something,
-    # and also a regression test for a bug in print_contents() which caused the
-    # stdout buffer to not be fully flushed, which could lead to the output of
-    # print_contents() being truncated and pollution of subsequent
-    # print_contents() calls in both wcsprm and other print_contents() methods in
-    # astropy.wcs (e.g. Wcs.wcs.wtb[0].print_contents())
-
-    for _ in range(5):
-        w = _wcs.Wcsprm()
-        w.print_contents()
-
-        captured = capfd.readouterr()
-
-        # The details of the output don't matter too much, but check that it
-        # outputs the correct number of lines and contains some strings we
-        # expect. Before the ``print_contents()`` bug was fixed, the number of
-        # lines from call to call was different and truncated.
-
-        stdout = captured.out
-
-        assert len(stdout.splitlines()) == 210
-
-        assert "crval:" in stdout and "restfrq" in stdout
 
 
 def test_radesys():
@@ -1183,11 +1141,11 @@ def test_datebeg():
         "celfix": "No change",
     }
 
-    if Version(_wcs.WCSLIB_VERSION) >= Version("7.3"):
+    if Version(wcs._wcs.__version__) >= Version("7.3"):
         fix_ref["datfix"] = (
             "Set DATEREF to '1858-11-17' from MJDREF.\n" + fix_ref["datfix"]
         )
-    elif Version(_wcs.WCSLIB_VERSION) >= Version("7.1"):
+    elif Version(wcs._wcs.__version__) >= Version("7.1"):
         fix_ref["datfix"] = (
             "Set DATE-REF to '1858-11-17' from MJD-REF.\n" + fix_ref["datfix"]
         )
@@ -1252,7 +1210,7 @@ def test_num_keys(key):
 def test_array_keys(key):
     w = _wcs.Wcsprm()
     attr = getattr(w, key)
-    if key == "mjdref" and Version(_wcs.WCSLIB_VERSION) >= Version("7.1"):
+    if key == "mjdref" and Version(_wcs.__version__) >= Version("7.1"):
         assert np.allclose(attr, [0, 0])
     else:
         assert np.all(np.isnan(attr))
@@ -1263,90 +1221,3 @@ def test_array_keys(key):
         setattr(w, key, ["foo", "bar"])
     with pytest.raises(ValueError):
         setattr(w, key, "foo")
-
-
-def test_wcsparameterarray_behaviour():
-    # The six UNDEFINED-capable auxiliary arrays are exposed through the
-    # WCSParameterArray subclass, which translates NaN <-> UNDEFINED and writes
-    # element assignments back into the wcsprm struct (GH-16409).
-    w = _wcs.Wcsprm()
-    assert isinstance(w.obsgeo, np.ndarray)
-
-    w.obsgeo = [1, 2, 3, 4, 5, 6]
-    # In-place element assignment is written back to the struct...
-    w.obsgeo[5] = 60
-    assert w.obsgeo[5] == 60
-    # ...including NaN, which round-trips through the UNDEFINED sentinel.
-    w.obsgeo[4] = np.nan
-    assert np.isnan(w.obsgeo[4])
-    assert_array_equal(w.obsgeo[:4], [1, 2, 3, 4])
-
-    # Reads decay to a plain ndarray so downstream code never sees the subclass.
-    assert type(w.obsgeo[:3]) is np.ndarray
-    assert type(w.obsgeo[0:0]) is np.ndarray
-
-
-def test_deleting_undefined_field_omits_from_header():
-    # Regression (GH-16409): deleting an UNDEFINED-capable field must store the
-    # WCSLIB UNDEFINED sentinel, not NaN -- otherwise the field leaks into the
-    # header as "... = NAN" instead of being omitted.  The getter maps both
-    # UNDEFINED and NaN back to NaN, so this can only be observed via to_header.
-    w = _wcs.Wcsprm()
-    w.equinox = 2000.0
-    w.mjdref = [1.0, 2.0]
-    w.obsgeo = [1, 2, 3, 4, 5, 6]
-    del w.equinox
-    del w.mjdref
-    del w.obsgeo
-    assert "NAN" not in w.to_header().upper()
-
-
-def test_wcsparameterarray_setitem_does_not_call_set():
-
-    # The write-back in WCSParameterArray.__setitem__ only syncs the buffer
-    # into the wcsprm struct and marks it dirty; it must not invoke wcsset.
-    # We test this by putting some invalid values and making sure these only
-    # raise an exception once set() is called explicitly.
-
-    w = _wcs.Wcsprm()
-    w.ctype = ["RA---XXX", "DEC--XXX"]
-    w.obsgeo = [1, 2, 3, 4, 5, 6]
-    w.obsgeo[5] = np.nan
-    w.crder[0] = 0.1
-    w.csyer[1] = 0.2
-    w.mjdref[1] = np.nan
-    with pytest.raises(_wcs.InconsistentAxisTypesError):
-        w.set()
-
-
-def test_wcsparameterarray_batch_modification_then_set():
-
-    # Check that setting individual elements is equivalent to setting the whole arrays
-
-    def base_wcsprm():
-        w = _wcs.Wcsprm()
-        w.ctype = ["RA---TAN", "DEC--TAN"]
-        w.crval = [10, 20]
-        w.crpix = [256, 256]
-        w.cdelt = [-1e-3, 1e-3]
-        return w
-
-    w_elem = base_wcsprm()
-    w_elem.obsgeo[0] = 1000.0
-    w_elem.obsgeo[1] = 2000.0
-    w_elem.obsgeo[2] = 3000.0
-    w_elem.crder[0] = 0.1
-    w_elem.crder[1] = np.nan
-    w_elem.mjdref[0] = 50000.0
-    w_elem.set()
-
-    w_full = base_wcsprm()
-    w_full.obsgeo = [1000.0, 2000.0, 3000.0, np.nan, np.nan, np.nan]
-    w_full.crder = [0.1, np.nan]
-    w_full.mjdref = [50000.0, 0.0]
-    w_full.set()
-
-    assert_array_equal(w_elem.obsgeo, w_full.obsgeo)
-    assert_array_equal(w_elem.crder, w_full.crder)
-    assert_array_equal(w_elem.mjdref, w_full.mjdref)
-    assert w_elem.to_header() == w_full.to_header()

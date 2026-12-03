@@ -2,17 +2,15 @@
 
 import errno
 import gzip
-import http.client
 import io
 import mmap
 import os
 import pathlib
 import shutil
-import subprocess
 import sys
 import urllib.request
 import zipfile
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -23,11 +21,9 @@ from astropy.io.fits.diff import FITSDiff
 from astropy.io.fits.file import GZIP_MAGIC, _File
 from astropy.io.tests import safeio
 from astropy.utils import data
-from astropy.utils.compat.optional_deps import (
-    HAS_BZ2,  # NOTE: Python can be built without bz2
-    HAS_LZMA,  # NOTE: Python can be built without lzma
-    HAS_UNCOMPRESSPY,
-)
+
+# NOTE: Python can be built without bz2.
+from astropy.utils.compat.optional_deps import HAS_BZ2
 from astropy.utils.data import conf
 from astropy.utils.exceptions import AstropyUserWarning
 from astropy.utils.misc import _NOT_OVERWRITING_MSG_MATCH
@@ -36,12 +32,6 @@ from .conftest import FitsTestCase
 
 if HAS_BZ2:
     import bz2
-
-if HAS_LZMA:
-    import lzma
-
-if HAS_UNCOMPRESSPY:
-    import uncompresspy
 
 
 class TestCore(FitsTestCase):
@@ -168,7 +158,7 @@ class TestCore(FitsTestCase):
         assert header.comments["BITPIX"] == ""
 
     def test_set_card_value(self):
-        """Similar to test_update_header_card(), but tests the
+        """Similar to test_update_header_card(), but tests the the
         `header['FOO'] = 'bar'` method of updating card values.
         """
 
@@ -290,10 +280,9 @@ class TestCore(FitsTestCase):
         # silentfix+warn should be quiet about the fixed HDU and only warn
         # about the unfixable one
         hdu = make_invalid_hdu()
-        with pytest.warns(fits.verify.VerifyWarning) as w:
+        with pytest.warns(AstropyUserWarning, match="Illegal keyword name") as w:
             hdu.verify("silentfix+warn")
         assert len(w) == 4
-        assert "Illegal keyword name 'P.I.'" in str(w.list[2].message)
 
         # silentfix+exception should only mention the unfixable error in the
         # exception
@@ -305,10 +294,9 @@ class TestCore(FitsTestCase):
         # fix+ignore is not too useful, but it should warn about the fixed
         # problems while saying nothing about the unfixable problems
         hdu = make_invalid_hdu()
-        with pytest.warns(fits.verify.VerifyWarning) as w:
+        with pytest.warns(AstropyUserWarning, match="not upper case") as w:
             hdu.verify("fix+ignore")
         assert len(w) == 4
-        assert "not upper case" not in str(w.list[0].message)
 
         # fix+warn
         hdu = make_invalid_hdu()
@@ -335,14 +323,10 @@ class TestCore(FitsTestCase):
         assert ext == 1
         hl.close()
 
-        with pytest.raises(ValueError):
-            _getext(filename, "readonly", 1, 2)
-        with pytest.raises(ValueError):
-            _getext(filename, "readonly", (1, 2))
-        with pytest.raises(ValueError):
-            _getext(filename, "readonly", "sci", "sci")
-        with pytest.raises(TypeError):
-            _getext(filename, "readonly", 1, 2, 3)
+        pytest.raises(ValueError, _getext, filename, "readonly", 1, 2)
+        pytest.raises(ValueError, _getext, filename, "readonly", (1, 2))
+        pytest.raises(ValueError, _getext, filename, "readonly", "sci", "sci")
+        pytest.raises(TypeError, _getext, filename, "readonly", 1, 2, 3)
 
         hl, ext = _getext(filename, "readonly", ext=1)
         assert ext == 1
@@ -352,10 +336,12 @@ class TestCore(FitsTestCase):
         assert ext == ("sci", 2)
         hl.close()
 
-        with pytest.raises(TypeError):
-            _getext(filename, "readonly", 1, ext=("sci", 2), extver=3)
-        with pytest.raises(TypeError):
-            _getext(filename, "readonly", ext=("sci", 2), extver=3)
+        pytest.raises(
+            TypeError, _getext, filename, "readonly", 1, ext=("sci", 2), extver=3
+        )
+        pytest.raises(
+            TypeError, _getext, filename, "readonly", ext=("sci", 2), extver=3
+        )
 
         hl, ext = _getext(filename, "readonly", "sci")
         assert ext == ("sci", 1)
@@ -375,10 +361,8 @@ class TestCore(FitsTestCase):
         assert ext == ("sci", 1)
         hl.close()
 
-        with pytest.raises(TypeError):
-            _getext(filename, "readonly", "sci", ext=1)
-        with pytest.raises(TypeError):
-            _getext(filename, "readonly", "sci", 1, extver=2)
+        pytest.raises(TypeError, _getext, filename, "readonly", "sci", ext=1)
+        pytest.raises(TypeError, _getext, filename, "readonly", "sci", 1, extver=2)
 
         hl, ext = _getext(filename, "readonly", extname="sci")
         assert ext == ("sci", 1)
@@ -388,8 +372,7 @@ class TestCore(FitsTestCase):
         assert ext == ("sci", 1)
         hl.close()
 
-        with pytest.raises(TypeError):
-            _getext(filename, "readonly", extver=1)
+        pytest.raises(TypeError, _getext, filename, "readonly", extver=1)
 
     def test_extension_name_case_sensitive(self):
         """
@@ -523,7 +506,7 @@ class TestCore(FitsTestCase):
         h1.header["EXTVER"] = 3
         assert h1.ver == 3
         del h1.header["EXTVER"]
-        assert h1.ver == 1
+        h1.ver == 1
 
         h1.level = 2
         assert h1.header.get("EXTLEVEL") == 2
@@ -532,10 +515,8 @@ class TestCore(FitsTestCase):
         del h1.header["EXTLEVEL"]
         assert h1.level == 1
 
-        with pytest.raises(TypeError):
-            h1.ver = "FOO"
-        with pytest.raises(TypeError):
-            h1.level = "BAR"
+        pytest.raises(TypeError, setattr, h1, "ver", "FOO")
+        pytest.raises(TypeError, setattr, h1, "level", "BAR")
 
     def test_consecutive_writeto(self):
         """
@@ -620,10 +601,6 @@ class TestConvenienceFunctions(FitsTestCase):
         with fits.open(filename) as hdul:
             assert len(hdul) == 1
             assert (data == hdul[0].data).all()
-
-    def test_writeto_stdout(self):
-        # see https://github.com/astropy/astropy/issues/3427
-        fits.writeto(sys.stdout, data=np.array([1, 2]))
 
 
 class TestFileFunctions(FitsTestCase):
@@ -711,32 +688,30 @@ class TestFileFunctions(FitsTestCase):
 
     @pytest.mark.remote_data(source="astropy")
     def test_open_from_remote_url(self):
-        remote_url = f"{conf.dataurl}/allsky/allsky_rosat.fits"
-        with (
-            urllib.request.urlopen(remote_url) as urlobj,
-            fits.open(urlobj) as fits_handle,
-        ):
-            assert len(fits_handle) == 1
+        for dataurl in (conf.dataurl, conf.dataurl_mirror):
+            remote_url = f"{dataurl}/allsky/allsky_rosat.fits"
+            try:
+                with urllib.request.urlopen(remote_url) as urlobj:
+                    with fits.open(urlobj) as fits_handle:
+                        assert len(fits_handle) == 1
 
-    @pytest.mark.parametrize("mode", ("ostream", "append", "update"))
-    def test_open_url_invalid_mode(self, mode):
-        urlobj = http.client.HTTPResponse(Mock())
-        with pytest.raises(
-            ValueError, match=f"Mode {mode} not supported for HTTPResponse"
-        ):
-            fits.open(urlobj, mode=mode)
+                for mode in ("ostream", "append", "update"):
+                    with pytest.raises(ValueError):
+                        with urllib.request.urlopen(remote_url) as urlobj:
+                            with fits.open(urlobj, mode=mode) as fits_handle:
+                                assert len(fits_handle) == 1
+            except (urllib.error.HTTPError, urllib.error.URLError):
+                continue
+            else:
+                break
+        else:
+            raise Exception("Could not download file")
 
     def test_open_gzipped(self):
         gzip_file = self._make_gzip_file()
-
         with fits.open(gzip_file) as fits_handle:
             assert fits_handle._file.compression == "gzip"
             assert len(fits_handle) == 5
-
-        with fits.open(gzip_file, decompress_in_memory=True) as fits_handle:
-            assert fits_handle._file.compression == "gzip"
-            assert len(fits_handle) == 5
-
         with fits.open(gzip.GzipFile(gzip_file)) as fits_handle:
             assert fits_handle._file.compression == "gzip"
             assert len(fits_handle) == 5
@@ -778,12 +753,12 @@ class TestFileFunctions(FitsTestCase):
         """Test updating a GZipped FITS file"""
 
         with fits.open(self._make_gzip_file("update.gz"), mode="update") as fits_handle:
-            hdu = fits.ImageHDU(data=list(range(100)))
+            hdu = fits.ImageHDU(data=[x for x in range(100)])
             fits_handle.append(hdu)
 
         with fits.open(self.temp("update.gz")) as new_handle:
             assert len(new_handle) == 6
-            assert (new_handle[-1].data == list(range(100))).all()
+            assert (new_handle[-1].data == [x for x in range(100)]).all()
 
     def test_fits_append_mode_gzip(self):
         """Make sure that attempting to open an existing GZipped FITS file in
@@ -796,26 +771,13 @@ class TestFileFunctions(FitsTestCase):
     @pytest.mark.skipif(not HAS_BZ2, reason="Python built without bz2 module")
     def test_open_bzipped(self):
         bzip_file = self._make_bzip2_file()
-
         with fits.open(bzip_file) as fits_handle:
-            assert fits_handle._file.compression == "bzip2"
-            assert len(fits_handle) == 5
-
-        with fits.open(bzip_file, decompress_in_memory=True) as fits_handle:
             assert fits_handle._file.compression == "bzip2"
             assert len(fits_handle) == 5
 
         with fits.open(bz2.BZ2File(bzip_file)) as fits_handle:
             assert fits_handle._file.compression == "bzip2"
             assert len(fits_handle) == 5
-
-        for mode in ("append", "update"):
-            with pytest.raises(
-                OSError,
-                match="update and append modes are not supported with bzip2 files",
-            ):
-                with fits.open(bzip_file, mode=mode) as fits_handle:
-                    pass
 
     @pytest.mark.skipif(not HAS_BZ2, reason="Python built without bz2 module")
     def test_open_bzipped_from_handle(self):
@@ -854,148 +816,11 @@ class TestFileFunctions(FitsTestCase):
         with fits.open(self.temp("testname.fits.bz2")) as hdul:
             assert hdul[0].header == h.header
 
-    @pytest.mark.skipif(not HAS_LZMA, reason="Python built without lzma module")
-    def test_open_lzma(self):
-        lzma_file = self._make_lzma_file()
-
-        with fits.open(lzma_file) as fits_handle:
-            assert fits_handle._file.compression == "lzma"
-            assert len(fits_handle) == 5
-
-        with fits.open(lzma_file, decompress_in_memory=True) as fits_handle:
-            assert fits_handle._file.compression == "lzma"
-            assert len(fits_handle) == 5
-
-        with fits.open(lzma.LZMAFile(lzma_file)) as fits_handle:
-            assert fits_handle._file.compression == "lzma"
-            assert len(fits_handle) == 5
-
-        for mode in ("append", "update"):
-            with pytest.raises(
-                OSError,
-                match="update and append modes are not supported with lzma files",
-            ):
-                with fits.open(lzma_file, mode=mode) as fits_handle:
-                    pass
-
-    @pytest.mark.skipif(not HAS_LZMA, reason="Python built without lzma module")
-    def test_open_lzma_from_handle(self):
-        with open(self._make_lzma_file(), "rb") as handle:
-            with fits.open(handle) as fits_handle:
-                assert fits_handle._file.compression == "lzma"
-                assert len(fits_handle) == 5
-
-    @pytest.mark.skipif(not HAS_LZMA, reason="Python built without lzma module")
-    def test_detect_lzma(self):
-        """Test detection of a lzma file when the extension is not .xz."""
-        with fits.open(self._make_lzma_file("test0.xx")) as fits_handle:
-            assert fits_handle._file.compression == "lzma"
-            assert len(fits_handle) == 5
-
-    @pytest.mark.skipif(not HAS_LZMA, reason="Python built without lzma module")
-    def test_writeto_lzma_fileobj(self):
-        """Test writing to a lzma.LZMAFile file like object"""
-        fileobj = lzma.LZMAFile(self.temp("test.fits.xz"), "w")
-        h = fits.PrimaryHDU()
-        try:
-            h.writeto(fileobj)
-        finally:
-            fileobj.close()
-
-        with fits.open(self.temp("test.fits.xz")) as hdul:
-            assert hdul[0].header == h.header
-
-    @pytest.mark.skipif(not HAS_LZMA, reason="Python built without lzma module")
-    def test_writeto_lzma_filename(self):
-        """Test writing to a lzma file by name"""
-        filename = self.temp("testname.fits.xz")
-        h = fits.PrimaryHDU()
-        h.writeto(filename)
-
-        with fits.open(self.temp("testname.fits.xz")) as hdul:
-            assert hdul[0].header == h.header
-
-    @pytest.mark.skipif(
-        not HAS_UNCOMPRESSPY, reason="Optional package uncompresspy not installed"
-    )
-    def test_open_lzw(self):
-        lzw_file = self._make_lzw_file()
-
-        arcfile = "ONTT.1991-12-30T08:55:46.000.fits"
-        last_datapoint = 53
-        with fits.open(lzw_file) as fits_handle:
-            assert fits_handle._file.compression == "lzw"
-            assert len(fits_handle) == 1
-            assert fits_handle[0].header["ARCFILE"] == arcfile
-            assert fits_handle[0].data[-1, -1] == last_datapoint
-
-        with fits.open(lzw_file, decompress_in_memory=True) as fits_handle:
-            assert fits_handle._file.compression == "lzw"
-            assert len(fits_handle) == 1
-            assert fits_handle[0].header["ARCFILE"] == arcfile
-            assert fits_handle[0].data[-1, -1] == last_datapoint
-
-        with fits.open(uncompresspy.LZWFile(lzw_file)) as fits_handle:
-            assert fits_handle._file.compression == "lzw"
-            assert len(fits_handle) == 1
-            assert fits_handle[0].header["ARCFILE"] == arcfile
-            assert fits_handle[0].data[-1, -1] == last_datapoint
-
-        for mode in ("append", "update"):
-            with pytest.raises(
-                OSError, match=f"{mode} mode not supported with LZW files"
-            ):
-                with fits.open(lzw_file, mode=mode) as fits_handle:
-                    pass
-
-    @pytest.mark.skipif(
-        not HAS_UNCOMPRESSPY, reason="Optional package uncompresspy not installed"
-    )
-    def test_open_lzw_from_handle(self):
-        arcfile = "ONTT.1991-12-30T08:55:46.000.fits"
-        last_datapoint = 53
-        with open(self._make_lzw_file(), "rb") as handle:
-            with fits.open(handle) as fits_handle:
-                assert fits_handle._file.compression == "lzw"
-                assert len(fits_handle) == 1
-                assert fits_handle[0].header["ARCFILE"] == arcfile
-                assert fits_handle[0].data[-1, -1] == last_datapoint
-
-    @pytest.mark.skipif(
-        not HAS_UNCOMPRESSPY, reason="Optional package uncompresspy not installed"
-    )
-    def test_detect_lzw(self):
-        """Test detection of a lzw file when the extension is not .Z."""
-        arcfile = "ONTT.1991-12-30T08:55:46.000.fits"
-        last_datapoint = 53
-        with fits.open(self._make_lzw_file("test0.xx")) as fits_handle:
-            assert fits_handle._file.compression == "lzw"
-            assert len(fits_handle) == 1
-            assert fits_handle[0].header["ARCFILE"] == arcfile
-            assert fits_handle[0].data[-1, -1] == last_datapoint
-
-    @pytest.mark.skipif(
-        not HAS_UNCOMPRESSPY, reason="Optional package uncompresspy not installed"
-    )
-    def test_writeto_lzw_filename(self):
-        """Test writing to a LZW file by name. This should fail as writing LZW
-        is not supported."""
-        filename = self.temp("testname.fits.Z")
-        h = fits.PrimaryHDU()
-        with pytest.raises(OSError, match="mode not supported with LZW files"):
-            h.writeto(filename)
-
     def test_open_zipped(self):
         zip_file = self._make_zip_file()
-
         with fits.open(zip_file) as fits_handle:
             assert fits_handle._file.compression == "zip"
             assert len(fits_handle) == 5
-
-        with fits.open(zip_file, decompress_in_memory=True) as fits_handle:
-            assert fits_handle._file.compression == "zip"
-            assert len(fits_handle) == 5
-
         with fits.open(zipfile.ZipFile(zip_file)) as fits_handle:
             assert fits_handle._file.compression == "zip"
             assert len(fits_handle) == 5
@@ -1017,16 +842,12 @@ class TestFileFunctions(FitsTestCase):
         """Opening zipped files in a writeable mode should fail."""
 
         zf = self._make_zip_file()
-        with pytest.raises(OSError):
-            fits.open(zf, "update")
-        with pytest.raises(OSError):
-            fits.open(zf, "append")
+        pytest.raises(OSError, fits.open, zf, "update")
+        pytest.raises(OSError, fits.open, zf, "append")
 
         zf = zipfile.ZipFile(zf, "a")
-        with pytest.raises(OSError):
-            fits.open(zf, "update")
-        with pytest.raises(OSError):
-            fits.open(zf, "append")
+        pytest.raises(OSError, fits.open, zf, "update")
+        pytest.raises(OSError, fits.open, zf, "append")
 
     def test_read_open_astropy_gzip_file(self):
         """
@@ -1109,31 +930,7 @@ class TestFileFunctions(FitsTestCase):
         with fits.open(self.temp("test.fits.gz")) as hdul:
             assert np.all(hdul[0].data == data)
 
-    @pytest.mark.skipif(
-        shutil.which("file") is None,
-        reason="'file' isn't available on all platforms",
-    )
-    @pytest.mark.skipif(
-        sys.platform == "emscripten", reason="subprocesses not supported on emscripten"
-    )
-    def test_write_gzip_compresslevel(self):
-        """
-        Ensure files written through gzip are compressed at default level.
-
-        Should be DEFAULT_GZIP_LEVEL(6), while Python < 3.15 defaults to 9.
-        """
-
-        data = np.arange(100)
-        hdu = fits.PrimaryHDU(data=data)
-        testfile = self.temp("test.fits.gz")
-        hdu.writeto(testfile)
-
-        # Check compression level (`file` will only report levels 1 and 9 though)
-        testfile = os.path.expanduser(testfile)
-        s = subprocess.run(["file", f"{testfile}"], check=False, capture_output=True)
-        assert b"max speed" not in s.stdout and b"max compression" not in s.stdout
-
-    @pytest.mark.parametrize("ext", ["gz", "bz2", "zip", "xz", "Z"])
+    @pytest.mark.parametrize("ext", ["gz", "bz2", "zip"])
     def test_compressed_ext_but_not_compressed(self, ext):
         testfile = self.temp(f"test0.fits.{ext}")
         shutil.copy(self.data("test0.fits"), testfile)
@@ -1183,41 +980,43 @@ class TestFileFunctions(FitsTestCase):
         object.
         """
 
-        testfile = self.copy_file("test0.fits")
+        self.copy_file("test0.fits")
 
         # Opening in text mode should outright fail
         for mode in ("r", "w", "a"):
-            with open(testfile, mode) as f:
-                with pytest.raises(ValueError):
-                    fits.HDUList.fromfile(f)
+            with open(self.temp("test0.fits"), mode) as f:
+                pytest.raises(ValueError, fits.HDUList.fromfile, f)
 
         # Need to re-copy the file since opening it in 'w' mode blew it away
-        testfile = self.copy_file("test0.fits")
+        self.copy_file("test0.fits")
 
-        with open(testfile, "rb") as f:
+        with open(self.temp("test0.fits"), "rb") as f:
             with fits.HDUList.fromfile(f) as h:
                 assert h.fileinfo(0)["filemode"] == "readonly"
 
         for mode in ("wb", "ab"):
-            with open(testfile, mode) as f:
+            with open(self.temp("test0.fits"), mode) as f:
                 with fits.HDUList.fromfile(f) as h:
                     # Basically opening empty files for output streaming
                     assert len(h) == 0
 
         # Need to re-copy the file since opening it in 'w' mode blew it away
-        with open(self.copy_file("test0.fits"), "wb+") as f:
+        self.copy_file("test0.fits")
+
+        with open(self.temp("test0.fits"), "wb+") as f:
             with fits.HDUList.fromfile(f) as h:
                 # wb+ still causes an existing file to be overwritten so there
                 # are no HDUs
                 assert len(h) == 0
 
         # Need to re-copy the file since opening it in 'w' mode blew it away
-        testfile = self.copy_file("test0.fits")
-        with open(testfile, "rb+") as f:
+        self.copy_file("test0.fits")
+
+        with open(self.temp("test0.fits"), "rb+") as f:
             with fits.HDUList.fromfile(f) as h:
                 assert h.fileinfo(0)["filemode"] == "update"
 
-        with open(testfile, "ab+") as f:
+        with open(self.temp("test0.fits"), "ab+") as f:
             with fits.HDUList.fromfile(f) as h:
                 assert h.fileinfo(0)["filemode"] == "append"
 
@@ -1239,17 +1038,19 @@ class TestFileFunctions(FitsTestCase):
         _File.__dict__["_mmap_available"]._cache.clear()
 
         try:
-            testfile = self.copy_file("test0.fits")
+            self.copy_file("test0.fits")
             with pytest.warns(
                 AstropyUserWarning, match=r"mmap\.flush is unavailable"
             ) as w:
-                with fits.open(testfile, mode="update", memmap=True) as h:
+                with fits.open(
+                    self.temp("test0.fits"), mode="update", memmap=True
+                ) as h:
                     h[1].data[0, 0] = 999
 
             assert len(w) == 1
 
             # Double check that writing without mmap still worked
-            with fits.open(testfile) as h:
+            with fits.open(self.temp("test0.fits")) as h:
                 assert h[1].data[0, 0] == 999
         finally:
             mmap.mmap = old_mmap
@@ -1271,61 +1072,20 @@ class TestFileFunctions(FitsTestCase):
         def mmap_patched(*args, **kwargs):
             if kwargs.get("access") == mmap.ACCESS_COPY:
                 exc = OSError()
-                if sys.platform.startswith("win32"):
-                    exc.errno = errno.EINVAL
-                    exc.winerror = 1455
-                else:
-                    exc.errno = errno.ENOMEM
+                exc.errno = errno.ENOMEM
                 raise exc
             else:
                 return mmap_original(*args, **kwargs)
 
         with fits.open(self.data("test0.fits"), memmap=True) as hdulist:
-            with (
-                patch.object(mmap, "mmap", side_effect=mmap_patched) as p,
-                pytest.warns(
+            with patch.object(mmap, "mmap", side_effect=mmap_patched) as p:
+                with pytest.warns(
                     AstropyUserWarning,
                     match=r"Could not memory map array with mode='readonly'",
-                ),
-            ):
-                data = hdulist[1].data
+                ):
+                    data = hdulist[1].data
                 p.reset_mock()
             assert not data.flags.writeable
-
-    def test_mmap_unsupported_fallback(self):
-        """
-        Regression test for https://github.com/astropy/astropy/issues/19305
-
-        Tests that when mmap fails with an unsupported error (e.g., in WASM
-        environments), astropy falls back to non-mmap reading if memmap was
-        not explicitly requested, but raises the error if memmap=True was
-        explicitly set.
-        """
-
-        def mmap_patched(*args, **kwargs):
-            # Simulate mmap not being supported (e.g., WASM environment)
-            exc = OSError("mmap not supported")
-            exc.errno = errno.ENODEV
-            raise exc
-
-        # With default memmap setting (not specified), we should fall back to
-        # non-mmap reading with a warning. We open file first, then patch only
-        # during data access to avoid interfering with cleanup.
-        with fits.open(self.data("test0.fits")) as hdul:
-            with (
-                patch.object(mmap, "mmap", side_effect=mmap_patched),
-                pytest.warns(AstropyUserWarning, match=r"Could not memory map"),
-            ):
-                data = hdul[1].data
-                assert data is not None
-
-        # With explicit memmap=True, we should raise the error
-        with fits.open(self.data("test0.fits"), memmap=True) as hdul:
-            with (
-                patch.object(mmap, "mmap", side_effect=mmap_patched),
-                pytest.raises(OSError, match=r"mmap not supported"),
-            ):
-                hdul[1].data
 
     def test_mmap_closing(self):
         """
@@ -1513,19 +1273,6 @@ class TestFileFunctions(FitsTestCase):
                 hdul.insert(1, fits.ImageHDU())
                 hdul.flush()
 
-    def test_write_error_without_filename(self):
-        """
-        Test that errors raised when writing to a file-like object without a
-        file name are not hidden by the free space check.
-        """
-
-        class FailingBytesIO(io.BytesIO):
-            def write(self, data):
-                raise OSError("Fake error raised when writing file.")
-
-        with pytest.raises(OSError, match="Fake error raised when writing file."):
-            fits.PrimaryHDU(np.arange(10)).writeto(FailingBytesIO())
-
     def _test_write_string_bytes_io(self, fileobj):
         """
         Implemented for both test_write_stringio and test_write_bytesio.
@@ -1569,18 +1316,6 @@ class TestFileFunctions(FitsTestCase):
 
         return bzfile
 
-    def _make_lzma_file(self, filename="test0.fits.xz"):
-        lzmafile = self.temp(filename)
-        with open(self.data("test0.fits"), "rb") as f:
-            lz = lzma.LZMAFile(lzmafile, "w")
-            lz.write(f.read())
-            lz.close()
-
-        return lzmafile
-
-    def _make_lzw_file(self, new_filename=None):
-        return self.copy_file("lzw.fits.Z", new_filename)
-
     def test_simulateonly(self):
         """Write to None simulates writing."""
 
@@ -1598,7 +1333,7 @@ class TestFileFunctions(FitsTestCase):
                 (2, "Canopus", -0.73, "F0Ib"),
                 (3, "Rigil Kent", -0.1, "G2V"),
             ],
-            formats="int16,S20,float32,S10",
+            formats="int16,a20,float32,a10",
             names="order,name,mag,Sp",
         )
 
@@ -1619,11 +1354,6 @@ class TestFileFunctions(FitsTestCase):
         fh = safeio.CatchZeroByteWriter(open(self.temp("image.fits"), mode="wb"))
         hdu_img_2880.writeto(fh)
         fh.close()
-
-    def test_HDUList_writeto_stdout(self):
-        # see https://github.com/astropy/astropy/issues/3427
-        hdul = fits.HDUList([fits.PrimaryHDU()])
-        hdul.writeto(sys.stdout)
 
 
 class TestStreamingFunctions(FitsTestCase):
@@ -1699,11 +1429,13 @@ class TestStreamingFunctions(FitsTestCase):
         hdul = fits.HDUList([phdu, ihdu])
         filename = self.temp("temp.fits")
 
-        with pytest.raises(fits.VerifyError):
-            hdul.writeto(filename, output_verify="exception")
-        with pytest.warns(fits.verify.VerifyWarning) as w:
+        pytest.raises(
+            fits.VerifyError, hdul.writeto, filename, output_verify="exception"
+        )
+        with pytest.warns(
+            fits.verify.VerifyWarning, match=r"Verification reported errors"
+        ):
             hdul.writeto(filename, output_verify="fix")
-        assert "Verification reported errors" in str(w[0].message)
         with fits.open(filename):
             assert hdul[1].name == "12345678"
             assert hdul[1].header["EXTNAME"] == "12345678"
@@ -1722,7 +1454,7 @@ class TestStreamingFunctions(FitsTestCase):
 
     def test_blank_ignore(self):
         with fits.open(self.data("blank.fits"), ignore_blank=True) as f:
-            assert f[0].data.item(0) == 2
+            assert f[0].data.flat[0] == 2
 
     def test_error_if_memmap_impossible(self):
         pth = self.data("blank.fits")

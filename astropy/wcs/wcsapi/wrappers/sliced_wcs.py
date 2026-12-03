@@ -3,31 +3,59 @@ from collections import defaultdict
 
 import numpy as np
 
-from astropy.utils.decorators import deprecated, lazyproperty
-from astropy.utils.shapes import simplify_basic_index
+from astropy.utils import isiterable
+from astropy.utils.decorators import lazyproperty
 
 from .base import BaseWCSWrapper
 
-__all__ = ["SlicedLowLevelWCS", "sanitize_slices"]
+__all__ = ["sanitize_slices", "SlicedLowLevelWCS"]
 
 
-@deprecated(since="8.1", alternative="astropy.utils.shapes.simplify_basic_index")
 def sanitize_slices(slices, ndim):
     """
-    Given a slice as input sanitise it to an easier to parse format.
+    Given a slice as input sanitise it to an easier to parse format.format.
 
     This function returns a list ``ndim`` long containing slice objects (or ints).
-
-    Parameters
-    ----------
-    slices : `slice` or `int` or tuple
-        The slice to sanitize, which may contain an `Ellipsis`.
-    ndim : int
-        The number of dimensions of the array being sliced.
     """
-    slices = list(simplify_basic_index(slices, shape=[None] * ndim))
-    if any(isinstance(slc, slice) and slc.step not in (None, 1) for slc in slices):
-        raise IndexError("Slicing WCS with a step is not supported.")
+    if not isinstance(slices, (tuple, list)):  # We just have a single int
+        slices = (slices,)
+
+    if len(slices) > ndim:
+        raise ValueError(
+            f"The dimensionality of the specified slice {slices} can not be greater "
+            f"than the dimensionality ({ndim}) of the wcs."
+        )
+
+    if any(isiterable(s) for s in slices):
+        raise IndexError(
+            "This slice is invalid, only integer or range slices are supported."
+        )
+
+    slices = list(slices)
+
+    if Ellipsis in slices:
+        if slices.count(Ellipsis) > 1:
+            raise IndexError("an index can only have a single ellipsis ('...')")
+
+        # Replace the Ellipsis with the correct number of slice(None)s
+        e_ind = slices.index(Ellipsis)
+        slices.remove(Ellipsis)
+        n_e = ndim - len(slices)
+        for i in range(n_e):
+            ind = e_ind + i
+            slices.insert(ind, slice(None))
+
+    for i in range(ndim):
+        if i < len(slices):
+            slc = slices[i]
+            if isinstance(slc, slice):
+                if slc.step and slc.step != 1:
+                    raise IndexError("Slicing WCS with a step is not supported.")
+            elif not isinstance(slc, numbers.Integral):
+                raise IndexError("Only integer or range slices are accepted.")
+        else:
+            slices.append(slice(None))
+
     return slices
 
 
@@ -36,19 +64,11 @@ def combine_slices(slice1, slice2):
     Given two slices that can be applied to a 1-d array, find the resulting
     slice that corresponds to the combination of both slices. We assume that
     slice2 can be an integer, but slice1 cannot.
-
-    Parameters
-    ----------
-    slice1 : `slice`
-        The first slice to apply.
-    slice2 : `slice` or int
-        The second slice (or index) to apply, to the result of the first
-        slice.
     """
-    if isinstance(slice1, slice) and slice1.step not in (None, 1):
+    if isinstance(slice1, slice) and slice1.step is not None:
         raise ValueError("Only slices with steps of 1 are supported")
 
-    if isinstance(slice2, slice) and slice2.step not in (None, 1):
+    if isinstance(slice2, slice) and slice2.step is not None:
         raise ValueError("Only slices with steps of 1 are supported")
 
     if isinstance(slice2, numbers.Integral):
@@ -97,31 +117,11 @@ class SlicedLowLevelWCS(BaseWCSWrapper):
         The WCS to slice.
     slices : `slice` or `tuple` or `int`
         A valid array slice to apply to the WCS.
+
     """
 
     def __init__(self, wcs, slices):
-        if not isinstance(slices, (tuple, list)):
-            slices = (slices,)
-
-        # This check is done here rather than relying on simplify_basic_index
-        # to preserve the exception type that was raised previously.
-        if not all(
-            isinstance(slc, (numbers.Integral, slice)) or slc is Ellipsis
-            for slc in slices
-        ):
-            raise IndexError("Only integer or range slices are accepted.")
-
-        # If the shape of the data is known, this resolves negative values and
-        # default values in the slices, otherwise it just checks the slices
-        # and fills in any missing dimensions.
-        slices = list(
-            simplify_basic_index(
-                slices, shape=wcs.array_shape or [None] * wcs.pixel_n_dim
-            )
-        )
-
-        if any(isinstance(slc, slice) and slc.step not in (None, 1) for slc in slices):
-            raise IndexError("Slicing WCS with a step is not supported.")
+        slices = sanitize_slices(slices, wcs.pixel_n_dim)
 
         if isinstance(wcs, SlicedLowLevelWCS):
             # Here we combine the current slices with the previous slices
@@ -174,7 +174,7 @@ class SlicedLowLevelWCS(BaseWCSWrapper):
                 continue
 
             if "world_axis_object_classes" not in dropped_info:
-                dropped_info["world_axis_object_classes"] = {}
+                dropped_info["world_axis_object_classes"] = dict()
 
             wao_classes = self._wcs.world_axis_object_classes
             wao_components = self._wcs.world_axis_object_components
@@ -269,10 +269,7 @@ class SlicedLowLevelWCS(BaseWCSWrapper):
                 world_arrays_new.append(sliced_out_world_coords[iworld])
 
         world_arrays_new = np.broadcast_arrays(*world_arrays_new)
-        pixel_arrays = self._wcs.world_to_pixel_values(*world_arrays_new)
-        pixel_arrays = (
-            list(pixel_arrays) if self._wcs.pixel_n_dim > 1 else [pixel_arrays]
-        )
+        pixel_arrays = list(self._wcs.world_to_pixel_values(*world_arrays_new))
 
         for ipixel in range(self._wcs.pixel_n_dim):
             if (
@@ -285,7 +282,7 @@ class SlicedLowLevelWCS(BaseWCSWrapper):
         if isinstance(pixel_arrays, np.ndarray) and not pixel_arrays.shape:
             return pixel_arrays
         pixel = tuple(pixel_arrays[ip] for ip in self._pixel_keep)
-        if self.pixel_n_dim == 1:
+        if self.pixel_n_dim == 1 and self._wcs.pixel_n_dim > 1:
             pixel = pixel[0]
         return pixel
 
@@ -323,11 +320,7 @@ class SlicedLowLevelWCS(BaseWCSWrapper):
 
         bounds = []
         for idx in self._pixel_keep:
-            # Note that the bounds can be None for individual dimensions
-            if (
-                self._slices_pixel[idx].start is None
-                or self._wcs.pixel_bounds[idx] is None
-            ):
+            if self._slices_pixel[idx].start is None:
                 bounds.append(self._wcs.pixel_bounds[idx])
             else:
                 imin, imax = self._wcs.pixel_bounds[idx]

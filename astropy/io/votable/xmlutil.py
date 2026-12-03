@@ -3,6 +3,7 @@
 Various XML-related utilities.
 """
 
+
 # ASTROPY
 from astropy.logger import log
 from astropy.utils import data
@@ -10,14 +11,14 @@ from astropy.utils.xml import check as xml_check
 from astropy.utils.xml import validate
 
 # LOCAL
-from .exceptions import W02, W03, W04, W05, W58, vo_warn, warn_or_raise
+from .exceptions import W02, W03, W04, W05, vo_warn, warn_or_raise
 
 __all__ = [
-    "check_anyuri",
     "check_id",
-    "check_mime_content_type",
-    "check_token",
     "fix_id",
+    "check_token",
+    "check_mime_content_type",
+    "check_anyuri",
     "validate_schema",
 ]
 
@@ -56,13 +57,11 @@ _token_regex = r"(?![\r\l\t ])[^\r\l\t]*(?![\r\l\t ])"
 
 def check_token(token, attr_name, config=None, pos=None):
     """
-    Raises a `~astropy.io.votable.exceptions.VOTableSpecError` if
-    *token* is not a valid XML token.
+    Raises a `ValueError` if *token* is not a valid XML token.
 
     As defined by XML Schema Part 2.
     """
     if token is not None and not xml_check.check_token(token):
-        warn_or_raise(W58, W58, (attr_name, token), config, pos)
         return False
     return True
 
@@ -103,8 +102,9 @@ def validate_schema(filename, version="1.1"):
         The path to the XML file to validate
 
     version : str, optional
-        The VOTABLE version to check, which must be a string from \"1.0\"
-        to \"1.6\".  If it is not one of these, version \"1.1\" is assumed.
+        The VOTABLE version to check, which must be a string \"1.0\",
+        \"1.1\", \"1.2\" or \"1.3\".  If it is not one of these,
+        version \"1.1\" is assumed.
 
         For version \"1.0\", it is checked against a DTD, since that
         version did not have an XML Schema.
@@ -115,14 +115,13 @@ def validate_schema(filename, version="1.1"):
         Returns the returncode from xmllint and the stdout and stderr
         as strings
     """
-    supported_schemas = ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6"]
+    if version not in ("1.0", "1.1", "1.2", "1.3"):
+        log.info(f"{filename} has version {version}, using schema 1.1")
+        version = "1.1"
 
-    if version == "1.0":
-        schema_path = data.get_pkg_data_filename("data/VOTable.dtd")
-    else:
-        if version not in supported_schemas:
-            log.info(f"{filename} has version {version}, using schema 1.1")
-            version = "1.1"
+    if version in ("1.1", "1.2", "1.3"):
         schema_path = data.get_pkg_data_filename(f"data/VOTable.v{version}.xsd")
+    else:
+        schema_path = data.get_pkg_data_filename("data/VOTable.dtd")
 
     return validate.validate_schema(filename, schema_path)

@@ -164,34 +164,6 @@ position and velocity components. For other frames, these are just ``x,y,z`` and
      (v_x, v_y, v_z) in km / s
         (31., -10., 75.)>
 
-To specify the velocity components along the directions of increasing
-longitude and latitude in physical units (i.e., the proper motions times the
-distance) instead of as proper motions, use
-`~astropy.coordinates.SphericalPhysicalDifferential`, for which the components
-are called ``v_{lon}``, ``v_{lat}``, and ``radial_velocity``::
-
-    >>> from astropy.coordinates import SphericalPhysicalDifferential
-    >>> Galactic(l=11.23*u.degree, b=58.13*u.degree, distance=150*u.pc,
-    ...          v_l=15.17*u.km/u.s, v_b=-39.73*u.km/u.s,
-    ...          radial_velocity=23.42*u.km/u.s,
-    ...          differential_type=SphericalPhysicalDifferential)  # doctest: +FLOAT_CMP
-    <Galactic Coordinate: (l, b, distance) in (deg, deg, pc)
-        (11.23, 58.13, 150.)
-     (v_l, v_b, radial_velocity) in km / s
-        (15.17, -39.73, 23.42)>
-
-This can also be used to convert proper motions to velocities::
-
-    >>> gal = Galactic(l=11.23*u.degree, b=58.13*u.degree, distance=150*u.pc,
-    ...                pm_l_cosb=21.34*u.mas/u.yr, pm_b=-55.89*u.mas/u.yr,
-    ...                radial_velocity=23.42*u.km/u.s)
-    >>> gal.set_representation_cls(s=SphericalPhysicalDifferential)
-    >>> gal  # doctest: +FLOAT_CMP
-    <Galactic Coordinate: (l, b, distance) in (deg, deg, pc)
-        (11.23, 58.13, 150.)
-     (v_l, v_b, radial_velocity) in km / s
-        (15.17424595, -39.74173413, 23.42)>
-
 ..
   EXAMPLE END
 
@@ -445,10 +417,8 @@ radial velocity of 10 km/s:
                radial_velocity=[10]*1000*u.km/u.s,
                location=location, obstime=time)
     gcrs = aa.transform_to(GCRS(obstime=time))
-
-    fig, ax = plt.subplots()
-    ax.scatter(time.datetime, gcrs.radial_velocity.to(u.km / u.s))
-    ax.set_ylabel("RV [km/s]")
+    plt.plot_date(time.plot_date, gcrs.radial_velocity.to(u.km/u.s))
+    plt.ylabel('RV [km/s]')
 
 This seems plausible: the radial velocity should indeed be very close to 10 km/s
 because the frame does not involve a velocity shift.
@@ -466,9 +436,8 @@ the same: the radial velocity should be essentially the same in both frames:
                radial_velocity=[10]*1000*u.km/u.s,
                location=location, obstime=time)
     gcrs = aa.transform_to(GCRS(obstime=time))
-
-    ax.scatter(time.datetime, gcrs.radial_velocity.to(u.km / u.s))
-    ax.set_ylabel("RV [km/s]")
+    plt.plot_date(time.plot_date, gcrs.radial_velocity.to(u.km/u.s))
+    plt.ylabel('RV [km/s]')
 
 But this result is nonsense, with values from -1000 to 1000 km/s instead of the
 ~10 km/s we expected. The root of the problem here is that the machine
@@ -600,7 +569,7 @@ radial velocity and :math:`v_b` is the barycentric correction returned by
 the barycentric correction in this way leads to errors of order 3 m/s.
 
 The barycentric correction in `~astropy.coordinates.SkyCoord.radial_velocity_correction` is consistent
-with the IDL implementation of
+with the `IDL implementation <http://astroutils.astronomy.ohio-state.edu/exofast/barycorr.html>`_ of
 the Wright & Eastmann (2014) paper to a level of 10 mm/s for a source at
 infinite distance. We do not include the Shapiro delay nor the light
 travel time correction from equation 28 of that paper. The neglected terms

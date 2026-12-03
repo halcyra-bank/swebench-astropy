@@ -1,120 +1,21 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
 # Dependencies
-from collections import defaultdict
-from contextlib import contextmanager
-from contextvars import ContextVar
-
 import numpy as np
 
 # Project
 from astropy import units as u
-from astropy.time import Time
 from astropy.utils import ShapedLikeNDArray
-
-from .earth import EarthLocation
-from .representation import BaseDifferential, CartesianRepresentation
 
 __all__ = [
     "Attribute",
-    "CartesianRepresentationAttribute",
-    "CoordinateAttribute",
-    "DifferentialAttribute",
-    "EarthLocationAttribute",
-    "QuantityAttribute",
     "TimeAttribute",
-    "impose_frame_attributes",
+    "QuantityAttribute",
+    "EarthLocationAttribute",
+    "CoordinateAttribute",
+    "CartesianRepresentationAttribute",
+    "DifferentialAttribute",
 ]
-
-_imposed_attributes: ContextVar[defaultdict | None] = ContextVar(
-    "_imposed_attributes", default=None
-)
-
-
-def _get_imposed_attributes():
-    """A helper function so that we don't have a mutable default in ContextVar."""
-    return _imposed_attributes.get() or {}
-
-
-@contextmanager
-def impose_frame_attributes(**kwargs):
-    """
-    Assume a value of one or more frame attributes.
-
-    Parameters
-    ----------
-    kwargs
-        This function accepts any keyword arguments and will override
-        any frame attribute with a name matching that of the keyword
-        name.
-
-    Examples
-    --------
-    >>> import astropy.units as u
-    >>> from astropy.coordinates import EarthLocation, SkyCoord
-    >>> from astropy.coordinates.attributes import impose_frame_attributes
-
-    >>> location = EarthLocation(-5466045*u.m, -2404388*u.m, 2242133*u.m)
-
-    Say you have two coordinates that represent points in images which are very close in time but not exactly the same:
-
-    >>> coord1 = SkyCoord(10, 20, unit=u.deg, obstime="2026-01-01T00:00:00", location=location, frame="altaz")
-    >>> coord2 = SkyCoord(10, 20, unit=u.deg, obstime="2026-01-01T00:01:00", location=location, frame="altaz")
-
-    If you transform these to other frames, they will give slightly different results:
-
-    >>> coord1.transform_to("icrs")
-    <SkyCoord (ICRS): (ra, dec) in deg
-        (36.10412254, 80.47633131)>
-    >>> coord2.transform_to("icrs")
-    <SkyCoord (ICRS): (ra, dec) in deg
-        (36.35158456, 80.47671193)>
-
-    If however, you are happy to ignore this small change in observer
-    location, and you want to avoid more complex transformations or
-    other effects through the transform graph, you can do this:
-
-    >>> with impose_frame_attributes(obstime="2026-01-01T00:00:00"):
-    ...     coord2.transform_to("icrs")
-    <SkyCoord (ICRS): (ra, dec) in deg
-        (36.10412254, 80.47633131)>
-
-    Another example is computing the separation between two `~.HCRS` frames with slightly different obstimes.
-
-    >>> import astropy.units as u
-    >>> from astropy.coordinates import SkyCoord
-
-    >>> coord1 = SkyCoord(10*u.deg, 20*u.deg, frame='hcrs', obstime='2026-01-01 00:00:00')
-    >>> coord2 = SkyCoord(20*u.deg, 30*u.deg, frame='hcrs', obstime='2026-01-01 00:00:00.001')
-
-    When you try and compute the separation an error is raised because of the origin shift.
-
-    >>> print(coord1.separation(coord2))  # doctest: +SKIP
-    ...
-    astropy.units.errors.UnitsError: The input HCRS coordinates do not have length units. This probably means you created coordinates with lat/lon but no distance.  Heliocentric<->ICRS transforms cannot function in this case because there is an origin shift.
-
-    However, using this context manager:
-
-    >>> with impose_frame_attributes(obstime=coord1.obstime):
-    ...     print(coord1.separation(coord2))
-    13d28m54.20360928s
-
-    Both of these examples are trivial when constructing coordinates
-    like this, but when operating on a large number of coordinates
-    read from a file or with coordinate transforms in packages such as
-    ``reproject``, it becomes harder to make these changes manually.
-    """
-    # Get the current imposed attributes
-    current_attrs = _get_imposed_attributes()
-    # Build the new set, overriding current with kwargs
-    new_attrs = {**current_attrs, **kwargs}
-    # Set the new imposed attrs, but make sure it's still a defaultdict
-    token = _imposed_attributes.set(defaultdict(lambda: None, new_attrs))
-    try:
-        yield
-    finally:
-        # Reset to previous value using token
-        _imposed_attributes.reset(token)
 
 
 class Attribute:
@@ -150,32 +51,14 @@ class Attribute:
     secondary_attribute : str
         Name of a secondary instance attribute which supplies the value if
         ``default is None`` and no value was supplied during initialization.
-    doc : str
-        Description of the frame attribute for help and documentation.
-        Information on the default value will be appended to this description.
     """
 
     name = "<unbound>"
 
-    def __init__(
-        self, default=None, secondary_attribute="", *, doc="A frame attribute"
-    ):
+    def __init__(self, default=None, secondary_attribute=""):
         self.default = default
         self.secondary_attribute = secondary_attribute
         super().__init__()
-
-        # Replace the class docstring with the custom docstring
-        self.__doc__ = doc
-
-        # Add information on the default value
-        if self.default is not None:
-            self.__doc__ += f"\n\nDefault: {self.default}"
-        elif self.secondary_attribute != "":
-            self.__doc__ += (
-                f"\n\nDefault: taken from `{self.secondary_attribute}` frame attribute"
-            )
-        else:
-            self.__doc__ += "\n\nNo default value"
 
     def __set_name__(self, owner, name):
         self.name = name
@@ -216,16 +99,11 @@ class Attribute:
 
     def __get__(self, instance, frame_cls=None):
         if instance is None:
-            # Return the descriptor instance to enable the retrieval of the docstring
-            return self
-
-        if (imposed_value := _get_imposed_attributes().get(self.name)) is not None:
-            out = imposed_value
+            out = self.default
         else:
             out = getattr(instance, "_" + self.name, self.default)
-
-        if out is None:
-            out = getattr(instance, self.secondary_attribute, self.default)
+            if out is None:
+                out = getattr(instance, self.secondary_attribute, self.default)
 
         out, converted = self.convert_input(out)
         if instance is not None:
@@ -252,7 +130,7 @@ class Attribute:
 
                 converted = True
 
-            if converted and not imposed_value:
+            if converted:
                 setattr(instance, "_" + self.name, out)
 
         return out
@@ -274,8 +152,6 @@ class TimeAttribute(Attribute):
     secondary_attribute : str
         Name of a secondary instance attribute which supplies the value if
         ``default is None`` and no value was supplied during initialization.
-    doc : str
-        Description of the frame attribute for help and documentation
     """
 
     def convert_input(self, value):
@@ -299,6 +175,8 @@ class TimeAttribute(Attribute):
         ValueError
             If the input is not valid for this attribute.
         """
+        from astropy.time import Time
+
         if value is None:
             return None, False
 
@@ -333,12 +211,10 @@ class CartesianRepresentationAttribute(Attribute):
     unit : unit-like or None
         Name of a unit that the input will be converted into. If None, no
         unit-checking or conversion is performed
-    doc : str
-        Description of the frame attribute for help and documentation
     """
 
-    def __init__(self, default=None, secondary_attribute="", unit=None, **kwargs):
-        super().__init__(default, secondary_attribute, **kwargs)
+    def __init__(self, default=None, secondary_attribute="", unit=None):
+        super().__init__(default, secondary_attribute)
         self.unit = unit
 
     def convert_input(self, value):
@@ -372,16 +248,8 @@ class CartesianRepresentationAttribute(Attribute):
             return CartesianRepresentation(np.zeros(3) * self.unit), True
         else:
             # is it a CartesianRepresentation with correct unit?
-            try:
-                cartesian = value.to_cartesian()
-            except AttributeError:
-                converted = False
-            else:
-                converted = cartesian is not value
-                value = cartesian
-
             if hasattr(value, "xyz") and value.xyz.unit == self.unit:
-                return value, converted
+                return value, False
 
             converted = True
             # if it's a CartesianRepresentation, get the xyz Quantity
@@ -421,13 +289,9 @@ class QuantityAttribute(Attribute):
         unit-checking or conversion is performed
     shape : tuple or None, optional
         If given, specifies the shape the attribute must be
-    doc : str
-        Description of the frame attribute for help and documentation
     """
 
-    def __init__(
-        self, default=None, secondary_attribute="", unit=None, shape=None, **kwargs
-    ):
+    def __init__(self, default=None, secondary_attribute="", unit=None, shape=None):
         if default is None and unit is None:
             raise ValueError(
                 "Either a default quantity value must be provided, or a unit must "
@@ -440,7 +304,7 @@ class QuantityAttribute(Attribute):
         self.unit = unit
         self.shape = shape
         default = self.convert_input(default)[0]
-        super().__init__(default, secondary_attribute, **kwargs)
+        super().__init__(default, secondary_attribute)
 
     def convert_input(self, value):
         """
@@ -477,7 +341,7 @@ class QuantityAttribute(Attribute):
             )
 
         oldvalue = value
-        value = u.Quantity(oldvalue, self.unit, copy=None)
+        value = u.Quantity(oldvalue, self.unit, copy=False)
         if self.shape is not None and value.shape != self.shape:
             if value.shape == () and oldvalue == 0:
                 # Allow a single 0 to fill whatever shape is needed.
@@ -506,8 +370,6 @@ class EarthLocationAttribute(Attribute):
     secondary_attribute : str
         Name of a secondary instance attribute which supplies the value if
         ``default is None`` and no value was supplied during initialization.
-    doc : str
-        Description of the frame attribute for help and documentation
     """
 
     def convert_input(self, value):
@@ -566,13 +428,11 @@ class CoordinateAttribute(Attribute):
     secondary_attribute : str
         Name of a secondary instance attribute which supplies the value if
         ``default is None`` and no value was supplied during initialization.
-    doc : str
-        Description of the frame attribute for help and documentation
     """
 
-    def __init__(self, frame, default=None, secondary_attribute="", **kwargs):
+    def __init__(self, frame, default=None, secondary_attribute=""):
         self._frame = frame
-        super().__init__(default, secondary_attribute, **kwargs)
+        super().__init__(default, secondary_attribute)
 
     def convert_input(self, value):
         """
@@ -625,19 +485,15 @@ class DifferentialAttribute(Attribute):
     secondary_attribute : str
         Name of a secondary instance attribute which supplies the value if
         ``default is None`` and no value was supplied during initialization.
-    doc : str
-        Description of the frame attribute for help and documentation
     """
 
-    def __init__(
-        self, default=None, allowed_classes=None, secondary_attribute="", **kwargs
-    ):
+    def __init__(self, default=None, allowed_classes=None, secondary_attribute=""):
         if allowed_classes is not None:
             self.allowed_classes = tuple(allowed_classes)
         else:
             self.allowed_classes = BaseDifferential
 
-        super().__init__(default, secondary_attribute, **kwargs)
+        super().__init__(default, secondary_attribute)
 
     def convert_input(self, value):
         """
@@ -674,3 +530,8 @@ class DifferentialAttribute(Attribute):
                 )
 
         return value, True
+
+
+# do this here to prevent a series of complicated circular imports
+from .earth import EarthLocation  # noqa: E402
+from .representation import BaseDifferential, CartesianRepresentation  # noqa: E402

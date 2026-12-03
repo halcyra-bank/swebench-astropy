@@ -1,74 +1,67 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
-
 import inspect
 import itertools
-from io import StringIO
-from types import FunctionType, ModuleType
 
 import numpy as np
 import numpy.lib.recfunctions as rfn
 import pytest
-from numpy.testing import assert_allclose, assert_array_equal
-from numpy.testing.overrides import allows_array_function_override
+from numpy.testing import assert_array_equal
 
 from astropy import units as u
 from astropy.units.quantity_helper.function_helpers import (
+    ARRAY_FUNCTION_ENABLED,
     DISPATCHED_FUNCTIONS,
     FUNCTION_HELPERS,
     IGNORED_FUNCTIONS,
     SUBCLASS_SAFE_FUNCTIONS,
-    SUPPORTED_NEP35_FUNCTIONS,
     TBD_FUNCTIONS,
     UNSUPPORTED_FUNCTIONS,
 )
-from astropy.utils.compat import NUMPY_LT_2_1, NUMPY_LT_2_2, NUMPY_LT_2_4, NUMPY_LT_2_6
+from astropy.utils.compat import NUMPY_LT_1_23, NUMPY_LT_1_24
 
-VAR_POSITIONAL = inspect.Parameter.VAR_POSITIONAL
-VAR_KEYWORD = inspect.Parameter.VAR_KEYWORD
-POSITIONAL_ONLY = inspect.Parameter.POSITIONAL_ONLY
-KEYWORD_ONLY = inspect.Parameter.KEYWORD_ONLY
-POSITIONAL_OR_KEYWORD = inspect.Parameter.POSITIONAL_OR_KEYWORD
-EMPTY_DEFAULT = inspect.Parameter.empty
-
-ARCSEC_PER_DEGREE = 60 * 60
-ARCSEC_PER_RADIAN = ARCSEC_PER_DEGREE * np.rad2deg(1)
+needs_array_function = pytest.mark.xfail(
+    not ARRAY_FUNCTION_ENABLED, reason="Needs __array_function__ support"
+)
 
 
 # To get the functions that could be covered, we look for those that
-# are in modules we care about and have been overridden.
-def get_wrapped_functions(*modules: ModuleType) -> set[FunctionType]:
-    return {
-        f
-        for module in modules
-        for f in module.__dict__.values()
-        if callable(f) and allows_array_function_override(f)
-    }
+# are wrapped.  Of course, this does not give a full list pre-1.17.
+def get_wrapped_functions(*modules):
+    wrapped_functions = {}
+    for mod in modules:
+        for name, f in mod.__dict__.items():
+            if f is np.printoptions or name.startswith("_"):
+                continue
+            if callable(f) and hasattr(f, "__wrapped__"):
+                wrapped_functions[name] = f
+    return wrapped_functions
 
 
-def get_covered_functions(ns: dict) -> set[FunctionType]:
-    """Identify all functions that are covered by tests.
+all_wrapped_functions = get_wrapped_functions(
+    np, np.fft, np.linalg, np.lib.recfunctions
+)
+all_wrapped = set(all_wrapped_functions.values())
 
-    Looks through the namespace (typically, ``locals()``) for classes that
-    have ``test_<name>`` members, and returns a set of the functions with
-    those names.  By default, the names are looked up on `numpy`, but each
-    class can override this by having a ``tested_module`` attribute (e.g.,
-    ``tested_module = np.linalg``).
 
+class CoverageMeta(type):
+    """Meta class that tracks which functions are covered by tests.
+
+    Assumes that a test is called 'test_<function_name>'.
     """
+
     covered = set()
-    for test_cls in filter(inspect.isclass, ns.values()):
-        module = getattr(test_cls, "tested_module", np)
-        covered |= {
-            function
-            for k, v in test_cls.__dict__.items()
-            if inspect.isfunction(v)
-            and k.startswith("test_")
-            and (function := getattr(module, k.removeprefix("test_"), None)) is not None
-        }
-    return covered
+
+    def __new__(mcls, name, bases, members):
+        for k, v in members.items():
+            if inspect.isfunction(v) and k.startswith("test"):
+                f = k.replace("test_", "")
+                if f in all_wrapped_functions:
+                    mcls.covered.add(all_wrapped_functions[f])
+
+        return super().__new__(mcls, name, bases, members)
 
 
-class BasicTestSetup:
+class BasicTestSetup(metaclass=CoverageMeta):
     """Test setup for functions that should not change the unit.
 
     Also provides a default Quantity with shape (3, 3) and units of m.
@@ -80,18 +73,10 @@ class BasicTestSetup:
 
 class InvariantUnitTestSetup(BasicTestSetup):
     def check(self, func, *args, **kwargs):
-        out = func(self.q, *args, **kwargs)
-        expected = func(self.q.value, *args, **kwargs)
-
-        if isinstance(expected, tuple):
-            assert isinstance(out, tuple)
-        else:
-            out = (out,)
-            expected = (expected,)
-
-        for a, e in zip(out, expected, strict=True):
-            assert a.shape == e.shape
-            assert_array_equal(a.view(np.ndarray), e)
+        o = func(self.q, *args, **kwargs)
+        expected = func(self.q.value, *args, **kwargs) * self.q.unit
+        assert o.shape == expected.shape
+        assert np.all(o == expected)
 
 
 class NoUnitTestSetup(BasicTestSetup):
@@ -202,9 +187,6 @@ class TestShapeManipulation(InvariantUnitTestSetup):
         assert type(a1) is np.ndarray
         assert type(a2) is np.ndarray
 
-    def test_matrix_transpose(self):
-        self.check(np.matrix_transpose)
-
 
 class TestArgFunctions(NoUnitTestSetup):
     def test_argmin(self):
@@ -232,6 +214,7 @@ class TestArgFunctions(NoUnitTestSetup):
     def test_argwhere(self):
         self.check(np.argwhere)
 
+    @needs_array_function
     def test_argpartition(self):
         self.check(np.argpartition, 2)
 
@@ -261,6 +244,7 @@ class TestAlongAxis(BasicTestSetup):
         expected = np.apply_along_axis(np.square, axis, self.q.value) * self.q.unit**2
         assert_array_equal(out, expected)
 
+    @needs_array_function
     @pytest.mark.parametrize("axes", ((1,), (0,), (0, 1)))
     def test_apply_over_axes(self, axes):
         def function(x, axis):
@@ -295,11 +279,18 @@ class TestRealImag(InvariantUnitTestSetup):
 
 
 class TestCopyAndCreation(InvariantUnitTestSetup):
+    @needs_array_function
     def test_copy(self):
         self.check(np.copy)
         # Also as kwarg
         copy = np.copy(a=self.q)
         assert_array_equal(copy, self.q)
+
+    @needs_array_function
+    def test_asfarray(self):
+        self.check(np.asfarray)
+        farray = np.asfarray(a=self.q)
+        assert_array_equal(farray, self.q)
 
     def test_empty_like(self):
         o = np.empty_like(self.q)
@@ -321,6 +312,7 @@ class TestCopyAndCreation(InvariantUnitTestSetup):
     def test_ones_like(self):
         self.check(np.ones_like)
 
+    @needs_array_function
     def test_full_like(self):
         o = np.full_like(self.q, 0.5 * u.km)
         expected = np.empty_like(self.q.value) * u.m
@@ -329,218 +321,12 @@ class TestCopyAndCreation(InvariantUnitTestSetup):
         with pytest.raises(u.UnitsError):
             np.full_like(self.q, 0.5 * u.s)
 
-    def test_astype(self):
-        int32q = self.q.astype("int32")
-        assert_array_equal(np.astype(int32q, "int32"), int32q)
-
-    @pytest.mark.parametrize(
-        "args, kwargs, expected",
-        [
-            pytest.param(
-                (1 * u.radian,),
-                {},
-                np.arange(1, dtype=float),
-                id="pos: stop",
-            ),
-            pytest.param(
-                (0 * u.degree, 1 * u.radian),
-                {},
-                np.arange(1, dtype=float),
-                id="pos: start, stop",
-            ),
-            pytest.param(
-                (0 * u.degree, 1 * u.radian, 1 * u.arcsec),
-                {},
-                np.arange(ARCSEC_PER_RADIAN, dtype=float),
-                id="pos: start, stop, step",
-            ),
-            pytest.param(
-                (0 * u.degree, 1 * u.radian),
-                {"step": 1 * u.arcsec},
-                np.arange(ARCSEC_PER_RADIAN, dtype=float),
-                id="pos: start, stop; kw: step",
-            ),
-            pytest.param(
-                (0 * u.radian,),
-                {"stop": 5 * u.radian},
-                np.rad2deg(np.arange(5, dtype=float) * ARCSEC_PER_DEGREE),
-                id="pos: start; kw: stop",
-            ),
-            pytest.param(
-                (10,),
-                {"step": 2},
-                np.arange(10, step=2, dtype=float) * ARCSEC_PER_DEGREE,
-                id="pos: stop; kw: step; unit from like",
-            ),
-            pytest.param(
-                (10 * u.radian, None),
-                {},
-                np.rad2deg(np.arange(10, dtype=float) * ARCSEC_PER_DEGREE),
-                id="pos: stop, None",
-            ),
-            pytest.param(
-                (10 * u.radian, None, 1),
-                {},
-                np.rad2deg(np.arange(10, dtype=float) * ARCSEC_PER_DEGREE),
-                id="pos: stop, None, 1",
-            ),
-        ],
-    )
-    def test_arange(self, args, kwargs, expected):
-        arr = np.arange(*args, **kwargs, like=u.Quantity([], u.degree))
-        assert type(arr) is u.Quantity
-        if any(hasattr(arg, "unit") for arg in itertools.chain(args, kwargs.keys())):
-            expected_unit = u.radian
-        else:
-            expected_unit = u.degree
-        assert arr.unit == expected_unit
-        assert arr.dtype == expected.dtype
-        assert_allclose(arr.to_value(u.arcsec), expected)
-
-    def test_arange_like_quantity_subclass(self):
-        class AngularUnits(u.SpecificTypeQuantity):
-            _equivalent_unit = u.radian
-
-        arr = np.arange(
-            0 * u.radian, 10 * u.radian, 1 * u.radian, like=AngularUnits([], u.radian)
-        )
-        assert type(arr) is AngularUnits
-        assert arr.unit == u.radian
-        assert arr.dtype == np.dtype(float)
-        assert_array_equal(arr.value, np.arange(10))
-
-    def test_arange_default_unit(self):
-        arr = np.arange(10, like=u.Quantity([], u.s))
-        assert type(arr) is u.Quantity
-        assert arr.unit == u.s
-
-    def test_arange_invalid_inputs(self):
-        with pytest.raises(
-            TypeError,
-            match="stop without a unit cannot be combined with start or step",
-        ):
-            np.arange(0 * u.radian, 10, like=u.Quantity([], u.s))
-
-    def test_arange_unit_from_stop(self):
-        Q = 1 * u.km
-        start = 1 * u.s
-        stop = 10 * u.min
-        a = np.arange(start, stop, like=Q)
-        b = np.arange(start, stop=stop, like=Q)
-        assert a.unit == stop.unit
-        assert b.unit == stop.unit
-        assert_array_equal(a.value, b.value)
-
-
-class TestArrayCreation(BasicTestSetup):
-    def check(self, func, *args, skip_equality_check=False, **kwargs):
-        o = func(*args, **kwargs, like=self.q)
-        assert type(o) is type(self.q)
-        assert o.unit == self.q.unit
-        if skip_equality_check:
-            return
-        expected = func(*args, **kwargs) << self.q.unit
-        assert_array_equal(o, expected)
-
-    def test_empty(self):
-        self.check(np.empty, (2, 2), skip_equality_check=True)
-
-    def test_ones(self):
-        self.check(np.ones, (2, 2))
-
-    def test_zeros(self):
-        self.check(np.zeros, (2, 2))
-
-    def test_full(self):
-        self.check(np.full, (2, 2), 2)
-
-    def test_full_unit_from_fill_value(self):
-        Q = 1 * u.km
-        arr1 = np.full((2, 2), 2, like=Q)
-        arr2 = np.full((2, 2), 2 * u.s, like=Q)
-        assert type(arr2) is u.Quantity
-        assert arr2.unit == u.s
-        assert_array_equal(arr2.value, arr1.value)
-
-    def test_require(self):
-        self.check(np.require, np.arange(10))
-
-    def test_array(self):
-        self.check(np.array, np.arange(10))
-
-    def test_array_unit_from_data(self):
-        # check that input unit takes precedence over like arg
-        Q = np.arange(10) << u.km
-        arr2 = np.array(Q.value << u.cm, like=Q)
-        assert type(arr2) is u.Quantity
-        assert arr2.unit == u.cm
-        assert_array_equal(arr2.value, Q.value)
-
-    def test_asarray(self):
-        self.check(np.asarray, np.arange(10))
-
-    def test_asanyarray(self):
-        self.check(np.asanyarray, np.arange(10))
-
-    def test_ascontiguousarray(self):
-        self.check(np.ascontiguousarray, np.arange(10))
-
-    def test_asfortranarray(self):
-        self.check(np.asfortranarray, np.arange(10))
-
-    def test_genfromtxt(self):
-        s = StringIO("1.0,2.0,3.0")
-        self.check(np.genfromtxt, s, delimiter=",", skip_equality_check=True)
-
-    def test_loadtxt(self):
-        s = StringIO("0 1\n2 3")
-        self.check(np.loadtxt, s, skip_equality_check=True)
-
-    def test_fromfile(self, tmp_path):
-        arr = np.arange(10)
-        test_file = tmp_path / "arr.npy"
-        arr.tofile(test_file)
-        self.check(np.fromfile, test_file)
-
-    def test_frombuffer(self):
-        self.check(np.frombuffer, b"\x01\x02\x03", dtype=np.uint8)
-
-    def test_fromfunction(self):
-        self.check(np.fromfunction, lambda i, j: i * j, (3, 3))
-
-    def test_fromfunction_unit_from_retv(self):
-        Q = [1, 2, 3] << u.cm
-        arr = np.fromfunction(lambda i, j: (i * j) << u.s, (3, 3), like=Q)
-        assert type(arr) is u.Quantity
-        assert arr.unit == u.s
-
-    def test_fromiter(self):
-        it = (i * i for i in range(3))
-        self.check(
-            np.fromiter,
-            it,
-            dtype=np.dtype((int, 3)),
-            # cannot generate another array after consuming the iterator
-            skip_equality_check=True,
-        )
-
-    def test_fromstring(self):
-        self.check(np.fromstring, "1 2 3", sep=" ")
-
-    def test_identity(self):
-        self.check(np.identity, 3)
-
-    def test_eye(self):
-        self.check(np.eye, 3)
-
-    def test_tri(self):
-        self.check(np.tri, 3)
-
 
 class TestAccessingParts(InvariantUnitTestSetup):
     def test_diag(self):
         self.check(np.diag)
 
+    @needs_array_function
     def test_diag_1d_input(self):
         # Also check 1-D case; drops unit w/o __array_function__.
         q = self.q.ravel()
@@ -585,7 +371,7 @@ class TestAccessingParts(InvariantUnitTestSetup):
         self.check(np.take, 1)
 
 
-class TestSettingParts:
+class TestSettingParts(metaclass=CoverageMeta):
     def test_put(self):
         q = np.arange(3.0) * u.m
         np.put(q, [0, 2], [50, 150] * u.cm)
@@ -593,6 +379,7 @@ class TestSettingParts:
         expected = [50, 100, 150] * u.cm
         assert np.all(q == expected)
 
+    @needs_array_function
     def test_putmask(self):
         q = np.arange(3.0) * u.m
         mask = [True, False, True]
@@ -611,6 +398,7 @@ class TestSettingParts:
         expected = np.array([0.5, 1.0, 1.5])
         assert np.all(a == expected)
 
+    @needs_array_function
     def test_place(self):
         q = np.arange(3.0) * u.m
         np.place(q, [True, False, True], [50, 150] * u.cm)
@@ -624,6 +412,7 @@ class TestSettingParts:
         expected = np.array([0.5, 1.0, 1.5])
         assert np.all(a == expected)
 
+    @needs_array_function
     def test_copyto(self):
         q = np.arange(3.0) * u.m
         np.copyto(q, [50, 0, 150] * u.cm, where=[True, False, True])
@@ -654,11 +443,12 @@ class TestRepeat(InvariantUnitTestSetup):
     def test_repeat(self):
         self.check(np.repeat, 2)
 
+    @needs_array_function
     def test_resize(self):
         self.check(np.resize, (4, 4))
 
 
-class TestConcatenate:
+class TestConcatenate(metaclass=CoverageMeta):
     def setup_method(self):
         self.q1 = np.arange(6.0).reshape(2, 3) * u.m
         self.q2 = self.q1.to(u.cm)
@@ -672,6 +462,7 @@ class TestConcatenate:
         assert o.shape == expected.shape
         assert np.all(o == expected)
 
+    @needs_array_function
     def test_concatenate(self):
         self.check(np.concatenate)
         self.check(np.concatenate, axis=1)
@@ -697,27 +488,34 @@ class TestConcatenate:
         with pytest.raises(TypeError):
             np.concatenate([self.q1, object()])
 
+    @needs_array_function
     def test_stack(self):
         self.check(np.stack)
 
+    @needs_array_function
     def test_column_stack(self):
         self.check(np.column_stack)
 
+    @needs_array_function
     def test_hstack(self):
         self.check(np.hstack)
 
+    @needs_array_function
     def test_vstack(self):
         self.check(np.vstack)
 
+    @needs_array_function
     def test_dstack(self):
         self.check(np.dstack)
 
+    @needs_array_function
     def test_block(self):
         self.check(np.block)
 
         result = np.block([[0.0, 1.0 * u.m], [1.0 * u.cm, 2.0 * u.km]])
         assert np.all(result == np.block([[0, 1.0], [0.01, 2000.0]]) << u.m)
 
+    @needs_array_function
     def test_append(self):
         out = np.append(self.q1, self.q2, axis=0)
         assert out.unit == self.q1.unit
@@ -734,6 +532,7 @@ class TestConcatenate:
         expected = np.append(a, 0.5) * u.dimensionless_unscaled
         assert np.all(result == expected)
 
+    @needs_array_function
     def test_insert(self):
         # Unit of inserted values is not ignored.
         q = np.arange(12.0).reshape(6, 2) * u.m
@@ -759,6 +558,7 @@ class TestConcatenate:
         with pytest.raises(u.UnitsError):
             np.insert(q, (3, 5), 0.0 * u.s)
 
+    @needs_array_function
     def test_pad(self):
         q = np.arange(1.0, 6.0) * u.m
         out = np.pad(q, (2, 3), "constant", constant_values=(0.0, 150.0 * u.cm))
@@ -779,7 +579,7 @@ class TestConcatenate:
         assert np.all(out3 == expected3)
 
 
-class TestSplit:
+class TestSplit(metaclass=CoverageMeta):
     def setup_method(self):
         self.q = np.arange(54.0).reshape(3, 3, 6) * u.m
 
@@ -806,18 +606,8 @@ class TestSplit:
     def test_dsplit(self):
         self.check(np.dsplit, [1])
 
-    @pytest.mark.skipif(NUMPY_LT_2_1, reason="np.unstack is new in Numpy 2.1")
-    def test_unstack(self):
-        self.check(np.unstack)
-
 
 class TestUfuncReductions(InvariantUnitTestSetup):
-    def test_max(self):
-        self.check(np.max)
-
-    def test_min(self):
-        self.check(np.min)
-
     def test_amax(self):
         self.check(np.amax)
 
@@ -830,10 +620,6 @@ class TestUfuncReductions(InvariantUnitTestSetup):
     def test_cumsum(self):
         self.check(np.cumsum)
 
-    @pytest.mark.skipif(NUMPY_LT_2_1, reason="np.cumulative_sum is new in NumPy 2.1")
-    def test_cumulative_sum(self):
-        self.check(np.cumulative_sum, axis=1)
-
     def test_any(self):
         with pytest.raises(TypeError):
             np.any(self.q)
@@ -842,23 +628,29 @@ class TestUfuncReductions(InvariantUnitTestSetup):
         with pytest.raises(TypeError):
             np.all(self.q)
 
+    def test_sometrue(self):
+        with pytest.raises(TypeError):
+            np.sometrue(self.q)
+
+    def test_alltrue(self):
+        with pytest.raises(TypeError):
+            np.alltrue(self.q)
+
     def test_prod(self):
         with pytest.raises(u.UnitsError):
             np.prod(self.q)
+
+    def test_product(self):
+        with pytest.raises(u.UnitsError):
+            np.product(self.q)
 
     def test_cumprod(self):
         with pytest.raises(u.UnitsError):
             np.cumprod(self.q)
 
-    @pytest.mark.skipif(NUMPY_LT_2_1, reason="np.cumulative_prod is new in NumPy 2.1")
-    def test_cumulative_prod(self):
+    def test_cumproduct(self):
         with pytest.raises(u.UnitsError):
-            np.cumulative_prod(self.q, axis=1)
-
-    @pytest.mark.skipif(NUMPY_LT_2_6, reason="np.top_k is new in Numpy 2.6")
-    def test_top_k(self):
-        self.check(np.top_k, 1)
-        self.check(np.top_k, 2)
+            np.cumproduct(self.q)
 
 
 class TestUfuncLike(InvariantUnitTestSetup):
@@ -866,13 +658,12 @@ class TestUfuncLike(InvariantUnitTestSetup):
         self.check(np.ptp)
         self.check(np.ptp, axis=0)
 
-    def test_round(self):
-        self.check(np.round)
+    def test_round_(self):
+        self.check(np.round_)
 
     def test_around(self):
         self.check(np.around)
 
-    @pytest.mark.filterwarnings("ignore:numpy.fix is deprecated:DeprecationWarning")
     def test_fix(self):
         self.check(np.fix)
 
@@ -901,6 +692,7 @@ class TestUfuncLike(InvariantUnitTestSetup):
         )
         assert np.all(out == expected)
 
+    @needs_array_function
     def test_sinc(self):
         q = [0.0, 3690.0, -270.0, 690.0] * u.deg
         out = np.sinc(q)
@@ -910,11 +702,13 @@ class TestUfuncLike(InvariantUnitTestSetup):
         with pytest.raises(u.UnitsError):
             np.sinc(1.0 * u.one)
 
+    @needs_array_function
     def test_where(self):
         out = np.where([True, False, True], self.q, 1.0 * u.km)
         expected = np.where([True, False, True], self.q.value, 1000.0) * self.q.unit
         assert np.all(out == expected)
 
+    @needs_array_function
     def test_choose(self):
         # from np.choose docstring
         a = np.array([0, 1]).reshape((2, 1, 1))
@@ -925,6 +719,7 @@ class TestUfuncLike(InvariantUnitTestSetup):
         expected = np.choose(a, (q1.value, q2.to_value(q1.unit))) * u.cm
         assert np.all(out == expected)
 
+    @needs_array_function
     def test_select(self):
         q = self.q
         out = np.select(
@@ -936,18 +731,22 @@ class TestUfuncLike(InvariantUnitTestSetup):
         )
         assert np.all(out == expected)
 
+    @needs_array_function
     def test_real_if_close(self):
         q = np.array([1 + 0j, 0 + 1j, 1 + 1j, 0 + 0j]) * u.m
         out = np.real_if_close(q)
         expected = np.real_if_close(q.value) * u.m
         assert np.all(out == expected)
 
+    @needs_array_function
     def test_tril(self):
         self.check(np.tril)
 
+    @needs_array_function
     def test_triu(self):
         self.check(np.triu)
 
+    @needs_array_function
     def test_unwrap(self):
         q = [0.0, 3690.0, -270.0, 690.0] * u.deg
         out = np.unwrap(q)
@@ -965,6 +764,7 @@ class TestUfuncLike(InvariantUnitTestSetup):
         expected = np.nan_to_num(q.value) * q.unit
         assert np.all(out == expected)
 
+    @needs_array_function
     def test_nan_to_num_complex(self):
         q = np.array([-np.inf, +np.inf, np.nan, 3.0, 4.0]) * u.m
         out = np.nan_to_num(q, nan=1.0 * u.km, posinf=2.0 * u.km, neginf=-2 * u.km)
@@ -972,7 +772,7 @@ class TestUfuncLike(InvariantUnitTestSetup):
         assert np.all(out == expected)
 
 
-class TestUfuncLikeTests:
+class TestUfuncLikeTests(metaclass=CoverageMeta):
     def setup_method(self):
         self.q = np.array([-np.inf, +np.inf, np.nan, 3.0, 4.0]) * u.m
 
@@ -1015,6 +815,7 @@ class TestUfuncLikeTests:
         assert out.dtype.kind == "b"
         assert np.all(out == expected)
 
+    @needs_array_function
     def test_allclose_atol_default_unit(self):
         q_cm = self.q.to(u.cm)
         out = np.isclose(self.q, q_cm)
@@ -1031,35 +832,12 @@ class TestUfuncLikeTests:
 
 
 class TestReductionLikeFunctions(InvariantUnitTestSetup):
-    @pytest.mark.skipif(NUMPY_LT_2_6, reason="np.minmax is new in NumPy 2.6")
-    def test_minmax(self):
-        q1 = np.array([1.0, 2.0, 4.0, 5.0, 6.0]) * u.m
-        assert np.minmax(q1) == (1.0 * u.m, 6.0 * u.m)
-
     def test_average(self):
         q1 = np.arange(9.0).reshape(3, 3) * u.m
         q2 = np.eye(3) / u.s
         o = np.average(q1, weights=q2)
         expected = np.average(q1.value, weights=q2.value) * u.m
         assert np.all(o == expected)
-
-    def test_average_no_weights(self):
-        q1 = np.arange(9.0).reshape(3, 3) * u.m
-        o = np.average(q1)
-        expected = np.average(q1.value) * u.m
-        assert np.all(o == expected)
-
-    def test_average_a_and_weights_different_shapes_and_returned(self):
-        q1 = np.arange(9.0).reshape(3, 3) * u.m
-        q2 = np.ones(3) / u.s
-        avg, wsum = np.average(q1, weights=q2, axis=1, returned=True)
-        expected_avg, expected_wsum = np.average(
-            q1.value, weights=q2.value, axis=1, returned=True
-        )
-        expected_avg *= u.m
-        expected_wsum /= u.s
-        assert np.all(avg == expected_avg)
-        assert np.all(wsum == expected_wsum)
 
     def test_mean(self):
         self.check(np.mean)
@@ -1075,12 +853,7 @@ class TestReductionLikeFunctions(InvariantUnitTestSetup):
     def test_median(self):
         self.check(np.median)
 
-    def test_median_nan_scalar(self):
-        # See gh-12165; this dropped the unit in numpy < 1.22
-        data = [1.0, 2, np.nan, 3, 4] << u.km
-        result = np.median(data)
-        assert_array_equal(result, np.nan * u.km)
-
+    @needs_array_function
     def test_quantile(self):
         self.check(np.quantile, 0.5)
         o = np.quantile(self.q, 50 * u.percent)
@@ -1099,6 +872,7 @@ class TestReductionLikeFunctions(InvariantUnitTestSetup):
         assert result is o4
         assert np.all(o4 == expected)
 
+    @needs_array_function
     def test_percentile(self):
         self.check(np.percentile, 0.5)
         o = np.percentile(self.q, 0.5 * u.one)
@@ -1108,6 +882,7 @@ class TestReductionLikeFunctions(InvariantUnitTestSetup):
     def test_trace(self):
         self.check(np.trace)
 
+    @needs_array_function
     def test_count_nonzero(self):
         q1 = np.arange(9.0).reshape(3, 3) * u.m
         o = np.count_nonzero(q1)
@@ -1126,6 +901,7 @@ class TestReductionLikeFunctions(InvariantUnitTestSetup):
         assert np.allclose(q1, q2, atol=atol)
         assert np.allclose(q1, q2, atol=0.0, rtol=rtol)
 
+    @needs_array_function
     def test_allclose_atol_default_unit(self):
         q1 = np.arange(3.0) * u.m
         q2 = np.array([0.0, 101.0, 199.0]) * u.cm
@@ -1140,6 +916,7 @@ class TestReductionLikeFunctions(InvariantUnitTestSetup):
         with pytest.raises(u.UnitsError):
             np.allclose(q1, q2, atol=0, rtol=1.0 * u.s)
 
+    @needs_array_function
     def test_array_equal(self):
         q1 = np.arange(3.0) * u.m
         q2 = q1.to(u.cm)
@@ -1158,6 +935,7 @@ class TestReductionLikeFunctions(InvariantUnitTestSetup):
     def test_array_equal_incompatible_units(self):
         assert not np.array_equal([1, 2] * u.m, [1, 2] * u.s)
 
+    @needs_array_function
     def test_array_equiv(self):
         q1 = np.array([[0.0, 1.0, 2.0]] * 3) * u.m
         q2 = q1[0].to(u.cm)
@@ -1193,15 +971,8 @@ class TestNanFunctions(InvariantUnitTestSetup):
     def test_nanmean(self):
         self.check(np.nanmean)
 
-    @pytest.mark.parametrize("axis", [None, 0, 1, -1])
-    def test_nanmedian(self, axis):
-        self.check(np.nanmedian, axis=axis)
-
-    def test_nanmedian_out(self):
-        out = np.empty_like(self.q)
-        o = np.nanmedian(self.q, out=out)
-        assert o is out
-        assert np.all(o == np.nanmedian(self.q))
+    def test_nanmedian(self):
+        self.check(np.nanmedian)
 
     def test_nansum(self):
         self.check(np.nansum)
@@ -1212,52 +983,10 @@ class TestNanFunctions(InvariantUnitTestSetup):
     def test_nanstd(self):
         self.check(np.nanstd)
 
-    @pytest.mark.parametrize(
-        "out_init",
-        [
-            pytest.param(u.Quantity(-1, "m"), id="out with correct unit"),
-            # this should work too: out.unit will be overridden
-            pytest.param(u.Quantity(-1), id="out with a different unit"),
-        ],
-    )
-    def test_nanstd_out(self, out_init):
-        out = out_init.copy()
-        o = np.nanstd(self.q, out=out)
-        assert o is out
-        assert o == np.nanstd(self.q)
-
-        # Also check array input, Quantity output.
-        out = out_init.copy()
-        o2 = np.nanstd(self.q.value, out=out)
-        assert o2 is out
-        assert o2.unit == u.dimensionless_unscaled
-        assert o2 == np.nanstd(self.q.value)
-
     def test_nanvar(self):
         out = np.nanvar(self.q)
         expected = np.nanvar(self.q.value) * self.q.unit**2
         assert np.all(out == expected)
-
-    @pytest.mark.parametrize(
-        "out_init",
-        [
-            pytest.param(u.Quantity(-1, "m"), id="out with correct unit"),
-            # this should work too: out.unit will be overridden
-            pytest.param(u.Quantity(-1), id="out with a different unit"),
-        ],
-    )
-    def test_nanvar_out(self, out_init):
-        out = out_init.copy()
-        o = np.nanvar(self.q, out=out)
-        assert o is out
-        assert o == np.nanvar(self.q)
-
-        # Also check array input, Quantity output.
-        out = out_init.copy()
-        o2 = np.nanvar(self.q.value, out=out)
-        assert o2 is out
-        assert o2.unit == u.dimensionless_unscaled
-        assert o2 == np.nanvar(self.q.value)
 
     def test_nanprod(self):
         with pytest.raises(u.UnitsError):
@@ -1267,12 +996,14 @@ class TestNanFunctions(InvariantUnitTestSetup):
         with pytest.raises(u.UnitsError):
             np.nancumprod(self.q)
 
+    @needs_array_function
     def test_nanquantile(self):
         self.check(np.nanquantile, 0.5)
         o = np.nanquantile(self.q, 50 * u.percent)
         expected = np.nanquantile(self.q.value, 0.5) * u.m
         assert np.all(o == expected)
 
+    @needs_array_function
     def test_nanpercentile(self):
         self.check(np.nanpercentile, 0.5)
         o = np.nanpercentile(self.q, 0.5 * u.one)
@@ -1280,11 +1011,12 @@ class TestNanFunctions(InvariantUnitTestSetup):
         assert np.all(o == expected)
 
 
-class TestVariousProductFunctions:
+class TestVariousProductFunctions(metaclass=CoverageMeta):
     """
     Test functions that are similar to gufuncs
     """
 
+    @needs_array_function
     def test_cross(self):
         q1 = np.arange(6.0).reshape(2, 3) * u.m
         q2 = np.array([4.0, 5.0, 6.0]) / u.s
@@ -1292,6 +1024,7 @@ class TestVariousProductFunctions:
         expected = np.cross(q1.value, q2.value) * u.m / u.s
         assert np.all(o == expected)
 
+    @needs_array_function
     def test_outer(self):
         q1 = np.array([1, 2, 3]) * u.m
         q2 = np.array([1, 2]) / u.s
@@ -1306,24 +1039,28 @@ class TestVariousProductFunctions:
         with pytest.raises(TypeError):
             np.outer(q1, q2, out=object())
 
+    @needs_array_function
     def test_inner(self):
         q1 = np.array([1, 2, 3]) * u.m
         q2 = np.array([4, 5, 6]) / u.s
         o = np.inner(q1, q2)
         assert o == 32 * u.m / u.s
 
+    @needs_array_function
     def test_dot(self):
         q1 = np.array([1.0, 2.0, 3.0]) * u.m
         q2 = np.array([4.0, 5.0, 6.0]) / u.s
         o = np.dot(q1, q2)
         assert o == 32.0 * u.m / u.s
 
+    @needs_array_function
     def test_vdot(self):
         q1 = np.array([1j, 2j, 3j]) * u.m
         q2 = np.array([4j, 5j, 6j]) / u.s
         o = np.vdot(q1, q2)
         assert o == (32.0 + 0j) * u.m / u.s
 
+    @needs_array_function
     def test_tensordot(self):
         # From the docstring example
         a = np.arange(60.0).reshape(3, 4, 5) * u.m
@@ -1332,6 +1069,7 @@ class TestVariousProductFunctions:
         expected = np.tensordot(a.value, b.value, axes=([1, 0], [0, 1])) * u.m / u.s
         assert np.all(c == expected)
 
+    @needs_array_function
     def test_kron(self):
         q1 = np.eye(2) * u.m
         q2 = np.ones(2) / u.s
@@ -1339,6 +1077,7 @@ class TestVariousProductFunctions:
         expected = np.kron(q1.value, q2.value) * u.m / u.s
         assert np.all(o == expected)
 
+    @needs_array_function
     def test_einsum(self):
         q1 = np.arange(9.0).reshape(3, 3) * u.m
         o = np.einsum("...i", q1)
@@ -1365,25 +1104,22 @@ class TestVariousProductFunctions:
         assert o[0] == ["einsum_path", (0, 1)]
 
 
-class TestIntDiffFunctions:
-    def check_trapezoid(self, func):
+class TestIntDiffFunctions(metaclass=CoverageMeta):
+    def test_trapz(self):
         y = np.arange(9.0) * u.m / u.s
-        out = func(y)
-        expected = func(y.value) * y.unit
+        out = np.trapz(y)
+        expected = np.trapz(y.value) * y.unit
         assert np.all(out == expected)
 
         dx = 10.0 * u.s
-        out = func(y, dx=dx)
-        expected = func(y.value, dx=dx.value) * y.unit * dx.unit
+        out = np.trapz(y, dx=dx)
+        expected = np.trapz(y.value, dx=dx.value) * y.unit * dx.unit
         assert np.all(out == expected)
 
         x = np.arange(9.0) * u.s
-        out = func(y, x)
-        expected = func(y.value, x.value) * y.unit * x.unit
+        out = np.trapz(y, x)
+        expected = np.trapz(y.value, x.value) * y.unit * x.unit
         assert np.all(out == expected)
-
-    def test_trapezoid(self):
-        self.check_trapezoid(np.trapezoid)
 
     def test_diff(self):
         # Simple diff works out of the box.
@@ -1392,6 +1128,7 @@ class TestIntDiffFunctions:
         expected = np.diff(x.value) * u.m
         assert np.all(out == expected)
 
+    @needs_array_function
     def test_diff_prepend_append(self):
         x = np.arange(10.0) * u.m
         out = np.diff(x, prepend=-12.5 * u.cm, append=1 * u.km)
@@ -1412,6 +1149,7 @@ class TestIntDiffFunctions:
         expected = np.gradient(x.value) * u.m
         assert np.all(out == expected)
 
+    @needs_array_function
     def test_gradient_spacing(self):
         # Simple gradient works out of the box.
         x = np.arange(10.0) * u.m
@@ -1435,7 +1173,7 @@ class TestIntDiffFunctions:
         assert np.all(dfdy2 == exp_dfdy)
 
 
-class TestSpaceFunctions:
+class TestSpaceFunctions(metaclass=CoverageMeta):
     def test_linspace(self):
         # Note: linspace gets unit of end point, not superlogical.
         out = np.linspace(1000.0 * u.m, 10.0 * u.km, 5)
@@ -1448,6 +1186,7 @@ class TestSpaceFunctions:
         expected = np.linspace(q1.to_value(q2.unit), q2.value, 5) * q2.unit
         assert np.all(out == expected)
 
+    @needs_array_function
     def test_logspace(self):
         unit = u.m / u.s**2
         out = np.logspace(10.0 * u.dex(unit), 20 * u.dex(unit), 10)
@@ -1457,6 +1196,7 @@ class TestSpaceFunctions:
         expected = np.logspace(10.0, 20.0, 10, base=10.0 ** (-0.4)) * u.ST
         assert u.allclose(out, expected)
 
+    @needs_array_function
     def test_geomspace(self):
         out = np.geomspace(1000.0 * u.m, 10.0 * u.km, 5)
         expected = np.geomspace(1, 10, 5) * u.km
@@ -1469,7 +1209,8 @@ class TestSpaceFunctions:
         assert np.all(out == expected)
 
 
-class TestInterpolationFunctions:
+class TestInterpolationFunctions(metaclass=CoverageMeta):
+    @needs_array_function
     def test_interp(self):
         x = np.array([1250.0, 2750.0]) * u.m
         xp = np.arange(5.0) * u.km
@@ -1482,6 +1223,7 @@ class TestInterpolationFunctions:
         assert type(out) is np.ndarray
         assert np.all(out == expected.value)
 
+    @needs_array_function
     def test_piecewise(self):
         x = np.linspace(-2.5, 2.5, 6) * u.m
         out = np.piecewise(x, [x < 0, x >= 0], [-1 * u.s, 1 * u.day])
@@ -1517,7 +1259,8 @@ class TestInterpolationFunctions:
             np.piecewise(x.value, [x], [0.0])
 
 
-class TestBincountDigitize:
+class TestBincountDigitize(metaclass=CoverageMeta):
+    @needs_array_function
     def test_bincount(self):
         i = np.array([1, 1, 2, 3, 2, 4])
         weights = np.arange(len(i)) * u.Jy
@@ -1528,6 +1271,7 @@ class TestBincountDigitize:
         with pytest.raises(TypeError):
             np.bincount(weights)
 
+    @needs_array_function
     def test_digitize(self):
         x = np.array([1500.0, 2500.0, 4500.0]) * u.m
         bins = np.arange(10.0) * u.km
@@ -1536,7 +1280,7 @@ class TestBincountDigitize:
         assert_array_equal(out, expected)
 
 
-class TestHistogramFunctions:
+class TestHistogramFunctions(metaclass=CoverageMeta):
     def setup_method(self):
         self.x = np.array([1.1, 1.2, 1.3, 2.1, 5.1]) * u.m
         self.y = np.array([1.2, 2.2, 2.4, 3.0, 4.0]) * u.cm
@@ -1549,7 +1293,7 @@ class TestHistogramFunctions:
         value_args=None,
         value_kwargs=None,
         expected_units=None,
-        **kwargs,
+        **kwargs
     ):
         """Check quanties are treated correctly in the histogram function.
         Test is done by applying ``function(*args, **kwargs)``, where
@@ -1577,7 +1321,7 @@ class TestHistogramFunctions:
         if expected_units[0] is not None:
             expected_h = expected_h * expected_units[0]
         assert_array_equal(out_h, expected_h)
-        # Check bin edges.  Here, histogramdd returns an iterable of the
+        # Check bin edges.  Here, histogramdd returns an interable of the
         # bin edges as the second return argument, while histogram and
         # histogram2d return the bin edges directly.
         if function is np.histogramdd:
@@ -1592,6 +1336,7 @@ class TestHistogramFunctions:
                 e_bin = e_bin * e_unit
             assert_array_equal(o_bin, e_bin)
 
+    @needs_array_function
     def test_histogram(self):
         x = self.x
         weights = self.weights
@@ -1655,6 +1400,7 @@ class TestHistogramFunctions:
             return [cls._range_value(r, unit) for r in range]
 
     @pytest.mark.parametrize("range", [[2 * u.m, 500 * u.cm], [2, 5] * u.m])
+    @needs_array_function
     def test_histogram_range(self, range):
         self.check(
             np.histogram,
@@ -1665,6 +1411,7 @@ class TestHistogramFunctions:
             expected_units=(None, self.x.unit),
         )
 
+    @needs_array_function
     def test_histogram_bin_edges(self):
         x = np.array([1.1, 1.2, 1.3, 2.1, 5.1]) * u.m
         out_b = np.histogram_bin_edges(x)
@@ -1684,6 +1431,7 @@ class TestHistogramFunctions:
             np.histogram_bin_edges(x.value, [125, 200] * u.s)
 
     @pytest.mark.parametrize("range", [[2 * u.m, 500 * u.cm], [2, 5] * u.m])
+    @needs_array_function
     def test_histogram_bin_edges_range(self, range):
         out_b = np.histogram_bin_edges(self.x, range=range)
         expected_b = np.histogram_bin_edges(
@@ -1691,6 +1439,7 @@ class TestHistogramFunctions:
         )
         assert np.all(out_b.value == expected_b)
 
+    @needs_array_function
     def test_histogram2d(self):
         x, y = self.x, self.y
         weights = self.weights
@@ -1768,6 +1517,7 @@ class TestHistogramFunctions:
             [[200, 500], [1, 4]] * u.cm,
         ],
     )
+    @needs_array_function
     def test_histogram2d_range(self, range):
         self.check(
             np.histogram2d,
@@ -1784,6 +1534,7 @@ class TestHistogramFunctions:
             expected_units=(None, self.x.unit, self.y.unit),
         )
 
+    @needs_array_function
     def test_histogramdd(self):
         # First replicates of the histogram2d tests, but using the
         # histogramdd override.  Normally takes the sample as a tuple
@@ -1881,6 +1632,7 @@ class TestHistogramFunctions:
             [[200, 500], [1, 4]] * u.cm,
         ],
     )
+    @needs_array_function
     def test_histogramdd_range(self, range):
         self.check(
             np.histogramdd,
@@ -1896,6 +1648,7 @@ class TestHistogramFunctions:
             expected_units=(None, (self.x.unit, self.y.unit)),
         )
 
+    @needs_array_function
     def test_correlate(self):
         x1 = [1, 2, 3] * u.m
         x2 = [0, 1, 0.5] * u.m
@@ -1903,6 +1656,7 @@ class TestHistogramFunctions:
         expected = np.correlate(x1.value, x2.value) * u.m**2
         assert np.all(out == expected)
 
+    @needs_array_function
     def test_convolve(self):
         x1 = [1, 2, 3] * u.m
         x2 = [0, 1, 0.5] * u.m
@@ -1910,12 +1664,14 @@ class TestHistogramFunctions:
         expected = np.convolve(x1.value, x2.value) * u.m**2
         assert np.all(out == expected)
 
+    @needs_array_function
     def test_cov(self):
         # Do not see how we can use cov with Quantity
         x = np.array([[0, 2], [1, 1], [2, 0]]).T * u.m
         with pytest.raises(TypeError):
             np.cov(x)
 
+    @needs_array_function
     def test_corrcoef(self):
         # Do not see how we can use cov with Quantity
         x = np.array([[0, 2], [1, 1], [2, 0]]).T * u.m
@@ -1930,6 +1686,11 @@ class TestSortFunctions(InvariantUnitTestSetup):
     def test_sort_axis(self):
         self.check(np.sort, axis=0)
 
+    @pytest.mark.skipif(not NUMPY_LT_1_24, reason="np.msort is deprecated")
+    def test_msort(self):
+        self.check(np.msort)
+
+    @needs_array_function
     def test_sort_complex(self):
         self.check(np.sort_complex)
 
@@ -1937,12 +1698,13 @@ class TestSortFunctions(InvariantUnitTestSetup):
         self.check(np.partition, 2)
 
 
-class TestStringFunctions:
+class TestStringFunctions(metaclass=CoverageMeta):
     # For these, making behaviour work means deviating only slightly from
     # the docstring, and by default they fail miserably.  So, might as well.
     def setup_method(self):
         self.q = np.arange(3.0) * u.Jy
 
+    @needs_array_function
     def test_array2string(self):
         # The default formatters cannot handle units, so if we do not pass
         # a relevant formatter, we are better off just treating it as an
@@ -1959,14 +1721,15 @@ class TestStringFunctions:
         expected2 = "[0.0 Jy, 1.0 Jy, 2.0 Jy]"
         assert out2 == expected2
         # Also as positional argument (no, nobody will do this!)
-        if NUMPY_LT_2_4:
-            args = (self.q, None, None, None, ", ", "", np._NoValue, {"float": str})
-            out3 = np.array2string(*args)
-            assert out3 == expected2
+        out3 = np.array2string(
+            self.q, None, None, None, ", ", "", np._NoValue, {"float": str}
+        )
+        assert out3 == expected2
         # But not if the formatter is not relevant for us.
         out4 = np.array2string(self.q, separator=", ", formatter={"int": str})
         assert out4 == expected1
 
+    @needs_array_function
     def test_array_repr(self):
         out = np.array_repr(self.q)
         assert out == "Quantity([0., 1., 2.], unit='Jy')"
@@ -1974,43 +1737,49 @@ class TestStringFunctions:
         out2 = np.array_repr(q2)
         assert out2 == "Quantity([0., 1., 2.], unit='Jy', dtype=float32)"
 
+    @needs_array_function
     def test_array_str(self):
         out = np.array_str(self.q)
         expected = str(self.q)
         assert out == expected
 
 
-class TestBitAndIndexFunctions:
+class TestBitAndIndexFunctions(metaclass=CoverageMeta):
     # Index/bit functions generally fail for floats, so the usual
     # float quantity are safe, but the integer ones are not.
     def setup_method(self):
         self.q = np.arange(3) * u.m
         self.uint_q = u.Quantity(np.arange(3), "m", dtype="u1")
 
+    @needs_array_function
     def test_packbits(self):
         with pytest.raises(TypeError):
             np.packbits(self.q)
         with pytest.raises(TypeError):
             np.packbits(self.uint_q)
 
+    @needs_array_function
     def test_unpackbits(self):
         with pytest.raises(TypeError):
             np.unpackbits(self.q)
         with pytest.raises(TypeError):
             np.unpackbits(self.uint_q)
 
+    @needs_array_function
     def test_unravel_index(self):
         with pytest.raises(TypeError):
             np.unravel_index(self.q, 3)
         with pytest.raises(TypeError):
             np.unravel_index(self.uint_q, 3)
 
+    @needs_array_function
     def test_ravel_multi_index(self):
         with pytest.raises(TypeError):
             np.ravel_multi_index((self.q,), 3)
         with pytest.raises(TypeError):
             np.ravel_multi_index((self.uint_q,), 3)
 
+    @needs_array_function
     def test_ix_(self):
         with pytest.raises(TypeError):
             np.ix_(self.q)
@@ -2041,7 +1810,7 @@ class TestDtypeFunctions(NoUnitTestSetup):
         self.check(np.isrealobj)
 
 
-class TestMeshGrid:
+class TestMeshGrid(metaclass=CoverageMeta):
     def test_meshgrid(self):
         q1 = np.arange(3.0) * u.m
         q2 = np.arange(5.0) * u.s
@@ -2059,7 +1828,7 @@ class TestMemoryFunctions(NoUnitTestSetup):
         self.check(np.may_share_memory, self.q.value)
 
 
-class TestSetOpsFunctions:
+class TestSetOpsFcuntions(metaclass=CoverageMeta):
     def setup_method(self):
         self.q = np.array([[0.0, 1.0, -1.0], [3.0, 5.0, 3.0], [0.0, 1.0, -1]]) * u.m
         self.q2 = np.array([0.0, 100.0, 150.0, 200.0]) * u.cm
@@ -2096,6 +1865,7 @@ class TestSetOpsFunctions:
     def test_unique(self, kwargs):
         self.check1(np.unique, **kwargs)
 
+    @needs_array_function
     @pytest.mark.parametrize(
         "kwargs",
         (
@@ -2107,70 +1877,35 @@ class TestSetOpsFunctions:
     def test_unique_more_complex(self, kwargs):
         self.check1(np.unique, **kwargs)
 
-    def test_unique_all(self):
-        values, indices, inverse_indices, counts = np.unique(
-            self.q,
-            return_index=True,
-            return_inverse=True,
-            return_counts=True,
-            equal_nan=False,
-        )
-        res = np.unique_all(self.q)
-        assert len(res) == 4
-
-        assert_array_equal(res.values, values)
-        assert_array_equal(res.indices, indices)
-        assert_array_equal(res.inverse_indices, inverse_indices)
-        assert_array_equal(res.counts, counts)
-
-    def test_unique_counts(self):
-        values, counts = np.unique(self.q, return_counts=True, equal_nan=False)
-        res = np.unique_counts(self.q)
-        assert len(res) == 2
-
-        assert_array_equal(res.values, values)
-        assert_array_equal(res.counts, counts)
-
-    def test_unique_inverse(self):
-        values, inverse_indices = np.unique(
-            self.q, return_inverse=True, equal_nan=False
-        )
-        res = np.unique_inverse(self.q)
-        assert len(res) == 2
-
-        assert_array_equal(res.values, values)
-        assert_array_equal(res.inverse_indices, inverse_indices)
-
-    def test_unique_values(self):
-        values = np.unique(self.q, equal_nan=False)
-        res = np.unique_values(self.q)
-        assert_array_equal(res, values)
-
-    @pytest.mark.parametrize("kwargs", ({}, dict(return_indices=True)))
+    @needs_array_function
+    @pytest.mark.parametrize("kwargs", (dict(), dict(return_indices=True)))
     def test_intersect1d(self, kwargs):
         self.check2(np.intersect1d, **kwargs)
 
+    @needs_array_function
     def test_setxor1d(self):
         self.check2(np.setxor1d)
 
+    @needs_array_function
     def test_union1d(self):
         self.check2(np.union1d)
         result = np.union1d(np.array([0.0, np.nan]), np.arange(3) << u.m)
         assert result.unit is u.m
         assert_array_equal(result.value, np.array([0.0, 1.0, 2.0, np.nan]))
 
+    @needs_array_function
     def test_setdiff1d(self):
         self.check2(np.setdiff1d)
 
-    @pytest.mark.skipif(not NUMPY_LT_2_4, reason="in1d was removed in numpy 2.4")
-    @pytest.mark.filterwarnings("ignore:`in1d` is deprecated. Use `np.isin` instead.")
+    @needs_array_function
     def test_in1d(self):
-        self.check2(np.in1d, unit=None)  # noqa: NPY201
+        self.check2(np.in1d, unit=None)
         # Check zero is treated as having any unit.
-        assert np.in1d(np.zeros(1), self.q2)  # noqa: NPY201
+        assert np.in1d(np.zeros(1), self.q2)
         with pytest.raises(u.UnitsError):
-            np.in1d(np.ones(1), self.q2)  # noqa: NPY201
+            np.in1d(np.ones(1), self.q2)
 
+    @needs_array_function
     def test_isin(self):
         self.check2(np.isin, unit=None)
 
@@ -2210,9 +1945,8 @@ def test_fft_frequencies(function):
     assert_array_equal(out, expected)
 
 
+@needs_array_function
 class TestFFT(InvariantUnitTestSetup):
-    tested_module = np.fft
-
     # These are all trivial, just preserve the unit.
     def setup_method(self):
         # Use real input; gets turned into complex as needed.
@@ -2267,13 +2001,15 @@ class TestFFT(InvariantUnitTestSetup):
         self.check(np.fft.ifftshift)
 
 
-class TestLinAlg(InvariantUnitTestSetup):
-    tested_module = np.linalg
-
+class TestLinAlg(metaclass=CoverageMeta):
     def setup_method(self):
         self.q = (
-            np.array([[1.0, -1.0, 2.0], [0.0, 3.0, -1.0], [-1.0, -1.0, 1.0]]) << u.m
-        )
+            np.array(
+                [[ 1.0, -1.0,  2.0],
+                 [ 0.0,  3.0, -1.0],
+                 [-1.0, -1.0,  1.0]]
+            ) << u.m
+        )  # fmt: skip
 
     def test_cond(self):
         c = np.linalg.cond(self.q)
@@ -2285,6 +2021,7 @@ class TestLinAlg(InvariantUnitTestSetup):
         x = np.linalg.matrix_rank(self.q.value)
         assert r == x
 
+    @needs_array_function
     def test_matrix_rank_with_tol(self):
         # Use a matrix that is not so good, so tol=1 and tol=0.01 differ.
         q = np.arange(9.0).reshape(3, 3) / 4 * u.m
@@ -2301,6 +2038,7 @@ class TestLinAlg(InvariantUnitTestSetup):
         q2 = np.linalg.matrix_power(self.q, 4)
         assert_array_equal(q2, self.q @ self.q @ self.q @ self.q)
 
+    @needs_array_function
     def test_matrix_inv_power(self):
         qinv = np.linalg.inv(self.q.value) / self.q.unit
         qm1 = np.linalg.matrix_power(self.q, -1)
@@ -2308,6 +2046,7 @@ class TestLinAlg(InvariantUnitTestSetup):
         qm3 = np.linalg.matrix_power(self.q, -3)
         assert_array_equal(qm3, qinv @ qinv @ qinv)
 
+    @needs_array_function
     def test_multi_dot(self):
         q2 = np.linalg.multi_dot([self.q, self.q])
         q2x = self.q @ self.q
@@ -2316,6 +2055,7 @@ class TestLinAlg(InvariantUnitTestSetup):
         q3x = self.q @ self.q @ self.q
         assert_array_equal(q3, q3x)
 
+    @needs_array_function
     def test_svd(self):
         m = np.arange(10.0) * np.arange(5.0)[:, np.newaxis] * u.m
         svd_u, svd_s, svd_vt = np.linalg.svd(m, full_matrices=False)
@@ -2330,11 +2070,13 @@ class TestLinAlg(InvariantUnitTestSetup):
         svd_s2x = np.linalg.svd(m.value, compute_uv=False) << m.unit
         assert_array_equal(s2, svd_s2x)
 
+    @needs_array_function
     def test_inv(self):
         inv = np.linalg.inv(self.q)
         expected = np.linalg.inv(self.q.value) / self.q.unit
         assert_array_equal(inv, expected)
 
+    @needs_array_function
     def test_pinv(self):
         pinv = np.linalg.pinv(self.q)
         expected = np.linalg.pinv(self.q.value) / self.q.unit
@@ -2345,14 +2087,14 @@ class TestLinAlg(InvariantUnitTestSetup):
             np.linalg.pinv(self.q.value, rcond.to_value(self.q.unit)) / self.q.unit
         )
         assert_array_equal(pinv2, expected2)
-        pinv3 = np.linalg.pinv(self.q, rtol=rcond)
-        assert_array_equal(pinv3, expected2)
 
+    @needs_array_function
     def test_tensorinv(self):
         inv = np.linalg.tensorinv(self.q, ind=1)
         expected = np.linalg.tensorinv(self.q.value, ind=1) / self.q.unit
         assert_array_equal(inv, expected)
 
+    @needs_array_function
     def test_det(self):
         det = np.linalg.det(self.q)
         expected = np.linalg.det(self.q.value)
@@ -2363,12 +2105,14 @@ class TestLinAlg(InvariantUnitTestSetup):
         with pytest.raises(np.linalg.LinAlgError):
             np.linalg.det(self.q[:-1])  # Not square.
 
+    @needs_array_function
     def test_slogdet(self):
         # TODO: Could be supported if we had a natural logarithm unit.
         with pytest.raises(TypeError):
             logdet = np.linalg.slogdet(self.q)
             assert hasattr(logdet, "unit")
 
+    @needs_array_function
     def test_solve(self):
         b = np.array([1.0, 2.0, 4.0]) * u.m / u.s
         x = np.linalg.solve(self.q, b)
@@ -2377,6 +2121,7 @@ class TestLinAlg(InvariantUnitTestSetup):
         assert_array_equal(x, xx)
         assert u.allclose(self.q @ x, b)
 
+    @needs_array_function
     def test_tensorsolve(self):
         b = np.array([1.0, 2.0, 4.0]) * u.m / u.s
         x = np.linalg.tensorsolve(self.q, b)
@@ -2385,6 +2130,7 @@ class TestLinAlg(InvariantUnitTestSetup):
         assert_array_equal(x, xx)
         assert u.allclose(self.q @ x, b)
 
+    @needs_array_function
     def test_lstsq(self):
         b = np.array([1.0, 2.0, 4.0]) * u.m / u.s
         x, residuals, rank, s = np.linalg.lstsq(self.q, b, rcond=None)
@@ -2411,6 +2157,7 @@ class TestLinAlg(InvariantUnitTestSetup):
         with pytest.raises(u.UnitsError):
             np.linalg.lstsq(m, b, rcond=1.0 * u.s)
 
+    @needs_array_function
     def test_norm(self):
         n = np.linalg.norm(self.q)
         expected = np.linalg.norm(self.q.value) << self.q.unit
@@ -2420,6 +2167,7 @@ class TestLinAlg(InvariantUnitTestSetup):
         expected1 = np.linalg.norm(self.q[0].value, ord=0) << u.one
         assert_array_equal(n1, expected1)
 
+    @needs_array_function
     def test_cholesky(self):
         # Numbers from np.linalg.cholesky docstring.
         q = np.array([[1, -2j], [2j, 5]]) * u.m
@@ -2428,6 +2176,7 @@ class TestLinAlg(InvariantUnitTestSetup):
         assert_array_equal(cd, cdx)
         assert u.allclose(cd @ cd.T.conj(), q)
 
+    @needs_array_function
     def test_qr(self):
         # This is not exhaustive...
         a = np.array([[1, -2j], [2j, 5]]) * u.m
@@ -2439,6 +2188,7 @@ class TestLinAlg(InvariantUnitTestSetup):
         assert_array_equal(r, rx)
         assert u.allclose(q @ r, a)
 
+    @needs_array_function
     def test_eig(self):
         w, v = np.linalg.eig(self.q)
         wx, vx = np.linalg.eig(self.q.value)
@@ -2453,6 +2203,7 @@ class TestLinAlg(InvariantUnitTestSetup):
         assert_array_equal(w, np.arange(1, 4) * u.m)
         assert_array_equal(v, np.eye(3))
 
+    @needs_array_function
     def test_eigvals(self):
         w = np.linalg.eigvals(self.q)
         wx = np.linalg.eigvals(self.q.value) << self.q.unit
@@ -2462,6 +2213,7 @@ class TestLinAlg(InvariantUnitTestSetup):
         w = np.linalg.eigvals(q)
         assert_array_equal(w, np.arange(1, 4) * u.m)
 
+    @needs_array_function
     def test_eigh(self):
         w, v = np.linalg.eigh(self.q)
         wx, vx = np.linalg.eigh(self.q.value)
@@ -2470,95 +2222,31 @@ class TestLinAlg(InvariantUnitTestSetup):
         assert_array_equal(w, wx)
         assert_array_equal(v, vx)
 
+    @needs_array_function
     def test_eigvalsh(self):
         w = np.linalg.eigvalsh(self.q)
         wx = np.linalg.eigvalsh(self.q.value) << self.q.unit
         assert_array_equal(w, wx)
 
-    # Numpy 2.0 added array-api compatible definitions of
-    # diagonal and trace to np.linalg. Since these have
-    # name conflicts with the main numpy namespace, they
-    # are tracked as linalg_diagonal and linalg_trace.
-    def test_diagonal(self):
-        self.check(np.linalg.diagonal)
 
-    def test_trace(self):
-        self.check(np.trace)
-
-    def test_cross(self):
-        q1 = np.array([1, 2, 3]) << u.m
-        q2 = np.array([4, 5, 6]) << u.s
-        assert_array_equal(np.linalg.cross(q1, q2), np.cross(q1, q2))
-        assert_array_equal(np.linalg.cross(q1, q2.value), np.cross(q1, q2.value))
-
-    def test_outer(self):
-        q = self.q.flatten()
-        assert_array_equal(np.linalg.outer(q, q), np.outer(q, q))
-        assert_array_equal(np.linalg.outer(q, q.value), np.outer(q, q.value))
-
-    def test_svdvals(self):
-        _, ref, _ = np.linalg.svd(self.q)
-        res = np.linalg.svdvals(self.q)
-        assert_allclose(res, ref, rtol=5e-16)
-
-    def test_vecdot(self):
-        ref = (self.q * self.q).sum(-1)
-        res = np.linalg.vecdot(self.q, self.q)
-        assert_array_equal(res, ref)
-
-    def test_tensordot(self):
-        ref = np.tensordot(self.q, self.q)
-        res = np.linalg.tensordot(self.q, self.q)
-        assert_array_equal(res, ref)
-
-    def test_matmul(self):
-        ref = np.matmul(self.q, self.q)
-        res = np.linalg.matmul(self.q, self.q)
-        assert_array_equal(res, ref)
-
-    def test_matrix_transpose(self):
-        t = np.linalg.matrix_transpose(self.q)
-        assert_array_equal(t, self.q.swapaxes(-2, -1))
-
-    def test_matrix_norm(self):
-        n = np.linalg.matrix_norm(self.q)
-        expected = np.linalg.norm(self.q.value) << self.q.unit
-        assert_array_equal(n, expected)
-
-    def test_vector_norm(self):
-        n = np.linalg.vector_norm(self.q)
-        expected = np.linalg.norm(self.q.value.ravel()) << self.q.unit
-        assert_array_equal(n, expected)
-        # Special case: 1-D, ord=0.
-        n1 = np.linalg.vector_norm(self.q[0], ord=0)
-        expected1 = np.linalg.norm(self.q[0].value.ravel(), ord=0) << u.one
-        assert_array_equal(n1, expected1)
-        # Axis combo, just in case
-        n2 = np.linalg.vector_norm(self.q, axis=(-1, -2))
-        expected2 = np.linalg.vector_norm(self.q.value, axis=(-1, -2)) << self.q.unit
-        assert_array_equal(n2, expected2)
-
-
-class TestRecFunctions:
-    tested_module = np.lib.recfunctions
-
+class TestRecFunctions(metaclass=CoverageMeta):
     @classmethod
-    def setup_class(cls):
-        cls.pv_dtype = np.dtype([("p", "f8"), ("v", "f8")])
-        cls.pv_t_dtype = np.dtype(
+    def setup_class(self):
+        self.pv_dtype = np.dtype([("p", "f8"), ("v", "f8")])
+        self.pv_t_dtype = np.dtype(
             [("pv", np.dtype([("pp", "f8"), ("vv", "f8")])), ("t", "f8")]
         )
 
-        cls.pv = np.array([(1.0, 0.25), (2.0, 0.5), (3.0, 0.75)], cls.pv_dtype)
-        cls.pv_t = np.array(
-            [((4.0, 2.5), 0.0), ((5.0, 5.0), 1.0), ((6.0, 7.5), 2.0)], cls.pv_t_dtype
+        self.pv = np.array([(1.0, 0.25), (2.0, 0.5), (3.0, 0.75)], self.pv_dtype)
+        self.pv_t = np.array(
+            [((4.0, 2.5), 0.0), ((5.0, 5.0), 1.0), ((6.0, 7.5), 2.0)], self.pv_t_dtype
         )
 
-        cls.pv_unit = u.StructuredUnit((u.km, u.km / u.s), ("p", "v"))
-        cls.pv_t_unit = u.StructuredUnit((cls.pv_unit, u.s), ("pv", "t"))
+        self.pv_unit = u.StructuredUnit((u.km, u.km / u.s), ("p", "v"))
+        self.pv_t_unit = u.StructuredUnit((self.pv_unit, u.s), ("pv", "t"))
 
-        cls.q_pv = cls.pv << cls.pv_unit
-        cls.q_pv_t = cls.pv_t << cls.pv_t_unit
+        self.q_pv = self.pv << self.pv_unit
+        self.q_pv_t = self.pv_t << self.pv_t_unit
 
     def test_structured_to_unstructured(self):
         # can't unstructure something with incompatible units
@@ -2630,17 +2318,18 @@ class TestRecFunctions:
         assert np.array_equal(arr, self.q_pv)
         assert arr.unit == (u.km, u.km / u.s)
 
+    @pytest.mark.xfail
+    @pytest.mark.parametrize("flatten", [True, False])
+    def test_merge_arrays_nonquantities(self, flatten):
+        # Fails because cannot create quantity from structured array.
+        arr = rfn.merge_arrays((q_pv["p"], q_pv.value), flatten=flatten)
+
     def test_merge_array_nested_structure(self):
         # Merge 2-element tuples without flattening.
         arr = rfn.merge_arrays((self.q_pv, self.q_pv_t))
         assert_array_equal(arr["f0"], self.q_pv)
         assert_array_equal(arr["f1"], self.q_pv_t)
         assert arr.unit == ((u.km, u.km / u.s), ((u.km, u.km / u.s), u.s))
-        # For a structured array, all elements should be treated as dimensionless.
-        arr = rfn.merge_arrays((self.q_pv["p"], self.q_pv.value))
-        expected_value = rfn.merge_arrays((self.q_pv["p"].value, self.q_pv.value))
-        assert_array_equal(arr.value, expected_value)
-        assert arr.unit == u.Unit((self.q_pv["p"].unit, (u.one, u.one)))
 
     def test_merge_arrays_flatten_nested_structure(self):
         # Merge 2-element tuple, flattening it.
@@ -2651,13 +2340,6 @@ class TestRecFunctions:
         assert_array_equal(arr["vv"], self.q_pv_t["pv"]["vv"])
         assert_array_equal(arr["t"], self.q_pv_t["t"])
         assert arr.unit == (u.km, u.km / u.s, u.km, u.km / u.s, u.s)
-        # For a structured array, all elements should be treated as dimensionless.
-        arr = rfn.merge_arrays((self.q_pv["p"], self.q_pv.value), flatten=True)
-        expected_value = rfn.merge_arrays(
-            (self.q_pv["p"].value, self.q_pv.value), flatten=True
-        )
-        assert_array_equal(arr.value, expected_value)
-        assert arr.unit == u.Unit((self.q_pv["p"].unit, u.one, u.one))
 
     def test_merge_arrays_asrecarray(self):
         with pytest.raises(ValueError, match="asrecarray=True is not supported."):
@@ -2674,35 +2356,16 @@ class TestRecFunctions:
         ):
             rfn.merge_arrays((self.q_pv, np.array(["a", "b", "c"])), flatten=flatten)
 
-    def test_structured_to_unstructured_success(self):
-        """
-        Test that structured_to_unstructured correctly extracts
-        the target unit for structured quantities where all fields
-        share the same compatible unit initialized as a standard unit.
-        """
-        # Using a standard unit (not StructuredUnit) triggers the bug
-        # where `unit` (a standard unit) has no `values()` method.
-        dtype = np.dtype([("a", "f8"), ("b", "f8")])
-        data = np.array([(100.0, 2.0), (300.0, 4.0)], dtype=dtype)
-        unit = u.m
-        q = u.Quantity(data, unit=unit)
 
-        result = rfn.structured_to_unstructured(q)
-
-        assert isinstance(result, u.Quantity)
-        assert result.unit == u.m
-        assert_array_equal(result.value, np.array([[100.0, 2.0], [300.0, 4.0]]))
-
-
-all_wrapped_functions = get_wrapped_functions(
-    np, np.fft, np.linalg, np.lib.recfunctions
-)
-if NUMPY_LT_2_2:
-    # ref https://github.com/numpy/numpy/issues/27451
-    all_wrapped_functions |= SUPPORTED_NEP35_FUNCTIONS
-tested_functions = get_covered_functions(locals())
 untested_functions = set()
-deprecated_functions = set()
+if NUMPY_LT_1_23:
+    deprecated_functions = {
+        # Deprecated, removed in numpy 1.23
+        np.asscalar,
+        np.alen,
+    }
+else:
+    deprecated_functions = set()
 
 untested_functions |= deprecated_functions
 io_functions = {np.save, np.savez, np.savetxt, np.savez_compressed}
@@ -2722,29 +2385,29 @@ rec_functions = {
 untested_functions |= rec_functions
 
 
+@needs_array_function
 def test_testing_completeness():
-    assert not tested_functions.intersection(untested_functions)
-    assert all_wrapped_functions == (tested_functions | untested_functions)
+    assert not CoverageMeta.covered.intersection(untested_functions)
+    assert all_wrapped == (CoverageMeta.covered | untested_functions)
 
 
 class TestFunctionHelpersCompleteness:
     @pytest.mark.parametrize(
         "one, two",
-        list(
-            itertools.combinations(
-                (
-                    SUBCLASS_SAFE_FUNCTIONS,
-                    UNSUPPORTED_FUNCTIONS,
-                    set(FUNCTION_HELPERS.keys()),
-                    set(DISPATCHED_FUNCTIONS.keys()),
-                ),
-                2,
+        itertools.combinations(
+            (
+                SUBCLASS_SAFE_FUNCTIONS,
+                UNSUPPORTED_FUNCTIONS,
+                set(FUNCTION_HELPERS.keys()),
+                set(DISPATCHED_FUNCTIONS.keys()),
             ),
+            2,
         ),
     )
     def test_no_duplicates(self, one, two):
         assert not one.intersection(two)
 
+    @needs_array_function
     def test_all_included(self):
         included_in_helpers = (
             SUBCLASS_SAFE_FUNCTIONS
@@ -2752,177 +2415,9 @@ class TestFunctionHelpersCompleteness:
             | set(FUNCTION_HELPERS.keys())
             | set(DISPATCHED_FUNCTIONS.keys())
         )
-        assert all_wrapped_functions == included_in_helpers
+        assert all_wrapped == included_in_helpers
 
+    # untested_function is created using all_wrapped_functions
+    @needs_array_function
     def test_ignored_are_untested(self):
         assert IGNORED_FUNCTIONS | TBD_FUNCTIONS == untested_functions
-
-
-class CheckSignatureCompatibilityBase:
-    """
-    Check that a helper function's signature is *at least* as flexible
-    as the helped (target) function's. E.g., any argument that is allowed positionally,
-    or as keyword, by the target must be re-exposed *somehow* by the helper.
-    We explicitly allow helper's signature to be *more* flexible than the target signature
-    by allowing *args and **kwargs catch-all arguments, which we use to limit code
-    duplication, and also help with forward and backward compatibility.
-    See https://github.com/astropy/astropy/issues/15703
-    """
-
-    # this is an abstract base test class, meant to allow reuse with minimal
-    # code duplication. Concrete implementations should be decorated with
-    # @pytest.mark.parametrize("target, helper", ...)
-
-    @staticmethod
-    def have_catchall_argument(parameters, kind) -> bool:
-        return any(p.kind is kind for p in parameters.values())
-
-    @staticmethod
-    def get_param_group(parameters, kinds: list) -> list[str]:
-        return [name for name, p in parameters.items() if p.kind in kinds]
-
-    def test_all_arguments_reexposed(self, target, helper):
-        try:
-            sig_target = inspect.signature(target)
-        except ValueError:
-            if NUMPY_LT_2_4:
-                pytest.skip("Non Python function cannot be inspected at runtime")
-            elif target is np.fromstring:
-                pytest.skip(f"known case of missing runtime signature ({target})")
-            else:
-                raise
-
-        params_target = sig_target.parameters
-        sig_helper = inspect.signature(helper)
-        params_helper = sig_helper.parameters
-
-        have_args_helper = self.have_catchall_argument(params_helper, VAR_POSITIONAL)
-        have_kwargs_helper = self.have_catchall_argument(params_helper, VAR_KEYWORD)
-
-        args_helper = list(params_helper.items())
-
-        pos_helper = 0
-        for nt, pt in params_target.items():
-            kt = pt.kind
-            if kt in (POSITIONAL_ONLY, POSITIONAL_OR_KEYWORD):
-                assert pos_helper < len(args_helper), (
-                    "helper's signature is too short; "
-                    "some arguments are not properly re-exposed"
-                )
-                nh, ph = args_helper[pos_helper]
-                if (kh := ph.kind) is not VAR_POSITIONAL:
-                    assert nh == nt, f"argument {nt!r} isn't re-exposed as positional"
-                    assert kh is kt, (
-                        f"helper is not re-exposing argument {nt!r} properly:"
-                        f"expected {kt}, got {kh}"
-                    )
-                    pos_helper += 1
-                    continue
-
-            if kt in (KEYWORD_ONLY, POSITIONAL_OR_KEYWORD):
-                if nt in params_helper:
-                    kh = params_helper[nt].kind
-                    assert kh is kt, (
-                        f"helper is not re-exposing argument {nt!r} properly: "
-                        f"expected {kt}, got {kh}"
-                    )
-                elif nt == "like":
-                    # special case for NEP35 functions:
-                    # this argument doesn't need to be re-exposed because
-                    # it is not passed down to dispatched functions
-                    pass
-                elif kt is KEYWORD_ONLY:
-                    assert have_kwargs_helper, (
-                        f"argument {nt!r} is not re-exposed as keyword"
-                    )
-                elif kt is POSITIONAL_OR_KEYWORD:
-                    assert have_args_helper and have_kwargs_helper, (
-                        f"argument {nt!r} is not re-exposed as positional-or-keyword"
-                    )
-            elif kt is VAR_POSITIONAL:
-                assert have_args_helper, "helper is missing a catch-all *args argument"
-            elif kt is VAR_KEYWORD:
-                assert have_kwargs_helper, (
-                    "helper is missing a catch-all **kwargs argument"
-                )
-
-    def test_known_arguments(self, target, helper):
-        # validate that all exposed arguments map to something in the target
-        try:
-            sig_target = inspect.signature(target)
-        except ValueError:
-            if NUMPY_LT_2_4:
-                pytest.skip("Non Python function cannot be inspected at runtime")
-            elif target is np.fromstring:
-                pytest.skip(f"known case of missing runtime signature ({target})")
-            else:
-                raise
-
-        params_target = sig_target.parameters
-        sig_helper = inspect.signature(helper)
-        params_helper = sig_helper.parameters
-
-        for kind in (POSITIONAL_ONLY, POSITIONAL_OR_KEYWORD):
-            args_target = self.get_param_group(params_helper, [kind])
-            args_helper = self.get_param_group(params_helper, [kind])
-
-            if (nhelper := len(args_helper)) > (ntarget := len(args_target)):
-                unknown: list[str] = args_helper[ntarget:]
-                raise AssertionError(
-                    f"Found unknown {kind} parameter(s) "
-                    "in helper's signature: "
-                    f"{unknown}, at position(s) {list(range(ntarget, nhelper))}"
-                )
-
-        # keyword-allowed
-        keyword_allowed_target = set(
-            self.get_param_group(params_target, [KEYWORD_ONLY, POSITIONAL_OR_KEYWORD])
-        )
-        keyword_allowed_helper = set(
-            self.get_param_group(params_helper, [KEYWORD_ONLY, POSITIONAL_OR_KEYWORD])
-        )
-
-        # additional private keyword-only argument are allowed, as long as they
-        # have default values. They are only intended for testing purposes.
-        # For instance, quantile has such a parameter '_q_unit'
-        private_kwargs = {
-            name for name in keyword_allowed_helper if name.startswith("_")
-        }
-        for pk in private_kwargs:
-            assert params_helper[pk].default is not EMPTY_DEFAULT, (
-                f"private argument {pk} must provide a default value"
-            )
-
-        keyword_allowed_helper -= private_kwargs
-
-        diff = keyword_allowed_helper - keyword_allowed_target
-        assert not diff, (
-            "Found some keyword-allowed parameters in helper "
-            f"that are unknown to target: {diff}"
-        )
-
-        # finally, check that default values are correctly replicated
-        for name, ph in params_helper.items():
-            if name not in params_target:
-                # In a few cases, the helper defines names that are not in
-                # the target (e.g., a private name like _q_unit in quantile,
-                # or a *args, **kwargs that captures further arguments
-                # that do not matter. We let such cases slip by.
-                continue
-            pt = params_target[name]
-            assert ph.default == pt.default, (
-                f"Default value mismatch for argument {name!r}. "
-                f"Helper has {ph.default!r}, target has {pt.default!r}"
-            )
-
-
-@pytest.mark.parametrize(
-    "target, helper",
-    sorted(
-        (*FUNCTION_HELPERS.items(), *DISPATCHED_FUNCTIONS.items()),
-        key=lambda items: items[0].__name__,
-    ),
-    ids=lambda func: func.__name__,
-)
-class TestFunctionHelpersSignatureCompatibility(CheckSignatureCompatibilityBase):
-    pass

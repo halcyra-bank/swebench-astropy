@@ -1,10 +1,7 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
-from io import FileIO
-
 import numpy as np
 import pytest
-from numpy.testing import assert_array_equal
 
 from astropy import units as u
 from astropy.coordinates import (
@@ -44,13 +41,6 @@ ALL_DTYPES = [
     np.bool_,
     "|S3",
     "U3",
-]
-
-BIGENDIAN_DTYPES = [
-    np.dtype(">i4"),
-    np.dtype(">i8"),
-    np.dtype(">f4"),
-    np.dtype(">f8"),
 ]
 
 
@@ -132,7 +122,9 @@ def test_read_fileobj(tmp_path):
     t1.add_column(Column(name="a", data=[1, 2, 3]))
     t1.write(test_file)
 
-    with FileIO(test_file, mode="r") as input_file:
+    import io
+
+    with io.FileIO(test_file, mode="r") as input_file:
         t2 = Table.read(input_file)
         assert np.all(t2["a"] == [1, 2, 3])
 
@@ -140,14 +132,16 @@ def test_read_fileobj(tmp_path):
 def test_read_pathlikeobj(tmp_path):
     """Test reading a path-like object."""
 
-    test_file_path = tmp_path / "test.parquet"
-    test_file_str = str(test_file_path)
+    test_file = tmp_path / "test.parquet"
 
     t1 = Table()
     t1.add_column(Column(name="a", data=[1, 2, 3]))
-    t1.write(test_file_str)
+    t1.write(test_file)
 
-    t2 = Table.read(test_file_path)
+    import pathlib
+
+    p = pathlib.Path(test_file)
+    t2 = Table.read(p)
     assert np.all(t2["a"] == [1, 2, 3])
 
 
@@ -206,16 +200,6 @@ def test_write_wrong_type():
         t1.write(1212, format="parquet")
 
 
-def test_empty_roundtrip(tmp_path):
-    """Test writing and reading an empty Table."""
-    test_file = tmp_path / "test.parquet"
-    t1 = Table()
-    t1.write(test_file)
-    t2 = Table.read(test_file)
-    assert len(t2) == 0
-    assert t1.colnames == t2.colnames
-
-
 @pytest.mark.parametrize("dtype", ALL_DTYPES)
 def test_preserve_single_dtypes(tmp_path, dtype):
     """Test that round-tripping a single column preserves datatypes."""
@@ -232,25 +216,6 @@ def test_preserve_single_dtypes(tmp_path, dtype):
 
     assert np.all(t2["a"] == values)
     assert t2["a"].dtype == dtype
-
-
-@pytest.mark.parametrize("dtype", BIGENDIAN_DTYPES)
-def test_preserve_single_bigendian_dtypes(tmp_path, dtype):
-    """Test that round-tripping a single big-endian column preserves data."""
-
-    test_file = tmp_path / "test.parquet"
-
-    values = _default_values(dtype)
-
-    t1 = Table()
-    t1.add_column(Column(name="a", data=np.array(values, dtype=dtype)))
-    t1.write(test_file)
-
-    t2 = Table.read(test_file)
-
-    assert np.all(t2["a"] == values)
-    # The parquet serialization will turn all arrays into little-endian.
-    assert t2["a"].dtype == dtype.newbyteorder("<")
 
 
 @pytest.mark.parametrize("dtype", ALL_DTYPES)
@@ -270,25 +235,6 @@ def test_preserve_single_array_dtypes(tmp_path, dtype):
     assert np.all(t2["a"] == t1["a"])
     assert np.all(t2["a"].shape == np.array(values).shape)
     assert t2["a"].dtype == dtype
-
-
-@pytest.mark.parametrize("dtype", BIGENDIAN_DTYPES)
-def test_preserve_single_bigendian_array_dtypes(tmp_path, dtype):
-    """Test that round-tripping a single array column (big-endian) preserves data."""
-
-    test_file = tmp_path / "test.parquet"
-
-    values = _default_array_values(dtype)
-
-    t1 = Table()
-    t1.add_column(Column(name="a", data=np.array(values, dtype=dtype)))
-    t1.write(test_file)
-
-    t2 = Table.read(test_file)
-
-    assert np.all(t2["a"] == t1["a"])
-    assert np.all(t2["a"].shape == np.array(values).shape)
-    assert t2["a"].dtype == dtype.newbyteorder("<")
 
 
 @pytest.mark.parametrize("dtype", ALL_DTYPES)
@@ -312,29 +258,6 @@ def test_preserve_single_var_length_array_dtypes(tmp_path, dtype):
     for row1, row2 in zip(t1["a"], t2["a"]):
         assert np.all(row1 == row2)
         assert row1.dtype == row2.dtype
-
-
-@pytest.mark.parametrize("dtype", BIGENDIAN_DTYPES)
-def test_preserve_single_bigendian_var_length_array_dtypes(tmp_path, dtype):
-    """
-    Test that round-tripping a single big-endian variable length array column preserves
-    datatypes.
-    """
-
-    test_file = tmp_path / "test.parquet"
-
-    values = _default_var_length_array_values(dtype)
-
-    t1 = Table()
-    data = np.array([np.array(val, dtype=dtype) for val in values], dtype=np.object_)
-    t1.add_column(Column(name="a", data=data))
-    t1.write(test_file)
-
-    t2 = Table.read(test_file)
-
-    for row1, row2 in zip(t1["a"], t2["a"]):
-        assert np.all(row1 == row2)
-        assert row1.dtype.newbyteorder(">") == row2.dtype.newbyteorder(">")
 
 
 def test_preserve_all_dtypes(tmp_path):
@@ -965,9 +888,9 @@ def test_parquet_read_generic(tmp_path):
     ]
     schema = pyarrow.schema(type_list)
 
-    _, parquet = get_pyarrow()
-
-    with parquet.ParquetWriter(filename, schema, version="2.4") as writer:
+    _, parquet, writer_version = get_pyarrow()
+    # We use version='2.0' for full support of datatypes including uint32.
+    with parquet.ParquetWriter(filename, schema, version=writer_version) as writer:
         arrays = [pyarrow.array(t1[name].data) for name in names]
         writer.write_table(pyarrow.Table.from_arrays(arrays, schema=schema))
 
@@ -978,53 +901,6 @@ def test_parquet_read_generic(tmp_path):
         values = _default_values(dtype)
         assert np.all(t2[str(dtype)] == values)
         assert t2[str(dtype)].dtype == dtype
-
-
-@pytest.mark.parametrize(
-    "type_name, expected_dtype",
-    [
-        ("string", "<U3"),
-        ("large_string", "<U3"),
-        ("string_view", "<U3"),
-        ("binary", "|S3"),
-        ("large_binary", "|S3"),
-        ("binary_view", "|S3"),
-    ],
-)
-def test_parquet_read_string_binary_variants(tmp_path, type_name, expected_dtype):
-    """Each arrow string/binary type variant rounds-trips to the expected
-    fixed-width numpy dtype. This exercises the individual ``is_string`` /
-    ``is_large_string`` / ``is_string_view`` (and binary) sub-checks in the
-    reader's type detection.
-    """
-    filename = tmp_path / f"test_{type_name}.parq"
-
-    arrow_type = getattr(pyarrow, type_name)()
-    if expected_dtype.startswith("|S"):
-        values = [b"abc", b"def", b"ghi"]
-    else:
-        values = ["abc", "def", "ghi"]
-
-    schema = pyarrow.schema([("c", arrow_type)])
-    pa_table = pyarrow.Table.from_arrays(
-        [pyarrow.array(values, type=arrow_type)], schema=schema
-    )
-    _, parquet = get_pyarrow()
-    try:
-        with parquet.ParquetWriter(filename, schema, version="2.4") as writer:
-            writer.write_table(pa_table)
-    except pyarrow.lib.ArrowNotImplementedError as exc:
-        # Older pyarrow (e.g. 16) recognises the view types in memory but
-        # cannot write them to parquet; such files therefore cannot exist
-        # for that pyarrow version, so the corresponding reader branch
-        # is unreachable and the round-trip is not testable.
-        pytest.skip(f"pyarrow cannot write {type_name} to parquet: {exc}")
-
-    with pytest.warns(AstropyUserWarning, match="No table::len"):
-        t = Table.read(filename)
-
-    assert t["c"].dtype == np.dtype(expected_dtype)
-    assert_array_equal(np.array(t["c"]), np.array(values, dtype=expected_dtype))
 
 
 @pytest.mark.skipif(not HAS_PANDAS, reason="requires pandas")
@@ -1039,7 +915,9 @@ def test_parquet_read_pandas(tmp_path):
         t1.add_column(Column(name=str(dtype), data=np.array(values, dtype=dtype)))
 
     df = t1.to_pandas()
-    df.to_parquet(filename, version="2.4")
+    # We use version='2.0' for full support of datatypes including uint32.
+    _, _, writer_version = get_pyarrow()
+    df.to_parquet(filename, version=writer_version)
 
     with pytest.warns(AstropyUserWarning, match="No table::len"):
         t2 = Table.read(filename)

@@ -31,40 +31,6 @@ The built-in representation classes are:
   cylindrical polar coordinates, represented by a cylindrical radius
   (``rho``), azimuthal angle (``phi``), and height (``z``).
 
-
-Astropy also offers a `~astropy.coordinates.BaseGeodeticRepresentation` and
-a `~astropy.coordinates.BaseBodycentricRepresentation` useful to
-create specific representations on spheroidal bodies.
-
-`~astropy.coordinates.BaseGeodeticRepresentation` is the coordinate representation on
-a surface of a spheroid (an ellipsoid with equal
-equatorial radii), represented by a longitude (``lon``) a geodetic latitude (``lat``)
-and a height (``height``) above the surface.
-The geodetic latitude is defined by the angle
-between the vertical to the surface at a specific point of the spheroid and its
-projection onto the equatorial plane.
-The latitude is a value ranging from -90 to 90 degrees, the longitude from 0 to 360
-degrees, the height is the elevation above the surface of the spheroid (measured
-perpendicular to the surface).
-
-`~astropy.coordinates.BaseBodycentricRepresentation` is the coordinate representation
-recommended by the Cartographic Coordinates & Rotational Elements Working Group
-(see for example its `2019 report <https://rdcu.be/b32WL>`_): the bodycentric latitude
-and longitude are spherical latitude and longitude relative to the barycenter of the
-body, the height is the distance from the spheroid surface (measured radially).
-The latitude is a value ranging from -90 to 90 degrees, the longitude from 0 to 360
-degrees.
-
-`~astropy.coordinates.BaseGeodeticRepresentation` is used internally for the standard
-Earth ellipsoids used in
-`~astropy.coordinates.EarthLocation`
-(`~astropy.coordinates.WGS84GeodeticRepresentation`,
-`~astropy.coordinates.WGS72GeodeticRepresentation`, and
-`~astropy.coordinates.GRS80GeodeticRepresentation`).
-`~astropy.coordinates.BaseGeodeticRepresentation` and
-`~astropy.coordinates.BaseBodycentricRepresentation`
-can be customized as described in :ref:`astropy-coordinates-create-geodetic`.
-
 .. Note::
    For information about using and changing the representation of
    `~astropy.coordinates.SkyCoord` objects, see the
@@ -273,7 +239,7 @@ consider the following examples::
       [[(0.,  0.,  0.), (0.,   0., -2.), (0.,   3.,  0.)],
        [(0.,  0., -4.), (0.,  12.,  0.), (0., -12.,  4.)]]>
 
-  >>> from astropy.coordinates import rotation_matrix
+  >>> from astropy.coordinates.matrix_utilities import rotation_matrix
   >>> rotation = rotation_matrix(90 * u.deg, axis='z')
   >>> rotation  # doctest: +FLOAT_CMP
   array([[ 6.12323400e-17,  1.00000000e+00,  0.00000000e+00],
@@ -418,68 +384,6 @@ supply the ``base`` (representation)::
 
 ..
   EXAMPLE END
-
-For the angular components, the spherical and cylindrical differentials hold
-rates of change of the angles (e.g., ``d_phi`` in angular speed units). For
-physical velocities, i.e. velocities along the unit vectors (e.g.,
-``v_phi = rho * dphi/dt`` in km/s), instead use the physical differential classes
-`~astropy.coordinates.SphericalPhysicalDifferential`,
-`~astropy.coordinates.PhysicsSphericalPhysicalDifferential` or
-`~astropy.coordinates.CylindricalPhysicalDifferential`, in which all components
-have the same units. To distinguish them from angular rates, the angular
-components of these classes have a ``_phys`` suffix (e.g., ``d_phi_phys``)::
-
-  >>> from astropy.coordinates import (CartesianDifferential,
-  ...                                  CylindricalRepresentation,
-  ...                                  CylindricalDifferential,
-  ...                                  CylindricalPhysicalDifferential)
-  >>> cyl = CylindricalRepresentation(rho=8*u.kpc, phi=0*u.deg, z=0*u.kpc)
-  >>> vel = CartesianDifferential(0, 220, 10, unit=u.km/u.s)
-  >>> vel.represent_as(CylindricalDifferential, base=cyl)  # doctest: +FLOAT_CMP
-  <CylindricalDifferential (d_rho, d_phi, d_z) in (km / s, km rad / (kpc s), km / s)
-      (0., 27.5, 10.)>
-  >>> vel.represent_as(CylindricalPhysicalDifferential, base=cyl)  # doctest: +FLOAT_CMP
-  <CylindricalPhysicalDifferential (d_rho, d_phi_phys, d_z) in km / s
-      (0., 220., 10.)>
-
-In coordinate frames, the components of
-`~astropy.coordinates.SphericalPhysicalDifferential` are named ``v_{lon}``,
-``v_{lat}`` and ``radial_velocity``, while those of the other two are
-``v_{phi,theta,r}`` and ``v_{rho,phi,z}``::
-
-  >>> from astropy.coordinates import SkyCoord
-  >>> icrs = SkyCoord(
-  ...     ra=37.4*u.deg,
-  ...     dec=-55.8*u.deg,
-  ...     distance=150*u.pc,
-  ...     pm_ra_cosdec=-21.2*u.mas/u.yr,
-  ...     pm_dec=17.1*u.mas/u.yr,
-  ...     radial_velocity=105.7*u.km/u.s
-  ... )
-  >>> icrs.set_representation_cls(s="sphericalphysical")
-  >>> icrs  # doctest: +FLOAT_CMP
-  <SkyCoord (ICRS): (ra, dec, distance) in (deg, deg, pc)
-      (37.4, -55.8, 150.)
-   (v_ra, v_dec, radial_velocity) in km / s
-      (-15.07469607, 12.15930674, 105.7)>
-
-Or, equivalently, you can pass the differential type when defining the
-``SkyCoord`` to use the physical differential names::
-
-  >>> SkyCoord(
-  ...     ra=37.4*u.deg,
-  ...     dec=-55.8*u.deg,
-  ...     distance=150*u.pc,
-  ...     v_ra=-15*u.km/u.s,
-  ...     v_dec=12*u.km/u.s,
-  ...     radial_velocity=105.7*u.km/u.s,
-  ...     differential_type="sphericalphysical"
-  ... )
-  <SkyCoord (ICRS): (ra, dec, distance) in (deg, deg, pc)
-      (37.4, -55.8, 150.)
-   (v_ra, v_dec, radial_velocity) in km / s
-      (-15., 12., 105.7)>
-
 
 Attaching ``Differential`` Objects to ``Representation`` Objects
 ================================================================
@@ -752,7 +656,7 @@ In pseudo-code, this means that a class will look like::
             "comp3": ComponentClass3,
         }
 
-        # __init__ is optional
+	# __init__ is optional
         def __init__(self, comp1, comp2, comp3, copy=True):
             super().__init__(comp1, comp2, comp3, copy=copy)
             ...
@@ -766,46 +670,18 @@ In pseudo-code, this means that a class will look like::
             ...
             return CartesianRepresentation(...)
 
-        # if differential motion is needed
-        def unit_vectors(self):
-            ...
-            return {'comp1': CartesianRepresentation(...),
-                    'comp2': CartesianRepresentation(...),
-                    'comp3': CartesianRepresentation(...)}
+	# if differential motion is needed
+	def unit_vectors(self):
+	    ...
+	    return {'comp1': CartesianRepresentation(...),
+	            'comp2': CartesianRepresentation(...),
+		    'comp3': CartesianRepresentation(...)}
 
         def scale_factors(self):
-            ...
-            return {'comp1': ...,
-                    'comp2': ...,
-                    'comp3': ...}
+	    ...
+	    return {'comp1': ...,
+	            'comp2': ...,
+		    'comp3': ...}
 
     class MyDifferential(BaseDifferential):
         base_representation = MyRepresentation
-
-.. _astropy-coordinates-create-geodetic:
-
-Creating Your Own Geodetic and Bodycentric Representations
-----------------------------------------------------------
-
-If you would like to use geodetic coordinates on planetary bodies other than the Earth,
-you can define a new class that inherits from
-`~astropy.coordinates.BaseGeodeticRepresentation` or
-`~astropy.coordinates.BaseBodycentricRepresentation`.
-The equatorial radius and flattening must be both assigned via the attributes
-`_equatorial_radius` and `_flattening`.
-
-For example the spheroid describing Mars as in the
-`1979 IAU standard <https://doi.org/10.1007/BF01229508>`_ could be defined like::
-
-    class IAUMARS1979GeodeticRepresentation(BaseGeodeticRepresentation):
-
-        _equatorial_radius = 3393400.0 * u.m
-        _flattening = 0.518650 * u.percent
-
-The bodycentric coordinate system representing Mars as in the
-`2000 IAU standard <https://doi.org/10.1023/A:1013939327465>`_ could be defined as::
-
-    class IAUMARS2000BodycentricRepresentation(BaseBodycentricRepresentation):
-
-        _equatorial_radius = 3396190.0 * u.m
-        _flattening = 0.5886008 * u.percent

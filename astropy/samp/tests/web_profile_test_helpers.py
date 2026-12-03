@@ -7,7 +7,7 @@ from astropy.samp.errors import SAMPClientError, SAMPHubError
 from astropy.samp.hub import WebProfileDialog
 from astropy.samp.hub_proxy import SAMPHubProxy
 from astropy.samp.integrated_client import SAMPIntegratedClient
-from astropy.samp.utils import SAMPXXEServerProxy, ServerProxyPool
+from astropy.samp.utils import ServerProxyPool
 
 
 class AlwaysApproveWebProfileDialog(WebProfileDialog):
@@ -51,7 +51,7 @@ class SAMPWebHubProxy(SAMPHubProxy):
         try:
             self.proxy = ServerProxyPool(
                 pool_size,
-                SAMPXXEServerProxy,
+                xmlrpc.ServerProxy,
                 f"http://127.0.0.1:{web_port}",
                 allow_none=1,
             )
@@ -195,12 +195,12 @@ class SAMPWebClient(SAMPClient):
 
             if result["samp.self-id"] == "":
                 raise SAMPClientError(
-                    "Registration failed - samp.self-id was not set by the hub."
+                    "Registation failed - samp.self-id was not set by the hub."
                 )
 
             if result["samp.private-key"] == "":
                 raise SAMPClientError(
-                    "Registration failed - samp.private-key was not set by the hub."
+                    "Registation failed - samp.private-key was not set by the hub."
                 )
 
             self._public_id = result["samp.self-id"]

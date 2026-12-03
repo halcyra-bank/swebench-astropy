@@ -6,6 +6,7 @@ misc.py:
 :Author: Hannes Breytenbach (hannes@saao.ac.za)
 """
 
+
 import collections.abc
 import itertools
 import operator
@@ -80,7 +81,7 @@ def sortmore(*args, **kw):
                  [2, 4, 0, 5, 7, 1, 3, 8, 9, 6])
     """
     first = list(args[0])
-    if not first:
+    if not len(first):
         return args
 
     globalkey = kw.get("globalkey")
@@ -101,15 +102,16 @@ def sortmore(*args, **kw):
     if isinstance(key, collections.abc.Callable):
         k = lambda x: (globalkey(*x), key(x[0]))
     elif isinstance(key, tuple):
-        key = (k or (lambda x: 0) for k in key)
+        key = (k if k else lambda x: 0 for k in key)
         k = lambda x: (globalkey(*x),) + tuple(f(z) for (f, z) in zip(key, x))
     else:
         raise KeyError(
-            "kw arg 'key' should be None, callable, or a sequence of callables, "
-            f"not {type(key)}"
+            "kw arg 'key' should be None, callable, or a sequence of callables, not {}".format(
+                type(key)
+            )
         )
 
-    res = sorted(zip(*args), key=k)
+    res = sorted(list(zip(*args)), key=k)
     if "order" in kw:
         if kw["order"].startswith(("descend", "reverse")):
             res = reversed(res)
@@ -124,4 +126,5 @@ def groupmore(func=None, *its):
     its = sortmore(*its, key=func)
     nfunc = lambda x: func(x[0])
     zipper = itertools.groupby(zip(*its), nfunc)
-    return ((key, zip(*groups)) for key, groups in zipper)
+    unzipper = ((key, zip(*groups)) for key, groups in zipper)
+    return unzipper

@@ -9,27 +9,13 @@ celestial-to-terrestrial coordinate transformations
 (in `astropy.coordinates`).
 """
 
-import os
 import re
-from datetime import UTC, datetime, timedelta
-from typing import Self
+from datetime import datetime
 from urllib.parse import urlparse
 from warnings import warn
 
 import erfa
 import numpy as np
-from astropy_iers_data import (
-    IERS_A_FILE,
-    IERS_A_README,
-    IERS_A_URL,
-    IERS_A_URL_MIRROR,
-    IERS_B_FILE,
-    IERS_B_README,
-    IERS_B_URL,
-    IERS_LEAP_SECOND_FILE,
-    IERS_LEAP_SECOND_URL,
-)
-from astropy_iers_data import IERS_LEAP_SECOND_URL_MIRROR as IETF_LEAP_SECOND_URL
 
 from astropy import config as _config
 from astropy import units as u
@@ -38,42 +24,58 @@ from astropy.table import MaskedColumn, QTable
 from astropy.time import Time, TimeDelta
 from astropy.utils.data import (
     clear_download_cache,
+    get_pkg_data_filename,
     get_readable_fileobj,
     is_url_in_cache,
 )
-from astropy.utils.decorators import deprecated
-from astropy.utils.exceptions import AstropyDeprecationWarning, AstropyWarning
+from astropy.utils.exceptions import AstropyWarning
 from astropy.utils.state import ScienceState
 
 __all__ = [
+    "Conf",
+    "conf",
+    "earth_orientation_table",
+    "IERS",
+    "IERS_B",
+    "IERS_A",
+    "IERS_Auto",
+    "FROM_IERS_B",
     "FROM_IERS_A",
     "FROM_IERS_A_PREDICTION",
-    "FROM_IERS_B",
-    "IERS",
-    "IERS_A",
-    "IERS_A_FILE",
-    "IERS_A_README",
-    "IERS_A_URL",
-    "IERS_A_URL_MIRROR",
-    "IERS_B",
-    "IERS_B_FILE",
-    "IERS_B_README",
-    "IERS_B_URL",
-    "IERS_LEAP_SECOND_FILE",
-    "IERS_LEAP_SECOND_URL",
-    "IETF_LEAP_SECOND_URL",
     "TIME_BEFORE_IERS_RANGE",
     "TIME_BEYOND_IERS_RANGE",
-    "Conf",
-    "IERSDegradedAccuracyWarning",
+    "IERS_A_FILE",
+    "IERS_A_URL",
+    "IERS_A_URL_MIRROR",
+    "IERS_A_README",
+    "IERS_B_FILE",
+    "IERS_B_URL",
+    "IERS_B_README",
     "IERSRangeError",
     "IERSStaleWarning",
     "IERSWarning",
-    "IERS_Auto",
+    "IERSDegradedAccuracyWarning",
     "LeapSeconds",
-    "conf",
-    "earth_orientation_table",
+    "IERS_LEAP_SECOND_FILE",
+    "IERS_LEAP_SECOND_URL",
+    "IETF_LEAP_SECOND_URL",
 ]
+
+# IERS-A default file name, URL, and ReadMe with content description
+IERS_A_FILE = "finals2000A.all"
+IERS_A_URL = "https://datacenter.iers.org/data/9/finals2000A.all"
+IERS_A_URL_MIRROR = "https://maia.usno.navy.mil/ser7/finals2000A.all"
+IERS_A_README = get_pkg_data_filename("data/ReadMe.finals2000A")
+
+# IERS-B default file name, URL, and ReadMe with content description
+IERS_B_FILE = get_pkg_data_filename("data/eopc04_IAU2000.62-now")
+IERS_B_URL = "http://hpiers.obspm.fr/iers/eop/eopc04/eopc04_IAU2000.62-now"
+IERS_B_README = get_pkg_data_filename("data/ReadMe.eopc04_IAU2000")
+
+# LEAP SECONDS default file name, URL, and alternative format/URL
+IERS_LEAP_SECOND_FILE = get_pkg_data_filename("data/Leap_Second.dat")
+IERS_LEAP_SECOND_URL = "https://hpiers.obspm.fr/iers/bul/bulc/Leap_Second.dat"
+IETF_LEAP_SECOND_URL = "https://www.ietf.org/timezones/data/leap-seconds.list"
 
 # Status/source values returned by IERS.ut1_utc
 FROM_IERS_B = 0
@@ -167,9 +169,9 @@ class Conf(_config.ConfigNamespace):
 
     auto_download = _config.ConfigItem(
         True,
-        "Enable auto-downloading of the latest IERS-A data.  If set to False "
-        "then the bundled IERS-A file will be used by default (even if a "
-        "newer version of the IERS-A file was previously downloaded and cached). "
+        "Enable auto-downloading of the latest IERS data.  If set to False "
+        "then the local IERS-B file will be used by default (even if the "
+        "full IERS file with predictions was already downloaded and cached). "
         "This parameter also controls whether internet resources will be "
         "queried to update the leap second table if the installed version is "
         "out of date. Default is True.",
@@ -445,6 +447,9 @@ class IERS(QTable):
         if is_scalar:
             mjd = np.array([mjd])
             utc = np.array([utc])
+        elif mjd.size == 0:
+            # Short-cut empty input.
+            return np.array([])
 
         self._refresh_table_as_needed(mjd)
 
@@ -492,8 +497,7 @@ class IERS(QTable):
             results.append(status)
             return results
         else:
-            # Pass in initial to np.max to allow things to work for empty mjd.
-            self._check_interpolate_indices(i1, i, np.max(mjd, initial=50000))
+            self._check_interpolate_indices(i1, i, np.max(mjd))
             return results[0] if len(results) == 1 else results
 
     def _refresh_table_as_needed(self, mjd):
@@ -502,6 +506,7 @@ class IERS(QTable):
         time values in ``mdj`` and the time span of the table.  The base behavior
         is not to update the table.  ``IERS_Auto`` overrides this method.
         """
+        pass
 
     def ut1_utc_source(self, i):
         """Source for UT1-UTC.  To be overridden by subclass."""
@@ -516,7 +521,6 @@ class IERS(QTable):
         return np.zeros_like(i)
 
     @property
-    @deprecated(since="8.0", alternative="Time.now()", obj_type="property")
     def time_now(self):
         """
         Property to provide the current time, but also allow for explicitly setting
@@ -546,9 +550,9 @@ class IERS_A(IERS):
 
     Notes
     -----
-    If the package IERS A file (``iers.IERS_A_FILE``) is out of date, a new
-    version can be downloaded from ``iers.IERS_A_URL`` or ``iers.IERS_A_URL_MIRROR``.
-    See ``iers.__doc__`` for instructions on use in ``Time``, etc.
+    The IERS A file is not part of astropy.  It can be downloaded from
+    ``iers.IERS_A_URL`` or ``iers.IERS_A_URL_MIRROR``. See ``iers.__doc__``
+    for instructions on use in ``Time``, etc.
     """
 
     iers_table = None
@@ -605,19 +609,15 @@ class IERS_A(IERS):
         return table
 
     @classmethod
-    def read(
-        cls,
-        file: str | os.PathLike[str] | None = None,
-        readme: str | os.PathLike[str] | None = None,
-    ) -> Self:
+    def read(cls, file=None, readme=None):
         """Read IERS-A table from a finals2000a.* file provided by USNO.
 
         Parameters
         ----------
-        file : str or os.PathLike[str]
+        file : str
             full path to ascii file holding IERS-A data.
             Defaults to ``iers.IERS_A_FILE``.
-        readme : str or os.PathLike[str]
+        readme : str
             full path to ascii file holding CDS-style readme.
             Defaults to package version, ``iers.IERS_A_README``.
 
@@ -626,31 +626,9 @@ class IERS_A(IERS):
         ``IERS_A`` class instance
         """
         if file is None:
-            # In prior versions of astropy, read() would only work without a
-            # file argument if a finals2000A.all file was present in the
-            # current working directory. We can now use the versions from
-            # astropy-iers-data but for backward-compatibility we first check
-            # if there is a file in the current working directory and use that
-            # if so, emitting a deprecation warning
-            if os.path.exists("finals2000A.all"):
-                file = "finals2000A.all"
-                warn(
-                    "The file= argument was not specified but "
-                    "'finals2000A.all' is present in the current working "
-                    "directory, so reading IERS data from that file. To "
-                    "continue reading a local file from the current working "
-                    "directory, specify file= explicitly otherwise a bundled "
-                    "file will be used in future.",
-                    AstropyDeprecationWarning,
-                )
-            else:
-                file = IERS_A_FILE
-        else:
-            file = os.fspath(file)
+            file = IERS_A_FILE
         if readme is None:
             readme = IERS_A_README
-        else:
-            readme = os.fspath(readme)
 
         iers_a = super().read(file, format="cds", readme=readme)
 
@@ -693,65 +671,36 @@ class IERS_B(IERS):
 
     Notes
     -----
-    If the package IERS B file (``iers.IERS_B_FILE``) is out of date, a new
+    If the package IERS B file (```iers.IERS_B_FILE``) is out of date, a new
     version can be downloaded from ``iers.IERS_B_URL``.
-
-    See `~astropy.utils.iers.IERS_B.read` for instructions on how to read
-    a pre-2023 style IERS B file (usually named ``eopc04_IAU2000.62-now``).
     """
 
     iers_table = None
 
     @classmethod
-    def read(
-        cls,
-        file: str | os.PathLike[str] | None = None,
-        readme: str | os.PathLike[str] | None = None,
-        data_start: int = 6,
-    ) -> Self:
-        """Read IERS-B table from a eopc04.* file provided by IERS.
+    def read(cls, file=None, readme=None, data_start=14):
+        """Read IERS-B table from a eopc04_iau2000.* file provided by IERS.
 
         Parameters
         ----------
-        file : str or os.PathLike[str]
+        file : str
             full path to ascii file holding IERS-B data.
             Defaults to package version, ``iers.IERS_B_FILE``.
-        readme : str or os.PathLike[str]
+        readme : str
             full path to ascii file holding CDS-style readme.
             Defaults to package version, ``iers.IERS_B_README``.
         data_start : int
-            Starting row. Default is 6, appropriate for standard IERS files.
+            starting row. Default is 14, appropriate for standard IERS files.
 
         Returns
         -------
         ``IERS_B`` class instance
-
-        Notes
-        -----
-        To read a pre-2023 style IERS B file (usually named something like
-        ``eopc04_IAU2000.62-now``), do something like this example with an
-        excerpt that is used for testing::
-
-            >>> from astropy.utils.iers import IERS_B
-            >>> from astropy.utils.data import get_pkg_data_filename
-            >>> old_style_file = get_pkg_data_filename(
-            ...     "tests/data/iers_b_old_style_excerpt",
-            ...     package="astropy.utils.iers")
-            >>> iers_b = IERS_B.read(
-            ...     old_style_file,
-            ...     readme=get_pkg_data_filename("data/ReadMe.eopc04_IAU2000",
-            ...                                  package="astropy.utils.iers"),
-            ...     data_start=14)
-
         """
         if file is None:
             file = IERS_B_FILE
-        else:
-            file = os.fspath(file)
         if readme is None:
             readme = IERS_B_README
-        else:
-            readme = os.fspath(readme)
+
         table = super().read(file, format="cds", readme=readme, data_start=data_start)
 
         table.meta["data_path"] = file
@@ -775,29 +724,26 @@ class IERS_Auto(IERS_A):
     """
     Provide most-recent IERS data and automatically handle downloading
     of updated values as necessary.
-
-    The returned table combines the IERS-A and IERS-B files, with the data
-    in the IERS-B file considered to be official values and thus superseding
-    values from the IERS-A file at the same times.
     """
 
     iers_table = None
 
     @classmethod
     def open(cls):
-        """
-        This reads in the bundled IERS_A table (or the version of the file in
-        the current working directory, if present - see `IERS_A.read`).
-
-        Subsequently, if values are requested which are more recent than the
-        range of validity of the bundled table, an updated version of the table
-        will be downloaded if the configuration setting
-        ``astropy.utils.iers.conf.auto_download`` is set to True (default) and
-        if the available version of this file is older than
-        ``astropy.utils.iers.conf.auto_max_age`` days old.
+        """If the configuration setting ``astropy.utils.iers.conf.auto_download``
+        is set to True (default), then open a recent version of the IERS-A
+        table with predictions for UT1-UTC and polar motion out to
+        approximately one year from now.  If the available version of this file
+        is older than ``astropy.utils.iers.conf.auto_max_age`` days old
+        (or non-existent) then it will be downloaded over the network and cached.
 
         If the configuration setting ``astropy.utils.iers.conf.auto_download``
-        is set to False then the bundled IERS-A table will always be used.
+        is set to False then ``astropy.utils.iers.IERS()`` is returned.  This
+        is normally the IERS-B table that is supplied with astropy.
+
+        On the first call in a session, the table will be memoized (in the
+        ``iers_table`` class attribute), and further calls to ``open`` will
+        return this stored table.
 
         Returns
         -------
@@ -805,8 +751,41 @@ class IERS_Auto(IERS_A):
             With IERS (Earth rotation) data columns
 
         """
-        if cls.iers_table is None:
-            cls.iers_table = cls.read()
+        if not conf.auto_download:
+            cls.iers_table = IERS_B.open()
+            return cls.iers_table
+
+        all_urls = (conf.iers_auto_url, conf.iers_auto_url_mirror)
+
+        if cls.iers_table is not None:
+            # If the URL has changed, we need to redownload the file, so we
+            # should ignore the internally cached version.
+
+            if cls.iers_table.meta.get("data_url") in all_urls:
+                return cls.iers_table
+
+        for url in all_urls:
+            try:
+                filename = download_file(url, cache=True)
+            except Exception as err:
+                warn(f"failed to download {url}: {err}", IERSWarning)
+                continue
+
+            try:
+                cls.iers_table = cls.read(file=filename)
+            except Exception as err:
+                warn(f"malformed IERS table from {url}: {err}", IERSWarning)
+                continue
+            cls.iers_table.meta["data_url"] = url
+            break
+
+        else:
+            # Issue a warning here, perhaps user is offline.  An exception
+            # will be raised downstream if actually trying to interpolate
+            # predictive values.
+            warn("unable to download valid IERS file, using local IERS-B", IERSWarning)
+            cls.iers_table = IERS_B.open()
+
         return cls.iers_table
 
     def _check_interpolate_indices(self, indices_orig, indices_clipped, max_input_mjd):
@@ -822,20 +801,9 @@ class IERS_Auto(IERS_A):
         auto_max_age = _none_to_float(conf.auto_max_age)
         if (
             max_input_mjd > predictive_mjd
-            and Time.now().mjd - predictive_mjd > auto_max_age
+            and self.time_now.mjd - predictive_mjd > auto_max_age
         ):
-            # If predictive values are stale, behave like IERS_B does for
-            # out-of-range times: honor the iers_degraded_accuracy setting
-            # instead of always raising.  Only the default "error" setting
-            # raises; "warn" warns and "ignore" is silent.
-            if conf.iers_degraded_accuracy == "error":
-                raise ValueError(INTERPOLATE_ERROR.format(auto_max_age))
-            elif conf.iers_degraded_accuracy == "warn":
-                msg = (
-                    f"interpolating from IERS_Auto using predictive values that "
-                    f"are more than {auto_max_age} days old; accuracy is degraded."
-                )
-                warn(msg, IERSDegradedAccuracyWarning)
+            raise ValueError(INTERPOLATE_ERROR.format(auto_max_age))
 
     def _refresh_table_as_needed(self, mjd):
         """Potentially update the IERS table in place depending on the requested
@@ -851,14 +819,8 @@ class IERS_Auto(IERS_A):
           In other words the IERS-A table was created by IERS long enough
           ago that it can be considered stale for predictions.
         """
-        # If downloading is disabled, bail out silently.
-        # _check_interpolate_indices() will error later if appropriate.
-        if not conf.auto_download:
-            return
-
-        # Pass in initial to np.max to allow things to work for empty mjd.
-        max_input_mjd = np.max(mjd, initial=50000)
-        now_mjd = Time.now().mjd
+        max_input_mjd = np.max(mjd)
+        now_mjd = self.time_now.mjd
 
         # IERS-A table contains predictive data out for a year after
         # the available definitive values.
@@ -887,7 +849,7 @@ class IERS_Auto(IERS_A):
                 # predictive values.
                 warn(
                     AstropyWarning(
-                        f"failed to download {' and '.join(all_urls)}: {err}.\nA"
+                        f'failed to download {" and ".join(all_urls)}: {err}.\nA'
                         " coordinate or time-related calculation might be compromised"
                         " or fail because the dates are not covered by the available"
                         ' IERS file.  See the "IERS data access" section of the'
@@ -897,26 +859,7 @@ class IERS_Auto(IERS_A):
                 )
                 return
 
-            try:
-                new_table = self.__class__.read(file=filename)
-            except Exception as err:
-                # The download succeeded but the content could not be parsed as
-                # an IERS table (e.g. the server returned an error page).  Keep
-                # using the existing table; an exception will be raised
-                # downstream when actually trying to interpolate predictive
-                # values.
-                warn(
-                    AstropyWarning(
-                        "malformed IERS table downloaded from"
-                        f" {' and '.join(all_urls)}: {err}.\nA coordinate or"
-                        " time-related calculation might be compromised or fail"
-                        " because the dates are not covered by the available IERS"
-                        ' file.  See the "IERS data access" section of the astropy'
-                        " documentation for additional information on working"
-                        " offline."
-                    )
-                )
-                return
+            new_table = self.__class__.read(file=filename)
             new_table.meta["data_url"] = str(all_urls[0])
 
             # New table has new values?
@@ -955,7 +898,7 @@ class IERS_Auto(IERS_A):
         IERS-A has IERS-B values included, but for reasons unknown these
         do not match the latest IERS-B values (see comments in #4436).
         Here, we use the bundled astropy IERS-B table to overwrite the values
-        in the IERS-A table.
+        in the downloaded IERS-A table.
         """
         iers_b = IERS_B.open()
         # Substitute IERS-B values for existing B values in IERS-A table
@@ -1043,17 +986,10 @@ class LeapSeconds(QTable):
     of ``leap-seconds.list`` for use with ``ntp`` (e.g., on Debian/Ubuntu
     systems, ``/usr/share/zoneinfo/leap-seconds.list``).
 
-    Leap seconds have been discontinued: under Resolution 5 of the 28th CGPM
-    (2026), UTC is continuous from 2027 May 20, and IERS Bulletin C 72 had
-    already ruled out a leap second before 2027 June 28.  The table built into
-    ERFA, which `~astropy.time.Time` uses, already includes the last leap
-    second (2017 January 1, TAI-UTC = 37 s), so `~astropy.time.Time` no longer
-    checks for or loads newer tables, and the expiration date of a table no
-    longer matters.
-
-    To prevent `~astropy.utils.iers.LeapSeconds.auto_open` from querying
-    internet resources if the available local leap second file(s) are out of
-    date, set ``iers.conf.auto_download = False``.
+    To prevent querying internet resources if the available local leap second
+    file(s) are out of date, set ``iers.conf.auto_download = False``. This
+    must be done prior to performing any ``Time`` scale transformations related
+    to UTC (e.g. converting from UTC to TAI).
     """
 
     # Note: Time instances in this class should use scale='tai' to avoid
@@ -1120,7 +1056,7 @@ class LeapSeconds(QTable):
     def _today():
         # Get current day in scale='tai' without going through a scale change
         # (so we do not need leap seconds).
-        s = "{0.year:04d}-{0.month:02d}-{0.day:02d}".format(datetime.now(tz=UTC))
+        s = "{0.year:04d}-{0.month:02d}-{0.day:02d}".format(datetime.utcnow())
         return Time(s, scale="tai", format="iso", out_subfmt="date")
 
     @classmethod
@@ -1162,16 +1098,14 @@ class LeapSeconds(QTable):
             # configuration items, which we want to be sure are up to date).
             files = [getattr(conf, f, f) for f in cls._auto_open_files]
 
-        # Remove empty entries and normalize Path objects to string
-        files = [os.fspath(f) for f in files if f]
+        # Remove empty entries.
+        files = [f for f in files if f]
 
         # Our trials start with normal files and remote ones that are
         # already in cache.  The bools here indicate that the cache
         # should be used.
         trials = [
-            (f, True)
-            for f in files
-            if not urlparse(f).netloc or is_url_in_cache(f, on_missing="ignore")
+            (f, True) for f in files if not urlparse(f).netloc or is_url_in_cache(f)
         ]
         # If we are allowed to download, we try downloading new versions
         # if none of the above worked.
@@ -1305,26 +1239,10 @@ class LeapSeconds(QTable):
             with erfa.
         """
         current = cls(erfa.leap_seconds.get())
-        # Leap seconds were discontinued (CGPM 2026, Resolution 5), so the leap-second
-        # table built into ERFA is final and cannot expire.  pyerfa versions that
-        # include liberfa/pyerfa#359 report this themselves; for older ones, which
-        # consider the table expired 180 days after the last leap second, set the same
-        # expiration as pyerfa#359 (180 days ahead) so erfa.leap_seconds.expired is
-        # False either way.
-        if erfa.leap_seconds.expired:
-            # Setting this private module attribute is equivalent to the previous
-            # auto-update machinery. This code can be removed when #359 is required
-            # by astropy.
-            erfa.leap_seconds._expires = datetime.now().replace(
-                hour=0, minute=0, second=0, microsecond=0
-            ) + timedelta(180)
-
-        expires = erfa.leap_seconds.expires
         current._expires = Time(
-            f"{expires.year:04d}-{expires.month:02d}-{expires.day:02d}",
+            "{0.year:04d}-{0.month:02d}-{0.day:02d}".format(erfa.leap_seconds.expires),
             scale="tai",
         )
-
         if not built_in:
             return current
 

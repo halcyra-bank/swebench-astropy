@@ -9,6 +9,7 @@ from astropy.table import QTable, Table, groups
 from astropy.time import Time, TimeDelta
 from astropy.timeseries.core import BaseTimeSeries, autocheck_required_columns
 from astropy.units import Quantity, UnitsError
+from astropy.utils.decorators import deprecated_renamed_argument
 
 __all__ = ["TimeSeries"]
 
@@ -23,7 +24,7 @@ class TimeSeries(BaseTimeSeries):
     points in time (for time series with finite time bins, see the
     `~astropy.timeseries.BinnedTimeSeries` class).
     `~astropy.timeseries.TimeSeries` is a sub-class of `~astropy.table.QTable`
-    and thus provides all the standard table manipulation methods available to
+    and thus provides all the standard table maniplation methods available to
     tables, but it also provides additional conveniences for dealing with time
     series, such as a flexible initializer for setting up the times, a method
     for folding time series, and a ``time`` attribute for easy access to the
@@ -152,6 +153,7 @@ class TimeSeries(BaseTimeSeries):
         """
         return self["time"]
 
+    @deprecated_renamed_argument("midpoint_epoch", "epoch_time", "4.0")
     def fold(
         self,
         period=None,
@@ -167,7 +169,7 @@ class TimeSeries(BaseTimeSeries):
         Parameters
         ----------
         period : `~astropy.units.Quantity` ['time']
-            The period to use for folding.
+            The period to use for folding
         epoch_time : `~astropy.time.Time`
             The time to use as the reference epoch, at which the relative time
             offset / phase will be ``epoch_phase``. Defaults to the first time
@@ -295,39 +297,25 @@ class TimeSeries(BaseTimeSeries):
     def add_column(self, *args, **kwargs):
         """
         See :meth:`~astropy.table.Table.add_column`.
-
-        Parameters
-        ----------
-        *args : tuple
-            Positional arguments passed to :meth:`~astropy.table.Table.add_column`.
-        **kwargs : dict
-            Keyword arguments passed to :meth:`~astropy.table.Table.add_column`.
         """
         # Note that the docstring is inherited from QTable
         result = super().add_column(*args, **kwargs)
-        if "time" in self.colnames:
-            self._add_primary_index("time")
+        if len(self.indices) == 0 and "time" in self.colnames:
+            self.add_index("time")
         return result
 
     def add_columns(self, *args, **kwargs):
         """
         See :meth:`~astropy.table.Table.add_columns`.
-
-        Parameters
-        ----------
-        *args : tuple
-            Positional arguments passed to :meth:`~astropy.table.Table.add_columns`.
-        **kwargs : dict
-            Keyword arguments passed to :meth:`~astropy.table.Table.add_columns`.
         """
         # Note that the docstring is inherited from QTable
         result = super().add_columns(*args, **kwargs)
-        if "time" in self.colnames:
-            self._add_primary_index("time")
+        if len(self.indices) == 0 and "time" in self.colnames:
+            self.add_index("time")
         return result
 
     @classmethod
-    def from_pandas(cls, df, time_scale="utc"):
+    def from_pandas(self, df, time_scale="utc"):
         """
         Convert a :class:`~pandas.DataFrame` to a
         :class:`astropy.timeseries.TimeSeries`.
@@ -339,6 +327,7 @@ class TimeSeries(BaseTimeSeries):
         time_scale : str
             The time scale to pass into `astropy.time.Time`.
             Defaults to ``UTC``.
+
         """
         from pandas import DataFrame, DatetimeIndex
 
@@ -351,7 +340,7 @@ class TimeSeries(BaseTimeSeries):
         time = Time(df.index, scale=time_scale)
         table = Table.from_pandas(df)
 
-        return cls(time=time, data=table)
+        return TimeSeries(time=time, data=table)
 
     def to_pandas(self):
         """
@@ -367,7 +356,7 @@ class TimeSeries(BaseTimeSeries):
 
     @classmethod
     def read(
-        cls,
+        self,
         filename,
         time_column=None,
         time_format=None,
@@ -398,14 +387,14 @@ class TimeSeries(BaseTimeSeries):
         ----------
         filename : str
             File to parse.
+        format : str
+            File format specifier.
         time_column : str, optional
             The name of the time column.
         time_format : str, optional
             The time format for the time column.
         time_scale : str, optional
             The time scale for the time column.
-        format : str, optional
-            File format specifier.
         *args : tuple, optional
             Positional arguments passed through to the data reader.
         **kwargs : dict, optional
@@ -421,7 +410,7 @@ class TimeSeries(BaseTimeSeries):
         """
         try:
             # First we try the readers defined for the BinnedTimeSeries class
-            return super().read(filename, *args, format=format, **kwargs)
+            return super().read(filename, format=format, *args, **kwargs)
 
         except TypeError:
             # Otherwise we fall back to the default Table readers
@@ -432,7 +421,7 @@ class TimeSeries(BaseTimeSeries):
                     " are being used."
                 )
 
-            table = Table.read(filename, *args, format=format, **kwargs)
+            table = Table.read(filename, format=format, *args, **kwargs)
 
             if time_column in table.colnames:
                 time = Time(
@@ -444,4 +433,4 @@ class TimeSeries(BaseTimeSeries):
                     f"Time column '{time_column}' not found in the input data."
                 )
 
-            return cls(time=time, data=table)
+            return TimeSeries(time=time, data=table)

@@ -8,11 +8,10 @@ available as readers/writers in `astropy.table`.  See
 
 import os
 import warnings
-from pathlib import Path
 
 import numpy as np
 
-from astropy.utils.compat.optional_deps import HAS_PANDAS, HAS_PYARROW
+from astropy.utils import minversion
 
 # NOTE: Do not import anything from astropy.table here.
 # https://github.com/astropy/astropy/issues/6604
@@ -58,19 +57,12 @@ def parquet_identify(origin, filepath, fileobj, *args, **kwargs):
 
 
 def read_table_parquet(
-    input,
-    include_names=None,
-    exclude_names=None,
-    schema_only=False,
-    filters=None,
-    *,
-    string_lengths=None,
+    input, include_names=None, exclude_names=None, schema_only=False, filters=None
 ):
     """
     Read a Table object from a Parquet file.
 
     This requires `pyarrow <https://arrow.apache.org/docs/python/>`_
-    and `pandas <https://pandas.pydata.org/>`_
     to be installed.
 
     The ``filters`` parameter consists of predicates that are expressed
@@ -116,11 +108,6 @@ def read_table_parquet(
     filters : list [tuple] or list [list [tuple] ] or None, optional
         Rows which do not match the filter predicate will be removed from
         scanned data.  See `pyarrow.parquet.read_table()` for details.
-    string_lengths : dict [str, int or None], optional
-        A mapping from column name to fixed string length. When provided for
-        a column, we use that instead of scanning and we do not emit a warning.
-        If not supplied, the length is determined from ``table::len`` parquet
-        metadata if present, otherwise by scanning the data with a warning.
 
     Returns
     -------
@@ -128,24 +115,7 @@ def read_table_parquet(
         Table will have zero rows and only metadata information
         if schema_only is True.
     """
-    pa, parquet = get_pyarrow()
-
-    def _is_string(t):
-        return (
-            pa.types.is_string(t)
-            or pa.types.is_large_string(t)
-            or pa.types.is_string_view(t)
-        )
-
-    def _is_binary(t):
-        return (
-            pa.types.is_binary(t)
-            or pa.types.is_large_binary(t)
-            or pa.types.is_binary_view(t)
-        )
-
-    if not HAS_PANDAS:
-        raise ModuleNotFoundError("pandas is required to read parquet files")
+    pa, parquet, _ = get_pyarrow()
 
     if not isinstance(input, (str, os.PathLike)):
         # The 'read' attribute is the key component of a generic
@@ -203,7 +173,7 @@ def read_table_parquet(
         names = [n for n, col in full_table_columns.items() if name == col]
         names_to_read.extend(names)
 
-    if full_table_columns and not names_to_read:
+    if not names_to_read:
         raise ValueError("No include_names specified were found in the table.")
 
     # We need to pop any unread serialized columns out of the meta_dict.
@@ -238,7 +208,7 @@ def read_table_parquet(
             # All other arrow column types are the value_type.
             value_type = t
 
-        if not (_is_string(value_type) or _is_binary(value_type)):
+        if value_type not in (pa.string(), pa.binary()):
             # Convert the pyarrow value type into a numpy dtype (which is returned
             # by the to_pandas_type() method).
             # If this is an array column, the numpy dtype needs the shape as well.
@@ -253,14 +223,6 @@ def read_table_parquet(
         if md_name in md:
             # String/bytes length from header.
             strlen = int(md[md_name])
-        elif string_lengths is not None and name in string_lengths:
-            if string_lengths[name] is not None:
-                strlen = string_lengths[name]
-            else:
-                # Explicitly variable-length (arraysize="*"): use object dtype
-                # to match the VOTable reader and avoid fixed-width truncation.
-                dtype.append("object" if shape is None else ("object", shape))
-                continue
         elif schema_only:  # Find the maximum string length.
             # Choose an arbitrary string length since
             # are not reading in the table.
@@ -276,7 +238,7 @@ def read_table_parquet(
                 f" ({strlen} characters).",
                 AstropyUserWarning,
             )
-        strname = f"U{strlen}" if _is_string(value_type) else f"|S{strlen}"
+        strname = f"U{strlen}" if value_type == pa.string() else f"|S{strlen}"
 
         # If this is an array column, the numpy dtype needs the shape as well.
         if shape is None:
@@ -298,7 +260,7 @@ def read_table_parquet(
             col = pa_table[name].to_numpy()
 
             t = schema.field(name).type
-            if _is_string(t) or _is_binary(t):
+            if t in (pa.string(), pa.binary()):
                 # If it is a string/binary type, coerce it to the correct type.
                 col = col.astype(dt)
             elif isinstance(t, pa.FixedSizeListType):
@@ -308,7 +270,7 @@ def read_table_parquet(
                 if len(col) > 0:
                     col = np.stack(col)
 
-                    if _is_string(t.value_type) or _is_binary(t.value_type):
+                    if t.value_type in (pa.string(), pa.binary()):
                         # If it is a string/binary type, coerce it to the
                         # correct type.
                         # The conversion dtype is only the first element
@@ -321,7 +283,7 @@ def read_table_parquet(
             elif isinstance(t, pa.ListType):
                 # If we have a variable length string/binary column,
                 # we need to convert each row to the proper type.
-                if _is_string(t.value_type) or _is_binary(t.value_type):
+                if t.value_type in (pa.string(), pa.binary()):
                     col = np.array([row.astype(dt) for row in col], dtype=np.object_)
 
             table.add_column(Column(name=name, data=col))
@@ -337,7 +299,9 @@ def read_table_parquet(
 
     # Convert all compound columns to astropy objects
     # (e.g. time.jd1, time.jd2 into a single time column)
-    return serialize._construct_mixins_from_columns(table)
+    table = serialize._construct_mixins_from_columns(table)
+
+    return table
 
 
 def write_table_parquet(table, output, overwrite=False):
@@ -354,7 +318,7 @@ def write_table_parquet(table, output, overwrite=False):
     Parameters
     ----------
     table : `~astropy.table.Table`
-        Data table that is to be written to output.
+        Data table that is to be written to file.
     output : str or path-like
         The filename to write the table to.
     overwrite : bool, optional
@@ -375,11 +339,10 @@ def write_table_parquet(table, output, overwrite=False):
     from astropy.table import meta, serialize
     from astropy.utils.data_info import serialize_context_as
 
-    pa, parquet = get_pyarrow()
+    pa, parquet, writer_version = get_pyarrow()
 
     if not isinstance(output, (str, os.PathLike)):
         raise TypeError(f"`output` should be a string or path-like, not {output}")
-    output = Path(output)
 
     # Convert all compound columns into serialized column names, where
     # e.g. 'time' becomes ['time.jd1', 'time.jd2'].
@@ -464,35 +427,29 @@ def write_table_parquet(table, output, overwrite=False):
 
     schema = pa.schema(type_list, metadata=metadata_encode)
 
-    if overwrite:
-        # We must remove the file prior to writing below.
-        output.unlink(missing_ok=True)
-    elif output.exists():
-        raise OSError(NOT_OVERWRITING_MSG.format(output))
+    if os.path.exists(output):
+        if overwrite:
+            # We must remove the file prior to writing below.
+            os.remove(output)
+        else:
+            raise OSError(NOT_OVERWRITING_MSG.format(output))
 
-    with parquet.ParquetWriter(output, schema, version="2.4") as writer:
+    # We use version='2.0' for full support of datatypes including uint32.
+    with parquet.ParquetWriter(output, schema, version=writer_version) as writer:
         # Convert each Table column to a pyarrow array
         arrays = []
         for name in encode_table.dtype.names:
             dt = encode_table.dtype[name]
-            # Parquet must be stored little-endian.  When we use astype(..., copy=False)
-            # we get a very fast conversion when the dtype is unchanged, and only
-            # incur a cost when we need to do a byte-swap operation.
-            dt_new = dt.newbyteorder("<")
             if dt.type == np.object_:
                 # Turn the column into a list of numpy arrays.
-                val = [row.astype(dt_new, copy=False) for row in encode_table[name]]
+                val = [row for row in encode_table[name]]
             elif len(dt.shape) > 0:
                 if len(encode_table) > 0:
-                    val = np.split(
-                        encode_table[name].ravel().astype(dt_new.base, copy=False),
-                        len(encode_table),
-                    )
+                    val = np.split(encode_table[name].ravel(), len(encode_table))
                 else:
                     val = []
             else:
-                val = encode_table[name].astype(dt_new, copy=False)
-
+                val = encode_table[name]
             arrays.append(pa.array(val, type=schema.field(name).type))
 
         # Create a pyarrow table from the list of arrays and the schema
@@ -536,202 +493,15 @@ def register_parquet():
 
 
 def get_pyarrow():
-    if not HAS_PYARROW:
-        raise ModuleNotFoundError("pyarrow is required to read and write parquet files")
-    import pyarrow as pa
-    from pyarrow import parquet
+    try:
+        import pyarrow as pa
+        from pyarrow import parquet
+    except ImportError:
+        raise Exception("pyarrow is required to read and write parquet files")
 
-    return pa, parquet
+    if minversion(pa, "6.0.0"):
+        writer_version = "2.4"
+    else:
+        writer_version = "2.0"
 
-
-def write_parquet_votable(
-    table, output, *, metadata=None, overwrite=False, overwrite_metadata=False
-):
-    """
-    Writes a Parquet file with a VOT (XML) metadata table included.
-
-    Parameters
-    ----------
-    table : `~astropy.table.Table`
-        Data table that is to be written to output.
-    output : str or path-like
-        The filename to write the table to.
-    metadata : dict
-        Nested dictionary (keys = column names; sub-keys = meta keys) for each
-        of the columns containing a dictionary with metadata. Existing metadata
-        takes precedence, use ``overwrite_metadata`` to ensure this dictionary is
-        being used in all cases.
-    overwrite : bool, optional
-        If `True`, overwrite the output file if it exists. Raises an
-        ``OSError`` if ``False`` and the output file exists. Default is `False`.
-    overwrite_metadata : bool, optional
-        If `True`, overwrite existing column metadata. Default is `False`.
-    """
-    # TODO cases to handle:
-    # - overwriting metadata, metadata could be partially missing, the provided
-    #   one then could overwrite the existing one in the table
-    # - make overwrite actually overwrite rather than delete the file upfront
-    # - warn for non VO standard units at write, not just at read time
-    # - deal better with non-VO units
-
-    import io
-    import xml.etree.ElementTree
-
-    import pyarrow.parquet
-
-    from astropy.io.votable.tree import VOTableFile
-
-    if not isinstance(output, (str, os.PathLike)):
-        raise TypeError(f"`output` should be a string or path-like, not {output}")
-    output = Path(output)
-
-    if Path.exists(output):
-        if overwrite:
-            # We must remove the file prior to writing below.
-            Path.unlink(output)
-        else:
-            raise OSError(NOT_OVERWRITING_MSG.format(output))
-
-    # Prepare the VOTable (XML)
-    # We only use the first row of the astropy table to get the general
-    # information such as arraysize, ID, or datatype.
-
-    # TODO this step looses the metadata that the astropy Table input might have had,
-    # e.g. column units.
-    votablefile = VOTableFile()
-    votable_write = votablefile.from_table(table[0:1])
-
-    # TODO: API placeholder for inheriting metadata from existing table, thus
-    # no API change is needed for making this technically optional
-    if metadata is None:
-        raise NotImplementedError("metadata has to be always specified")
-
-    # Then add the other metadata keys to the FIELDS parameters of the VOTable
-    metadatakeys = list(metadata[next(iter(metadata.keys()))].keys())
-    for field in votable_write.resources[0].tables[0].fields:
-        for mkey in metadatakeys:
-            if mkey in field._attr_list:
-                if (getattr(field, mkey) is None) or overwrite_metadata:
-                    setattr(field, mkey, metadata[field.name][mkey])
-            else:
-                if (mkey == "description") and (
-                    (field.description is None) or overwrite_metadata
-                ):
-                    field.description = metadata[field.name]["description"]
-                else:
-                    print(f"Warning: '{mkey}' is not a valid VOT metadata key")
-
-    # Convert the VOTable object into a Byte string to create an
-    # XML that we can add to the Parquet metadata
-    xml_bstr = io.BytesIO()
-    votable_write.to_xml(xml_bstr)
-    xml_bstr = xml_bstr.getvalue()
-
-    # Now remove the data from this XML string and just
-    # recover DESCRIPTION and FIELD elements
-
-    # get the table
-    nsurl = "{http://www.ivoa.net/xml/VOTable/v1.3}"
-    root = xml.etree.ElementTree.fromstring(xml_bstr)
-    tab_tmp = root.find(f"{nsurl}RESOURCE").find(f"{nsurl}TABLE")
-
-    # remove the DATA element and replace it with a reference to the parquet
-    data_tmp = tab_tmp.find(f"{nsurl}DATA")
-    tab_tmp.remove(data_tmp)
-    _ = xml.etree.ElementTree.SubElement(
-        tab_tmp, f"{nsurl}PARQUET", type="Parquet-local-XML"
-    )
-
-    # convert back to a string, encode, and return
-    xml_str = xml.etree.ElementTree.tostring(
-        root, encoding="unicode", method="xml", xml_declaration=True
-    )
-
-    # Write the Parquet file
-    pyarrow_table = pyarrow.Table.from_pydict({c: table[c] for c in table.colnames})
-
-    # add the required Type 1 file-level metadata
-    original_metadata = pyarrow_table.schema.metadata or {}
-    updated_metadata = {
-        **original_metadata,
-        b"IVOA.VOTable-Parquet.version": b"1.0",
-        b"IVOA.VOTable-Parquet.content": xml_str,
-    }
-
-    # Some other metadata we were thinking about but don't yet use:
-    #   We mandate the encoding to be UTF-8, thus this is superfluous
-    #     b"IVOA.VOTable-Parquet.encoding": b"utf-8",
-    #   The type can be implied by the presence of IVOA.VOTable-Parquet.content
-    #     b"IVOA.VOTable-Parquet.type": b"Parquet-local-XML",
-
-    pyarrow_table = pyarrow_table.replace_schema_metadata(updated_metadata)
-
-    # write the parquet file with required Type 1 metadata
-    pyarrow.parquet.write_table(pyarrow_table, output)
-
-
-def read_parquet_votable(filename):
-    """
-    Reads a Parquet file with a VOT (XML) metadata table included.
-
-    Parameters
-    ----------
-    filename : str or path-like or file-like object
-        If a string or path-like object, the filename to read the table from.
-        If a file-like object, the stream to read data.
-
-    Returns
-    -------
-    table : `~astropy.table.Table`
-        A table with included votable metadata, e.g. as column units.
-    """
-    import io
-
-    import pyarrow.parquet
-
-    from astropy.io import votable
-    from astropy.table import Table, vstack
-
-    # First load the column metadata that is stored
-    # in the parquet content
-    parquet_custom_metadata = pyarrow.parquet.ParquetFile(filename).metadata.metadata
-
-    # Create an empty Astropy table inheriting all the column metadata
-    # information.
-    vot_blob = io.BytesIO(parquet_custom_metadata[b"IVOA.VOTable-Parquet.content"])
-    parsed_vot = votable.parse(vot_blob)
-
-    empty_table_with_columns_and_metadata = Table.read(parsed_vot)
-
-    # Build a string-length map from the VOTable field declarations so that
-    # read_table_parquet does not need to scan or warn about missing table::len keys.
-    # TODO: VOTable 1.6 adds field.width (character count) for char columns.
-    #       Prefer that over arraysize (byte count) once 1.6 is in wide use.
-    fields = parsed_vot.resources[0].tables[0].fields
-    string_lengths = {}
-    for field in fields:
-        if field.datatype not in ("char", "unicodeChar"):
-            continue
-        col_name = field.ID or field.name
-        size_str = field.arraysize.rstrip("*")
-        # None signals variable-length (arraysize="*"): use object dtype.
-        string_lengths[col_name] = int(size_str) if size_str else None
-
-    # Load the data from the parquet table using the Table.read() functionality
-    data_table_with_no_metadata = Table.read(
-        filename, format="parquet", string_lengths=string_lengths
-    )
-
-    # Stitch the two tables together to create final table
-    return vstack([empty_table_with_columns_and_metadata, data_table_with_no_metadata])
-
-
-def register_parquet_votable():
-    """
-    Register Parquet VOT with Unified I/O.
-    """
-    from astropy.io import registry as io_registry
-    from astropy.table import Table
-
-    io_registry.register_reader("parquet.votable", Table, read_parquet_votable)
-    io_registry.register_writer("parquet.votable", Table, write_parquet_votable)
+    return pa, parquet, writer_version

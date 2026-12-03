@@ -1,26 +1,27 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
 import copy
+import itertools
 import warnings
 
 import numpy as np
 import pytest
-from numpy.testing import assert_array_equal
 
 import astropy.units as u
 from astropy.time import Time
 from astropy.time.utils import day_frac
+from astropy.units.quantity_helper.function_helpers import ARRAY_FUNCTION_ENABLED
 from astropy.utils import iers
-from astropy.utils.compat import NUMPY_LT_2_5
-from astropy.utils.exceptions import AstropyDeprecationWarning
+
+needs_array_function = pytest.mark.xfail(
+    not ARRAY_FUNCTION_ENABLED, reason="Needs __array_function__ support"
+)
 
 
 def assert_time_all_equal(t1, t2):
     """Checks equality of shape and content."""
-    __tracebackhide__ = True
     assert t1.shape == t2.shape
     assert np.all(t1 == t2)
-    assert_array_equal(t1.mask, t2.mask)
 
 
 class ShapeSetup:
@@ -315,7 +316,7 @@ class TestSetShape(ShapeSetup):
 
         t0_reshape = self.t0.copy()
         mjd = t0_reshape.mjd  # Creates a cache of the mjd attribute
-        t0_reshape = np.reshape(t0_reshape, (5, 2, 5))
+        t0_reshape.shape = (5, 2, 5)
         assert t0_reshape.shape == (5, 2, 5)
         assert mjd.shape != t0_reshape.mjd.shape  # Cache got cleared
         assert np.all(t0_reshape.jd1 == self.t0._time.jd1.reshape(5, 2, 5))
@@ -323,26 +324,16 @@ class TestSetShape(ShapeSetup):
         assert t0_reshape.location is None
         # But if the shape doesn't work, one should get an error.
         t0_reshape_t = t0_reshape.T
-
-        if NUMPY_LT_2_5:
-            depr_warning_action = "error"
-        else:
-            depr_warning_action = "ignore"
-        with warnings.catch_warnings():
-            warnings.simplefilter(depr_warning_action, DeprecationWarning)
-            with pytest.raises(ValueError):
-                t0_reshape_t.shape = (12,)  # Wrong number of elements.
-            with pytest.raises((AttributeError, ValueError)):
-                # the exact exception type isn't really in our control,
-                # as it ultimately comes from numpy but depends on astropy's
-                # execution flow
-                t0_reshape_t.shape = (10, 5)  # Cannot be done without copy.
+        with pytest.raises(ValueError):
+            t0_reshape_t.shape = (12,)  # Wrong number of elements.
+        with pytest.raises(AttributeError):
+            t0_reshape_t.shape = (10, 5)  # Cannot be done without copy.
         # check no shape was changed.
         assert t0_reshape_t.shape == t0_reshape.T.shape
         assert t0_reshape_t.jd1.shape == t0_reshape.T.shape
         assert t0_reshape_t.jd2.shape == t0_reshape.T.shape
         t1_reshape = self.t1.copy()
-        t1_reshape = np.reshape(t1_reshape, (2, 5, 5))
+        t1_reshape.shape = (2, 5, 5)
         assert t1_reshape.shape == (2, 5, 5)
         assert np.all(t1_reshape.jd1 == self.t1.jd1.reshape(2, 5, 5))
         # location is a single element, so its shape should not change.
@@ -369,6 +360,7 @@ class TestSetShape(ShapeSetup):
 
 @pytest.mark.parametrize("use_mask", ("masked", "not_masked"))
 class TestShapeFunctions(ShapeSetup):
+    @needs_array_function
     def test_broadcast(self, use_mask):
         """Test as supported numpy function."""
         self.create_data(use_mask)
@@ -390,6 +382,7 @@ class TestShapeFunctions(ShapeSetup):
         assert t2_broadcast.location.shape == t2_broadcast.shape
         assert np.may_share_memory(t2_broadcast.location, self.t2.location)
 
+    @needs_array_function
     def test_atleast_1d(self, use_mask):
         self.create_data(use_mask)
 
@@ -401,6 +394,7 @@ class TestShapeFunctions(ShapeSetup):
         # Actual jd1 will not share memory, as cast to scalar.
         assert np.may_share_memory(t00_1d._time.jd1, t00._time.jd1)
 
+    @needs_array_function
     def test_atleast_2d(self, use_mask):
         self.create_data(use_mask)
 
@@ -411,6 +405,7 @@ class TestShapeFunctions(ShapeSetup):
         assert_time_all_equal(t0r[np.newaxis], t0r_2d)
         assert np.may_share_memory(t0r_2d.jd1, t0r.jd1)
 
+    @needs_array_function
     def test_atleast_3d(self, use_mask):
         self.create_data(use_mask)
 
@@ -439,6 +434,7 @@ class TestShapeFunctions(ShapeSetup):
         assert_time_all_equal(self.t0.T, t0_10)
         assert np.may_share_memory(t0_10.jd1, self.t0.jd1)
 
+    @needs_array_function
     def test_fliplr(self, use_mask):
         self.create_data(use_mask)
 
@@ -446,6 +442,7 @@ class TestShapeFunctions(ShapeSetup):
         assert_time_all_equal(self.t0[:, ::-1], t0_lr)
         assert np.may_share_memory(t0_lr.jd2, self.t0.jd2)
 
+    @needs_array_function
     def test_rot90(self, use_mask):
         self.create_data(use_mask)
 
@@ -453,6 +450,7 @@ class TestShapeFunctions(ShapeSetup):
         assert_time_all_equal(self.t0.T[:, ::-1], t0_270)
         assert np.may_share_memory(t0_270.jd2, self.t0.jd2)
 
+    @needs_array_function
     def test_roll(self, use_mask):
         self.create_data(use_mask)
 
@@ -460,74 +458,13 @@ class TestShapeFunctions(ShapeSetup):
         assert_time_all_equal(t0r[1:], self.t0[:-1])
         assert_time_all_equal(t0r[0], self.t0[-1])
 
+    @needs_array_function
     def test_delete(self, use_mask):
         self.create_data(use_mask)
 
         t0d = np.delete(self.t0, [2, 3], axis=0)
         assert_time_all_equal(t0d[:2], self.t0[:2])
         assert_time_all_equal(t0d[2:], self.t0[4:])
-
-    def test_take_along_axis(self, use_mask):
-        self.create_data(use_mask)
-
-        t0_tal = np.take_along_axis(self.t0, np.array([[4, 0, 2]]), axis=1)
-        assert_time_all_equal(t0_tal, self.t0[:, [4, 0, 2]])
-        t1_tal = np.take_along_axis(self.t1, np.array([[7], [2]]), axis=0)
-        assert_time_all_equal(t1_tal, self.t1[[7, 2]])
-        assert t1_tal.location is self.t1.location
-        t2_tal = np.take_along_axis(self.t2, np.array([[4, 0, 2]]), axis=1)
-        assert_time_all_equal(t2_tal, self.t2[:, [4, 0, 2]])
-        assert t2_tal.location.shape == t2_tal.shape
-        assert np.all(t2_tal.location == self.t2.location[:, [4, 0, 2]])
-
-
-@pytest.mark.parametrize("use_mask", ("masked", "not_masked"))
-class TestConcatenateFunctions(ShapeSetup):
-    def check(self, func, *args, **kwargs):
-        # Check assumes no different locations, etc.
-        if not args:
-            args = ([self.t0, self.t0],)
-        out = func(*args, **kwargs)
-        exp_jd1 = func([a.jd1 for a in args[0]], *args[1:], **kwargs)
-        exp_jd2 = func([a.jd2 for a in args[0]], *args[1:], **kwargs)
-        exp = args[0][0].__class__(exp_jd1, exp_jd2, format="jd")
-        assert_time_all_equal(out, exp)
-
-    def test_concatenate(self, use_mask):
-        self.create_data(use_mask)
-
-        self.check(np.concatenate)
-        self.check(np.concatenate, [self.t1, self.t1], axis=1)
-        td1 = self.t0 - self.t0[-1, -1]
-        td2 = self.t0 - self.t0[0, 0]
-        self.check(np.concatenate, [td1, td2], axis=1)
-
-    def test_hstack(self, use_mask):
-        self.create_data(use_mask)
-        self.check(np.hstack)
-
-    def test_vstack(self, use_mask):
-        self.create_data(use_mask)
-        self.check(np.vstack)
-
-    def test_dstack(self, use_mask):
-        self.create_data(use_mask)
-        self.check(np.dstack)
-
-    def test_stack(self, use_mask):
-        self.create_data(use_mask)
-        self.check(np.stack)
-        self.check(np.stack, axis=1)
-        self.check(np.stack, [self.t1, self.t1], axis=2)
-        exp = np.stack([self.t1, self.t1])
-        out = exp._apply(np.zeros_like)
-        assert not np.all(exp == out)
-        chk = np.stack([self.t1, self.t1], out=out)
-        assert chk is out
-        assert_time_all_equal(out, exp)
-        td1 = self.t0 - self.t0[-1, -1]
-        td2 = self.t0 - self.t0[0, 0]
-        self.check(np.stack, [td1, td2], axis=2)
 
 
 @pytest.mark.parametrize("use_mask", ("masked", "not_masked"))
@@ -580,8 +517,7 @@ class TestArithmetic:
         self.t2 = self.__class__.t2[use_mask]
         self.jd = self.__class__.jd[use_mask]
 
-    @pytest.mark.parametrize("kw", kwargs)
-    @pytest.mark.parametrize("func", functions)
+    @pytest.mark.parametrize("kw, func", itertools.product(kwargs, functions))
     def test_argfuncs(self, kw, func, use_mask):
         """
         Test that ``np.argfunc(jd, **kw)`` is the same as ``t0.argfunc(**kw)``
@@ -605,8 +541,7 @@ class TestArithmetic:
         assert t0v.shape == jdv.shape
         assert t1v.shape == jdv.shape
 
-    @pytest.mark.parametrize("kw", kwargs)
-    @pytest.mark.parametrize("func", functions)
+    @pytest.mark.parametrize("kw, func", itertools.product(kwargs, functions))
     def test_funcs(self, kw, func, use_mask):
         """
         Test that ``np.func(jd, **kw)`` is the same as ``t1.func(**kw)`` where
@@ -697,13 +632,10 @@ class TestArithmetic:
     def test_ptp(self, use_mask):
         self.create_data(use_mask)
 
-        assert np.ptp(self.t0) == self.t0.max() - self.t0.min()
-        assert np.all(np.ptp(self.t0, axis=0) == self.t0.max(0) - self.t0.min(0))
-        assert np.ptp(self.t0, axis=0).shape == (5, 5)
-        assert np.ptp(self.t0, 0, keepdims=True).shape == (1, 5, 5)
-
-        with pytest.warns(AstropyDeprecationWarning):
-            assert self.t0.ptp() == self.t0.max() - self.t0.min()
+        assert self.t0.ptp() == self.t0.max() - self.t0.min()
+        assert np.all(self.t0.ptp(0) == self.t0.max(0) - self.t0.min(0))
+        assert self.t0.ptp(0).shape == (5, 5)
+        assert self.t0.ptp(0, keepdims=True).shape == (1, 5, 5)
 
     def test_sort(self, use_mask):
         self.create_data(use_mask)

@@ -1,23 +1,17 @@
 # Licensed under a 3-clause BSD style license - see PYFITS.rst
 
 import copy
-import math
+import operator
 import warnings
 import weakref
 from contextlib import suppress
+from functools import reduce
 
 import numpy as np
+from numpy import char as chararray
 
 from astropy.utils import lazyproperty
-from astropy.utils.compat import chararray, get_chararray
-from astropy.utils.exceptions import AstropyUserWarning
 
-from ._logical_helpers import (
-    _VALID_LOGICAL_BYTES,
-    _detect_legacy_logical_vla_heap,
-    _logical_to_fits_bytes,
-    _logical_vla_heap_has_null,
-)
 from .column import (
     _VLF,
     ASCII2NUMPY,
@@ -63,13 +57,6 @@ class FITS_record:
         end : int, optional
             The ending column in the row associated with this object.
             Used for subsetting the columns of the `FITS_rec` object.
-        step : int, optional
-            The step between columns in the row associated with this object.
-        base : `FITS_record`, optional
-            The record this one is a view of, if it was created by slicing
-            another `FITS_record`.
-        **kwargs
-            Ignored.
         """
         self.array = input
         self.row = row
@@ -84,37 +71,36 @@ class FITS_record:
 
     def __getitem__(self, key):
         if isinstance(key, str):
-            index = _get_index(self.array.names, key)
+            indx = _get_index(self.array.names, key)
 
-            if index < self.start or index > self.end - 1:
+            if indx < self.start or indx > self.end - 1:
                 raise KeyError(f"Key '{key}' does not exist.")
         elif isinstance(key, slice):
             return type(self)(self.array, self.row, key.start, key.stop, key.step, self)
         else:
-            index = self._get_index(key)
+            indx = self._get_index(key)
 
-            if index > self.array._nfields - 1:
+            if indx > self.array._nfields - 1:
                 raise IndexError("Index out of bounds")
 
-        return self.array.field(index)[self.row]
+        return self.array.field(indx)[self.row]
 
     def __setitem__(self, key, value):
         if isinstance(key, str):
-            index = _get_index(self.array.names, key)
+            indx = _get_index(self.array.names, key)
 
-            if index < self.start or index > self.end - 1:
+            if indx < self.start or indx > self.end - 1:
                 raise KeyError(f"Key '{key}' does not exist.")
         elif isinstance(key, slice):
-            start, stop, step = key.indices(self.array._nfields)
-            for i, val in zip(range(start, stop, step), value, strict=True):
-                self.array.field(self._get_index(i))[self.row] = val
-            return
+            for indx in range(slice.start, slice.stop, slice.step):
+                indx = self._get_indx(indx)
+                self.array.field(indx)[self.row] = value
         else:
-            index = self._get_index(key)
-            if index > self.array._nfields - 1:
+            indx = self._get_index(key)
+            if indx > self.array._nfields - 1:
                 raise IndexError("Index out of bounds")
 
-        self.array.field(index)[self.row] = value
+        self.array.field(indx)[self.row] = value
 
     def __len__(self):
         return len(range(self.start, self.end, self.step))
@@ -149,7 +135,7 @@ class FITS_record:
             base = base.base
         return bases
 
-    def _get_index(self, index):
+    def _get_index(self, indx):
         indices = np.ogrid[: self.array._nfields]
         for base in reversed(self._bases):
             if base.step < 1:
@@ -157,7 +143,7 @@ class FITS_record:
             else:
                 s = slice(base.start, base.end, base.step)
             indices = indices[s]
-        return indices[index]
+        return indices[indx]
 
 
 class FITS_rec(np.recarray):
@@ -172,19 +158,19 @@ class FITS_rec(np.recarray):
 
     _record_type = FITS_record
     _character_as_bytes = False
-    _logical_as_bytes = False
-    _load_variable_length_data = True
 
-    def __new__(cls, input):
+    def __new__(subtype, input):
         """
         Construct a FITS record array from a recarray.
         """
         # input should be a record array
         if input.dtype.subdtype is None:
-            self = np.recarray.__new__(cls, input.shape, input.dtype, buf=input.data)
+            self = np.recarray.__new__(
+                subtype, input.shape, input.dtype, buf=input.data
+            )
         else:
             self = np.recarray.__new__(
-                cls, input.shape, input.dtype, buf=input.data, strides=input.strides
+                subtype, input.shape, input.dtype, buf=input.data, strides=input.strides
             )
 
         self._init()
@@ -221,7 +207,6 @@ class FITS_rec(np.recarray):
             "_converted",
             "_heapoffset",
             "_heapsize",
-            "_tbsize",
             "_nfields",
             "_gap",
             "_uint",
@@ -247,13 +232,11 @@ class FITS_rec(np.recarray):
 
         if isinstance(obj, FITS_rec):
             self._character_as_bytes = obj._character_as_bytes
-            self._logical_as_bytes = obj._logical_as_bytes
 
         if isinstance(obj, FITS_rec) and obj.dtype == self.dtype:
             self._converted = obj._converted
             self._heapoffset = obj._heapoffset
             self._heapsize = obj._heapsize
-            self._tbsize = obj._tbsize
             self._col_weakrefs = obj._col_weakrefs
             self._coldefs = obj._coldefs
             self._nfields = obj._nfields
@@ -267,7 +250,6 @@ class FITS_rec(np.recarray):
 
             self._heapoffset = getattr(obj, "_heapoffset", 0)
             self._heapsize = getattr(obj, "_heapsize", 0)
-            self._tbsize = getattr(obj, "_tbsize", 0)
 
             self._gap = getattr(obj, "_gap", 0)
             self._uint = getattr(obj, "_uint", False)
@@ -290,21 +272,13 @@ class FITS_rec(np.recarray):
         self._converted = {}
         self._heapoffset = 0
         self._heapsize = 0
-        self._tbsize = 0
         self._col_weakrefs = weakref.WeakSet()
         self._coldefs = None
         self._gap = 0
         self._uint = False
 
     @classmethod
-    def from_columns(
-        cls,
-        columns,
-        nrows=0,
-        fill=False,
-        character_as_bytes=False,
-        logical_as_bytes=False,
-    ):
+    def from_columns(cls, columns, nrows=0, fill=False, character_as_bytes=False):
         """
         Given a `ColDefs` object of unknown origin, initialize a new `FITS_rec`
         object.
@@ -335,18 +309,6 @@ class FITS_rec(np.recarray):
             If `True`, will fill all cells with zeros or blanks.  If
             `False`, copy the data from input, undefined cells will still
             be filled with zeros/blanks.
-
-        character_as_bytes : bool
-            Whether to return bytes for string columns. By default this is
-            `False` and (unicode) strings are returned, but for large tables
-            this may use up a lot of memory.
-
-        logical_as_bytes : bool
-            Whether to return raw bytes for logical columns. By default this is
-            `False` and boolean values are returned. When `True`, columns with
-            format ``L`` are returned as single-byte string arrays (dtype
-            ``|S1``) whose elements are ``b'T'`` for True, ``b'F'`` for False,
-            and ``b'\x00'`` for undefined (NULL).
         """
         if not isinstance(columns, ColDefs):
             columns = ColDefs(columns)
@@ -370,13 +332,13 @@ class FITS_rec(np.recarray):
                     dim = arr.shape[0]
                 else:
                     dim = 0
-                nrows = max(dim, nrows)
+                if dim > nrows:
+                    nrows = dim
 
         raw_data = np.empty(columns.dtype.itemsize * nrows, dtype=np.uint8)
         raw_data.fill(ord(columns._padding_byte))
         data = np.recarray(nrows, dtype=columns.dtype, buf=raw_data).view(cls)
         data._character_as_bytes = character_as_bytes
-        data._logical_as_bytes = logical_as_bytes
 
         # Previously this assignment was made from hdu.columns, but that's a
         # bug since if a _TableBaseHDU has a FITS_rec in its .data attribute
@@ -405,25 +367,20 @@ class FITS_rec(np.recarray):
             arr = column.array
 
             if arr is None:
-                # The input column had an empty array, so just use the fill
-                # value.  For a binary-table logical ('L') column the fill
-                # byte is 0x00, which the FITS standard reserves for NULL
-                # (undefined); a column created without data should instead
-                # default to False (b'F'), matching the ``field[:] = ord("F")``
-                # default applied below when an explicit bool array is given.
-                recformat = column.format.recformat
-                if (
-                    not isinstance(recformat, _FormatP)
-                    and recformat[-2:] == FITS2NUMPY["L"]
-                ):
-                    _get_recarray_field(data, idx)[:] = ord("F")
-                continue
+                array_size = 0
+            else:
+                array_size = len(arr)
 
-            n = min(len(arr), nrows)
+            n = min(array_size, nrows)
 
             # TODO: At least *some* of this logic is mostly redundant with the
             # _convert_foo methods in this class; see if we can eliminate some
             # of that duplication.
+
+            if not n:
+                # The input column had an empty array, so just use the fill
+                # value
+                continue
 
             field = _get_recarray_field(data, idx)
             name = column.name
@@ -456,13 +413,7 @@ class FITS_rec(np.recarray):
                 # TODO: Maybe this step isn't necessary at all if _scale_back
                 # will handle it?
                 inarr = np.where(inarr == np.False_, ord("F"), ord("T"))
-            elif recformat[-2:] == FITS2NUMPY["L"] and inarr.dtype.kind == "S":
-                # column is a logical column provided as raw bytes (e.g. via
-                # `logical_as_bytes=True`). View as int8 so the assignment
-                # below preserves the raw byte values — including NULL
-                # (b'\x00') — verbatim.
-                inarr = inarr.view(np.int8)
-            elif column._physical_values and column._pseudo_unsigned_ints:
+            elif columns[idx]._physical_values and columns[idx]._pseudo_unsigned_ints:
                 # Temporary hack...
                 bzero = column.bzero
                 converted = np.zeros(field.shape, dtype=inarr.dtype)
@@ -523,46 +474,15 @@ class FITS_rec(np.recarray):
         # fields
         # This is required to prevent the issue reported in
         # https://github.com/spacetelescope/PyFITS/issues/99
-        # Suppress the NULL-values warning emitted by ``_convert_other`` /
-        # ``_convert_p`` during this internal plumbing: the user has not yet
-        # accessed the data, so a warning issued here would be spurious. The
-        # warning is still emitted the next time the user reads the column.
-        with warnings.catch_warnings():
-            warnings.filterwarnings(
-                "ignore",
-                message=r".*[Cc]olumn '.*' contains NULL",
-                category=AstropyUserWarning,
-            )
-            for idx in range(len(columns)):
-                columns._arrays[idx] = data.field(idx)
+        for idx in range(len(columns)):
+            columns._arrays[idx] = data.field(idx)
 
         return data
 
     def __repr__(self):
-        # recarray.__repr__ hard-codes the name of the class, so we overwrite.
-        # The following is mostly a straight copy except for the name change
-        # and for treating using str to typeset integer -- the latter to fix
-        # the case where the integer columns are scaled (see gh-17583). Also,
-        # removed a branch for "if the user is playing strange game with dtypes".
-        #
-        # FIXME: recarray removes the "numpy.record" mention in the dtype repr,
-        # we could do the same in a future version
-
-        repr_dtype = self.dtype
-        # if repr_dtype.type is np.record:
-        #     repr_dtype = np.dtype((np.void, repr_dtype))
-        prefix = "FITS_rec("
-        fmt = "FITS_rec(%s,%sdtype=%s)"
-        # get data/shape string. logic taken from numeric.array_repr
-        if self.size > 0 or self.shape == (0,):
-            lst = np.array2string(
-                self, separator=", ", prefix=prefix, suffix=",", formatter=dict(int=str)
-            )
-        else:
-            # show zero-length shape unless it is (0,)
-            lst = "[], shape=%s" % (repr(self.shape),)  # noqa: UP031
-        lf = "\n" + " " * len(prefix)
-        return fmt % (lst, lf, repr_dtype)
+        # Force use of the normal ndarray repr (rather than the new
+        # one added for recarray in Numpy 1.10) for backwards compat
+        return np.ndarray.__repr__(self)
 
     def __getattribute__(self, attr):
         # First, see if ndarray has this attr, and return it if so. Note that
@@ -602,10 +522,6 @@ class FITS_rec(np.recarray):
 
         # We got a view; change it back to our class, and add stuff
         out = out.view(type(self))
-        out._heapoffset = self._heapoffset
-        out._heapsize = self._heapsize
-        out._tbsize = self._tbsize
-        out._gap = self._gap
         out._uint = self._uint
         out._coldefs = ColDefs(self._coldefs)
         arrays = []
@@ -636,9 +552,13 @@ class FITS_rec(np.recarray):
             return
 
         if isinstance(key, slice):
-            start, stop, step = key.indices(len(self))
-            for idx, val in zip(range(start, stop, step), value, strict=True):
-                self.__setitem__(idx, val)
+            end = min(len(self), key.stop or len(self))
+            end = max(0, end)
+            start = max(0, key.start or 0)
+            end = min(end, start + len(value))
+
+            for idx in range(start, end):
+                self.__setitem__(idx, value[idx - start])
             return
 
         if isinstance(value, FITS_record):
@@ -673,7 +593,6 @@ class FITS_rec(np.recarray):
         new = super().copy(order=order)
 
         new.__dict__ = copy.deepcopy(self.__dict__)
-        new._col_weakrefs = weakref.WeakSet()
         return new
 
     @property
@@ -776,6 +695,13 @@ class FITS_rec(np.recarray):
         name = column.name
         format = column.format
 
+        if format.dtype.itemsize == 0:
+            warnings.warn(
+                "Field {!r} has a repeat count of 0 in its format code, "
+                "indicating an empty field.".format(key)
+            )
+            return np.array([], dtype=format.dtype)
+
         # If field's base is a FITS_rec, we can run into trouble because it
         # contains a reference to the ._coldefs object of the original data;
         # this can lead to a circular reference; see ticket #49
@@ -791,22 +717,13 @@ class FITS_rec(np.recarray):
             recformat = format.recformat
             # TODO: If we're now passing the column to these subroutines, do we
             # really need to pass them the recformat?
-            if isinstance(recformat, _FormatP) and self._load_variable_length_data:
+            if isinstance(recformat, _FormatP):
                 # for P format
                 converted = self._convert_p(column, field, recformat)
             else:
                 # Handle all other column data types which are fixed-width
                 # fields
                 converted = self._convert_other(column, field, recformat)
-
-            # If the underlying data is read-only (e.g. opened with
-            # mode='denywrite'), hand out a read-only array so that editing a
-            # scaled/logical/bit column raises rather than being silently
-            # dropped on write -- matching plain columns and image data, which
-            # are direct views of the read-only buffer.
-            if converted is not field and not field.flags.writeable:
-                with suppress(ValueError):
-                    converted.flags.writeable = False
 
             # Note: Never assign values directly into the self._converted dict;
             # always go through self._cache_field; this way self._converted is
@@ -880,100 +797,39 @@ class FITS_rec(np.recarray):
             vla_shape = tuple(
                 reversed(tuple(map(int, column.dim.strip("()").split(","))))
             )
-
-        # Logical VLAs are exposed as bool arrays; the on-heap bytes are
-        # FITS L wire format (ord('T') / ord('F') / 0x00). The fixed-length
-        # L codepath does the same conversion in _convert_other, but for
-        # VLAs we have to do it here — the int8 → element_dtype coercion
-        # that _VLF.__setitem__ would apply to the intermediate value views
-        # any non-zero byte (incl. ord('F') = 70) as True, which would
-        # silently corrupt False values.
-        # When ``_logical_as_bytes`` is True the raw heap bytes are exposed
-        # as a |S1 chararray instead, so NULL (b'\x00') is distinguishable
-        # from False (b'F').
-        is_logical_vla = not column.ascii and recformat.format == "L"
-        if is_logical_vla:
-            element_dtype = "S1" if self._logical_as_bytes else "b1"
-        else:
-            element_dtype = recformat.dtype
-
-        dummy = _VLF([None] * len(self), dtype=element_dtype)
+        dummy = _VLF([None] * len(self), dtype=recformat.dtype)
         raw_data = self._get_raw_data()
 
         if raw_data is None:
             raise OSError(
-                f"Could not find heap data for the {column.name!r} variable-length "
-                "array column."
-            )
-
-        legacy_logical_vla = is_logical_vla and _detect_legacy_logical_vla_heap(
-            raw_data, field, self._heapoffset
-        )
-        if legacy_logical_vla:
-            warnings.warn(
-                f"Logical variable-length array column {column.name!r} appears to "
-                "have been written by an older astropy version (<= 7.2.0) that "
-                "stored boolean values as 0x00/0x01 bytes instead of the FITS L "
-                "wire format ord('T')/ord('F'). Reading 0x01 as True and 0x00 as "
-                "False.",
-                AstropyUserWarning,
-            )
-        elif (
-            is_logical_vla
-            and not self._logical_as_bytes
-            and _logical_vla_heap_has_null(raw_data, field, self._heapoffset)
-        ):
-            warnings.warn(
-                f"Variable-length array column {column.name!r} contains NULL "
-                "(undefined) values which will be converted to False. To "
-                "preserve NULL information, reopen the file with "
-                "logical_as_bytes=True and check for bytes values of "
-                "b'\\x00' (NULL), b'T' (True), and b'F' (False).",
-                AstropyUserWarning,
+                "Could not find heap data for the {!r} variable-length "
+                "array column.".format(column.name)
             )
 
         for idx in range(len(self)):
-            offset = int(field[idx, 1]) + self._heapoffset
-            count = int(field[idx, 0])
+            offset = field[idx, 1] + self._heapoffset
+            count = field[idx, 0]
 
-            if recformat.dtype == "S":
+            if recformat.dtype == "a":
                 dt = np.dtype(recformat.dtype + str(1))
                 arr_len = count * dt.itemsize
                 da = raw_data[offset : offset + arr_len].view(dt)
-                da = get_chararray(da.view(dtype=dt), itemsize=count)
+                da = np.char.array(da.view(dtype=dt), itemsize=count)
                 dummy[idx] = decode_ascii(da)
-            elif is_logical_vla:
-                buf = raw_data[offset : offset + count]
-                if self._logical_as_bytes:
-                    # Expose raw heap bytes so NULL (b'\x00') is
-                    # distinguishable from False (b'F'). Legacy 0x00/0x01
-                    # heaps are also returned verbatim; the warning
-                    # above tells the user the file is non-standard.
-                    dummy[idx] = buf.view("S1")
-                elif legacy_logical_vla:
-                    # astropy <= 7.2.0 wrote 0x00/0x01; non-zero is True.
-                    dummy[idx] = buf.view(np.uint8) != 0
-                else:
-                    # NULL bytes (0x00) collapse to False — they are
-                    # indistinguishable from False without a wider
-                    # raw-bytes API.
-                    dummy[idx] = buf == ord("T")
             else:
                 dt = np.dtype(recformat.dtype)
                 arr_len = count * dt.itemsize
                 dummy[idx] = raw_data[offset : offset + arr_len].view(dt)
-                if column.dim and len(vla_shape) > 1 and count > 0:
-                    # The VLA is reshaped consistently with TDIM instructions.
-                    # Empty entries (count == 0) are skipped: per the FITS
-                    # standard the TDIMn keyword is not applicable when the VLA
-                    # descriptor has a size of zero, so such entries keep their
-                    # natural ``(0,)`` shape instead of being reshaped.
+                if column.dim and len(vla_shape) > 1:
+                    # The VLA is reshaped consistently with TDIM instructions
                     if vla_shape[0] == 1:
                         dummy[idx] = dummy[idx].reshape(1, len(dummy[idx]))
                     else:
-                        dummy[idx] = dummy[idx].reshape((-1,) + vla_shape[1:])
+                        vla_dim = vla_shape[1:]
+                        vla_first = int(len(dummy[idx]) / np.prod(vla_dim))
+                        dummy[idx] = dummy[idx].reshape((vla_first,) + vla_dim)
 
-                dummy[idx] = dummy[idx].view(dummy[idx].dtype.newbyteorder(">"))
+                dummy[idx].dtype = dummy[idx].dtype.newbyteorder(">")
                 # Each array in the field may now require additional
                 # scaling depending on the other scaling parameters
                 # TODO: The same scaling parameters apply to every
@@ -1005,14 +861,11 @@ class FITS_rec(np.recarray):
         # array buffer.
         dummy = np.char.ljust(field, format.width)
         dummy = np.char.replace(dummy, encode_ascii("D"), encode_ascii("E"))
+        null_fill = encode_ascii(str(ASCIITNULL).rjust(format.width))
 
-        # Convert all fields equal to the TNULL value (nullval) to either NaN
-        # for float columns or 0 for the other fields.
-        if format.format in "DEF":
-            null_fill = "nan"
-        else:
-            null_fill = str(ASCIITNULL)
-        null_fill = encode_ascii(null_fill.rjust(format.width))
+        # Convert all fields equal to the TNULL value (nullval) to empty fields.
+        # TODO: These fields really should be converted to NaN or something else undefined.
+        # Currently they are converted to empty fields, which are then set to zero.
         dummy = np.where(np.char.strip(dummy) == nullval, null_fill, dummy)
 
         # always replace empty fields, see https://github.com/astropy/astropy/pull/5394
@@ -1022,10 +875,10 @@ class FITS_rec(np.recarray):
         try:
             dummy = np.array(dummy, dtype=recformat)
         except ValueError as exc:
+            indx = self.names.index(column.name)
             raise ValueError(
-                f"{exc}; the header may be missing the necessary "
-                f"TNULL{self.names.index(column.name) + 1} keyword or the table "
-                "contains invalid data"
+                "{}; the header may be missing the necessary TNULL{} "
+                "keyword or the table contains invalid data".format(exc, indx + 1)
             )
 
         return dummy
@@ -1043,7 +896,7 @@ class FITS_rec(np.recarray):
         scale_factors = self._get_scale_factors(column)
         _str, _bool, _number, _scale, _zero, bscale, bzero, dim = scale_factors
 
-        index = self.names.index(column.name)
+        indx = self.names.index(column.name)
 
         # ASCII table, convert strings to numbers
         # TODO:
@@ -1072,7 +925,7 @@ class FITS_rec(np.recarray):
                 # ignore dim and don't convert
                 dim = None
             else:
-                nitems = math.prod(dim)
+                nitems = reduce(operator.mul, dim)
                 if _str:
                     actual_nitems = field.itemsize
                 elif len(field.shape) == 1:
@@ -1082,9 +935,10 @@ class FITS_rec(np.recarray):
                     actual_nitems = field.shape[1]
                 if nitems > actual_nitems and not isinstance(recformat, _FormatP):
                     warnings.warn(
-                        f"TDIM{index + 1} value {self._coldefs[index].dims:d} does not "
-                        f"fit with the size of the array items ({actual_nitems:d}).  "
-                        f"TDIM{index + 1:d} will be ignored."
+                        "TDIM{} value {:d} does not fit with the size of "
+                        "the array items ({:d}).  TDIM{:d} will be ignored.".format(
+                            indx + 1, self._coldefs[indx].dims, actual_nitems, indx + 1
+                        )
                     )
                     dim = None
 
@@ -1130,8 +984,8 @@ class FITS_rec(np.recarray):
                         test_overflow += bzero64
                     except OverflowError:
                         warnings.warn(
-                            f"Overflow detected while applying TZERO{index + 1:d}. "
-                            "Returning unscaled data."
+                            "Overflow detected while applying TZERO{:d}. "
+                            "Returning unscaled data.".format(indx + 1)
                         )
                     else:
                         field = test_overflow
@@ -1142,23 +996,7 @@ class FITS_rec(np.recarray):
             column._physical_values = True
 
         elif _bool and field.dtype != bool:
-            if self._logical_as_bytes:
-                # Return a view of the raw bytes so that NULL (b'\x00') values
-                # can be distinguished from False (b'F') and True (b'T').
-                field = field.view("S1")
-            else:
-                # Check for NULL values (0x00) before converting
-                null_mask = field == 0
-                if np.any(null_mask):
-                    warnings.warn(
-                        f"Column '{column.name}' contains NULL (undefined) values "
-                        "which will be converted to False. To preserve NULL "
-                        "information, reopen the file with logical_as_bytes=True "
-                        "and check for bytes values of b'\\x00' (NULL), "
-                        "b'T' (True), and b'F' (False).",
-                        AstropyUserWarning,
-                    )
-                field = np.equal(field, ord("T"))
+            field = np.equal(field, ord("T"))
         elif _str:
             if not self._character_as_bytes:
                 with suppress(UnicodeDecodeError):
@@ -1166,7 +1004,7 @@ class FITS_rec(np.recarray):
 
         if dim and not isinstance(recformat, _FormatP):
             # Apply the new field item dimensions
-            nitems = math.prod(dim)
+            nitems = reduce(operator.mul, dim)
             if field.ndim > 1:
                 field = field[:, :nitems]
             if _str:
@@ -1178,53 +1016,18 @@ class FITS_rec(np.recarray):
 
         return field
 
-    def _get_heap_data(self, try_from_disk=True):
+    def _get_heap_data(self):
         """
-        Returns heap data (if present).
-
-        If ``try_from_disk=True`` and if data is read from a file, heap data
-        is a pointer into the table's raw data.
-        Otherwise it is computed from the in-memory arrays, converting
-        arrays to bigendian as needed.
+        Returns a pointer into the table's raw data to its heap (if present).
 
         This is returned as a numpy byte array.
         """
-        if (
-            try_from_disk
-            and self._heapsize
-            and (raw_data := self._get_raw_data()) is not None
-        ):
-            # Read the heap from disk
-            raw_data = raw_data.view(np.ubyte)
+        if self._heapsize:
+            raw_data = self._get_raw_data().view(np.ubyte)
             heap_end = self._heapoffset + self._heapsize
             return raw_data[self._heapoffset : heap_end]
         else:
-            # Data is only in memory so create the heap data, one column
-            # at a time, in the order that the data pointers appear in the
-            # column (regardless if that data pointer has a different,
-            # previous heap offset listed)
-            data = []
-            for idx in range(self._nfields):
-                recformat = self.columns._recformats[idx]
-                if not isinstance(recformat, _FormatP):
-                    continue
-
-                # Logical VLAs hold their user-facing representation
-                # (bool); translate back to FITS L wire bytes here.
-                is_logical = recformat.format == "L"
-                for row in self.field(idx):
-                    if len(row) > 0:
-                        if is_logical:
-                            row = _logical_to_fits_bytes(row)
-                        elif row.dtype != row.dtype.newbyteorder(">"):
-                            row = row.copy()
-                            row.byteswap(True)
-                        data.append(row.view(type=np.ndarray, dtype=np.ubyte))
-
-            if data:
-                return np.concatenate(data)
-            else:
-                return np.array([], dtype=np.ubyte)
+            return np.array([], dtype=np.ubyte)
 
     def _get_raw_data(self):
         """
@@ -1232,7 +1035,7 @@ class FITS_rec(np.recarray):
         array in the format that it was first read from a file before it was
         sliced or viewed as a different type in any way.
 
-        This is determined by walking through and finding the last base that
+        This is determined by walking through the bases until finding one that
         has at least the same number of bytes as self, plus the heapsize.  This
         may be the immediate .base but is not always.  This is used primarily
         for variable-length array support which needs to be able to find the
@@ -1242,22 +1045,19 @@ class FITS_rec(np.recarray):
         May return ``None`` if no array resembling the "raw data" according to
         the stated criteria can be found.
         """
-        raw_data_bytes = self._tbsize + self._heapsize
+        raw_data_bytes = self.nbytes + self._heapsize
         base = self
-        result = None
         while hasattr(base, "base") and base.base is not None:
             base = base.base
             # Variable-length-arrays: should take into account the case of
             # empty arrays
             if hasattr(base, "_heapoffset"):
                 if hasattr(base, "nbytes") and base.nbytes > raw_data_bytes:
-                    result = base
+                    return base
             # non variable-length-arrays
             else:
                 if hasattr(base, "nbytes") and base.nbytes >= raw_data_bytes:
-                    result = base
-
-        return result
+                    return base
 
     def _get_scale_factors(self, column):
         """Get all the scaling flags and factors for one column."""
@@ -1296,34 +1096,28 @@ class FITS_rec(np.recarray):
         the heap.  Currently this is only used as an optimization for
         CompImageHDU that does its own handling of the heap.
         """
-        # Read-only data (e.g. opened with mode='denywrite') cannot have been
-        # modified -- field() hands out read-only arrays -- so the raw bytes are
-        # already the correct on-disk form and must not (and cannot) be written
-        # back. We still walk the columns to recompute the heap size.
-        read_only = not self.flags.writeable
-
         # Running total for the new heap size
         heapsize = 0
 
-        for index, name in enumerate(self.dtype.names):
-            column = self._coldefs[index]
+        for indx, name in enumerate(self.dtype.names):
+            column = self._coldefs[indx]
             recformat = column.format.recformat
-            raw_field = _get_recarray_field(self, index)
+            raw_field = _get_recarray_field(self, indx)
 
             # add the location offset of the heap area for each
             # variable length column
             if isinstance(recformat, _FormatP):
                 # Irritatingly, this can return a different dtype than just
                 # doing np.dtype(recformat.dtype); but this returns the results
-                # that we want.  For example if recformat.dtype is 'S' we want
+                # that we want.  For example if recformat.dtype is 'a' we want
                 # an array of characters.
                 dtype = np.array([], dtype=recformat.dtype).dtype
 
-                if update_heap_pointers and name in self._converted and not read_only:
+                if update_heap_pointers and name in self._converted:
                     # The VLA has potentially been updated, so we need to
                     # update the array descriptors
                     raw_field[:] = 0  # reset
-                    npts = [arr.size for arr in self._converted[name]]
+                    npts = [np.prod(arr.shape) for arr in self._converted[name]]
 
                     raw_field[: len(npts), 0] = npts
                     raw_field[1:, 1] = (
@@ -1335,12 +1129,11 @@ class FITS_rec(np.recarray):
                 # Even if this VLA has not been read or updated, we need to
                 # include the size of its constituent arrays in the heap size
                 # total
-
-            # Read-only data was not modified and its buffer cannot be written,
-            # so skip all the column write-back below (heap size is done above).
-            if read_only:
-                continue
-
+                if heapsize >= 2**31:
+                    raise ValueError(
+                        "The heapsize limit for 'P' format has been reached. "
+                        "Please consider using the 'Q' format for your file."
+                    )
             if isinstance(recformat, _FormatX) and name in self._converted:
                 _wrapx(self._converted[name], raw_field, recformat.repeat)
                 continue
@@ -1355,8 +1148,7 @@ class FITS_rec(np.recarray):
                 if _number and (_scale or _zero) and column._physical_values:
                     dummy = field.copy()
                     if _zero:
-                        # Cast before subtracting to avoid overflow problems.
-                        dummy -= np.array(bzero).astype(dummy.dtype, casting="unsafe")
+                        dummy -= bzero
                     if _scale:
                         dummy /= bscale
                     # This will set the raw values in the recarray back to
@@ -1370,10 +1162,10 @@ class FITS_rec(np.recarray):
 
                 # ASCII table, convert numbers to strings
                 if isinstance(self._coldefs, _AsciiColDefs):
-                    self._scale_back_ascii(index, dummy, raw_field)
+                    self._scale_back_ascii(indx, dummy, raw_field)
                 # binary table string column
-                elif isinstance(raw_field, chararray):
-                    self._scale_back_strings(index, dummy, raw_field)
+                elif isinstance(raw_field, chararray.chararray):
+                    self._scale_back_strings(indx, dummy, raw_field)
                 # all other binary table columns
                 else:
                     if len(raw_field) and isinstance(raw_field[0], np.integer):
@@ -1395,34 +1187,7 @@ class FITS_rec(np.recarray):
                     np.array([ord("F")], dtype=np.int8)[0],
                     np.array([ord("T")], dtype=np.int8)[0],
                 )
-                # Only overwrite raw bytes where the cached bool disagrees
-                # with the raw byte's implied bool value (b'T'==True,
-                # anything else==False). This preserves NULL (b'\x00') and
-                # other non-T/F raw bytes where the user has not modified
-                # the corresponding boolean value.
-                current_as_bool = raw_field == ord("T")
-                needs_update = field != current_as_bool
-                raw_field[needs_update] = np.choose(field[needs_update], choices)
-
-            # Validate the on-disk bytes of a fixed-length logical ('L')
-            # column: only b'T', b'F', and b'\x00' are legal. This catches
-            # invalid bytes assigned directly into a logical_as_bytes view,
-            # which aliases the raw data and so bypasses the validation applied
-            # to |S1 column input at construction time.
-            if (
-                _bool
-                and not isinstance(recformat, _FormatP)
-                and not isinstance(self._coldefs, _AsciiColDefs)
-            ):
-                invalid = ~np.isin(raw_field, _VALID_LOGICAL_BYTES)
-                if invalid.any():
-                    bad = ", ".join(
-                        repr(bytes([int(b)])) for b in np.unique(raw_field[invalid])
-                    )
-                    raise ValueError(
-                        f"FITS logical ('L') column {name!r} contains invalid "
-                        f"byte(s) {bad}; only b'T', b'F', and b'\\x00' are allowed."
-                    )
+                raw_field[:] = np.choose(field, choices)
 
         # Store the updated heapsize
         self._heapsize = heapsize
@@ -1451,11 +1216,14 @@ class FITS_rec(np.recarray):
                 _ascii_encode(input_field, out=output_field)
             except _UnicodeArrayEncodeError as exc:
                 raise ValueError(
-                    f"Could not save column '{self._coldefs[col_idx].name}': "
-                    "Contains characters that cannot be encoded as ASCII as required "
-                    "by FITS, starting at the index "
-                    f"{exc.index[0] if len(exc.index) == 1 else exc.index!r} of the "
-                    f"column, and the index {exc.start} of the string at that location."
+                    "Could not save column '{}': Contains characters that "
+                    "cannot be encoded as ASCII as required by FITS, starting "
+                    "at the index {!r} of the column, and the index {} of "
+                    "the string at that location.".format(
+                        self._coldefs[col_idx].name,
+                        exc.index[0] if len(exc.index) == 1 else exc.index,
+                        exc.start,
+                    )
                 )
         else:
             # Otherwise go ahead and do a direct copy into--if both are type
@@ -1480,7 +1248,7 @@ class FITS_rec(np.recarray):
         spans = self._coldefs.spans
         format = self._coldefs[col_idx].format
 
-        # The index of the "end" column of the record, beyond
+        # The the index of the "end" column of the record, beyond
         # which we can't write
         end = super().field(-1).itemsize
         starts.append(end + starts[-1])
@@ -1523,8 +1291,9 @@ class FITS_rec(np.recarray):
             value = fmt.format(value)
             if len(value) > starts[col_idx + 1] - starts[col_idx]:
                 raise ValueError(
-                    f"Value {value!r} does not fit into the output's itemsize of "
-                    f"{spans[col_idx]}."
+                    "Value {!r} does not fit into the output's itemsize of {}.".format(
+                        value, spans[col_idx]
+                    )
                 )
 
             if trailing_decimal and value[0] == " ":
@@ -1536,7 +1305,7 @@ class FITS_rec(np.recarray):
 
         # Replace exponent separator in floating point numbers
         if "D" in format:
-            output_field[:] = np.strings.replace(output_field, b"E", b"D")
+            output_field[:] = output_field.replace(b"E", b"D")
 
     def tolist(self):
         # Override .tolist to take care of special case of VLF
@@ -1556,8 +1325,8 @@ def _get_recarray_field(array, key):
     # This is currently needed for backwards-compatibility and for
     # automatic truncation of trailing whitespace
     field = np.recarray.field(array, key)
-    if field.dtype.char in ("S", "U") and not isinstance(field, chararray):
-        field = field.view(chararray)
+    if field.dtype.char in ("S", "U") and not isinstance(field, chararray.chararray):
+        field = field.view(chararray.chararray)
     return field
 
 
@@ -1573,7 +1342,7 @@ def _ascii_encode(inarray, out=None):
     encodings (if possible) of the elements of the input array.  The two arrays
     must be the same size (though not necessarily the same shape).
 
-    This is like an inplace version of `np.strings.encode` though simpler since
+    This is like an inplace version of `np.char.encode` though simpler since
     it's only limited to ASCII, and hence the size of each character is
     guaranteed to be 1 byte.
 
@@ -1584,8 +1353,6 @@ def _ascii_encode(inarray, out=None):
     out_dtype = np.dtype((f"S{inarray.dtype.itemsize // 4}", inarray.dtype.shape))
     if out is not None:
         out = out.view(out_dtype)
-    if inarray.size == 0:
-        return out
 
     op_dtypes = [inarray.dtype, out_dtype]
     op_flags = [["readonly"], ["writeonly", "allocate"]]

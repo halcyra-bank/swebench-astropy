@@ -43,11 +43,9 @@ class Card(_Verify):
     """The length of a Card image; should always be 80 for valid FITS files."""
 
     # String for a FITS standard compliant (FSC) keyword.
-    _keywd_FSC_RE = re.compile(r"^[A-Z0-9_-]{0,%d}$" % KEYWORD_LENGTH)  # noqa: UP031, RUF100
+    _keywd_FSC_RE = re.compile(r"^[A-Z0-9_-]{0,%d}$" % KEYWORD_LENGTH)
     # This will match any printable ASCII character excluding '='
-    _keywd_hierarch_RE = re.compile(
-        r"^(?:HIERARCH +)?(?:^[ -<>-~]+ ?)+$", re.IGNORECASE
-    )
+    _keywd_hierarch_RE = re.compile(r"^(?:HIERARCH +)?(?:^[ -<>-~]+ ?)+$", re.I)
 
     # A number sub-string, either an integer or a float in fixed or
     # scientific notation.  One for FSC and one for non-FSC (NFSC) format:
@@ -68,7 +66,7 @@ class Card(_Verify):
     # followed by an optional comment
     _strg = r"\'(?P<strg>([ -~]+?|\'\'|) *?)\'(?=$|/| )"
     _comm_field = r"(?P<comm_field>(?P<sepr>/ *)(?P<comm>(.|\n)*))"
-    _strg_comment_RE = re.compile(f"({_strg})? *{_comm_field}?$")
+    _strg_comment_RE = re.compile(f"({_strg})? *{_comm_field}?")
 
     # FSC commentary card string which must contain printable ASCII characters.
     # Note: \Z matches the end of the string without allowing newlines
@@ -76,15 +74,15 @@ class Card(_Verify):
 
     # Checks for a valid value/comment string.  It returns a match object
     # for a valid value/comment string.
-    # The value group will return a match if a FITS string, boolean,
+    # The valu group will return a match if a FITS string, boolean,
     # number, or complex value is found, otherwise it will return
     # None, meaning the keyword is undefined.  The comment field will
     # return a match if the comment separator is found, though the
     # comment maybe an empty string.
     # fmt: off
     _value_FSC_RE = re.compile(
-        r'(?P<value_field> *'
-            r'(?P<value>'
+        r'(?P<valu_field> *'
+            r'(?P<valu>'
 
                 #  The <strg> regex is not correct for all cases, but
                 #  it comes pretty darn close.  It appears to find the
@@ -116,8 +114,8 @@ class Card(_Verify):
 
     # fmt: off
     _value_NFSC_RE = re.compile(
-        r'(?P<value_field> *'
-            r'(?P<value>'
+        r'(?P<valu_field> *'
+            r'(?P<valu>'
                 rf'{_strg}|'
                 r'(?P<bool>[FT])|'
                 r'(?P<numr>' + _numr_NFSC + r')|'
@@ -131,8 +129,8 @@ class Card(_Verify):
     _rvkc_identifier = r"[a-zA-Z_]\w*"
     _rvkc_field = _rvkc_identifier + r"(\.\d+)?"
     _rvkc_field_specifier_s = rf"{_rvkc_field}(\.{_rvkc_field})*"
-    _rvkc_field_specifier_val = (
-        rf"(?P<keyword>{_rvkc_field_specifier_s}): +(?P<val>{_numr_FSC})"
+    _rvkc_field_specifier_val = r"(?P<keyword>{}): +(?P<val>{})".format(
+        _rvkc_field_specifier_s, _numr_FSC
     )
     _rvkc_keyword_val = rf"\'(?P<rawval>{_rvkc_field_specifier_val})\'"
     _rvkc_keyword_val_comm = rf" *{_rvkc_keyword_val} *(/ *(?P<comm>[ -~]*))?$"
@@ -143,7 +141,9 @@ class Card(_Verify):
     # string that is being used to index into a card list that contains
     # record value keyword cards (ex. 'DP1.AXIS.1')
     _rvkc_keyword_name_RE = re.compile(
-        rf"(?P<keyword>{_rvkc_identifier})\.(?P<field_specifier>{_rvkc_field_specifier_s})$"
+        r"(?P<keyword>{})\.(?P<field_specifier>{})$".format(
+            _rvkc_identifier, _rvkc_field_specifier_s
+        )
     )
 
     # regular expression to extract the field specifier and value and comment
@@ -178,7 +178,7 @@ class Card(_Verify):
         # card
         self._hierarch = False
 
-        # If the card could not be parsed according the FITS standard or
+        # If the card could not be parsed according the the FITS standard or
         # any recognized non-standard conventions, this will be True
         self._invalid = False
 
@@ -269,9 +269,9 @@ class Card(_Verify):
                     # We'll gladly create a HIERARCH card, but a warning is
                     # also displayed
                     warnings.warn(
-                        f"Keyword name {keyword!r} is greater than 8 characters or "
+                        "Keyword name {!r} is greater than 8 characters or "
                         "contains characters not allowed by the FITS "
-                        "standard; a HIERARCH card will be created.",
+                        "standard; a HIERARCH card will be created.".format(keyword),
                         VerifyWarning,
                     )
             else:
@@ -354,8 +354,8 @@ class Card(_Verify):
             if not m:
                 raise ValueError(
                     "FITS header values must contain standard printable ASCII "
-                    f"characters; {value!r} contains characters not representable in "
-                    "ASCII or non-printable characters."
+                    "characters; {!r} contains characters not representable in "
+                    "ASCII or non-printable characters.".format(value)
                 )
         elif isinstance(value, np.bool_):
             value = bool(value)
@@ -428,13 +428,14 @@ class Card(_Verify):
     @property
     def comment(self):
         """Get the comment attribute from the card image if not already set."""
-        if self._comment is None:
-            self._comment = self._parse_comment() if self._image else ""
-
-        if conf.strip_header_whitespace and isinstance(self._comment, str):
-            return self._comment.rstrip()
-        else:
+        if self._comment is not None:
             return self._comment
+        elif self._image:
+            self._comment = self._parse_comment()
+            return self._comment
+        else:
+            self._comment = ""
+            return ""
 
     @comment.setter
     def comment(self, comment):
@@ -507,7 +508,7 @@ class Card(_Verify):
             self._field_specifier = field_specifier
             # The keyword need also be updated
             keyword = self._keyword.split(".", 1)[0]
-            self._keyword = f"{keyword}.{field_specifier}"
+            self._keyword = ".".join([keyword, field_specifier])
             self._modified = True
 
     @field_specifier.deleter
@@ -696,7 +697,7 @@ class Card(_Verify):
         attributes if the card was determined to be a RVKC.
         """
         keyword_upper = keyword.upper()
-        self._keyword = f"{keyword_upper}.{field_specifier}"
+        self._keyword = ".".join((keyword_upper, field_specifier))
         self._rawkeyword = keyword_upper
         self._field_specifier = field_specifier
         self._value = _int_or_float(value)
@@ -741,7 +742,7 @@ class Card(_Verify):
             else:
                 warnings.warn(
                     "The following header keyword is invalid or follows an "
-                    f"unrecognized non-standard convention:\n{self._image}",
+                    "unrecognized non-standard convention:\n{}".format(self._image),
                     AstropyUserWarning,
                 )
                 self._invalid = True
@@ -798,7 +799,7 @@ class Card(_Verify):
             value = UNDEFINED
 
         if not self._valuestring:
-            self._valuestring = m.group("value")
+            self._valuestring = m.group("valu")
         return value
 
     def _parse_comment(self):
@@ -858,7 +859,7 @@ class Card(_Verify):
                     return kw, vc
 
                 value = m.group("strg") or ""
-                value = value.rstrip()
+                value = value.rstrip().replace("''", "'")
                 if value and value[-1] == "&":
                     value = value[:-1]
                 values.append(value)
@@ -874,12 +875,7 @@ class Card(_Verify):
             return keyword, valuecomment
 
         if self.keyword in self._special_keywords:
-            keyword = image[:KEYWORD_LENGTH]
-            valuecomment = image[KEYWORD_LENGTH:]
-            if self.keyword == "CONTINUE":
-                # The standard has spaces in columns 9 and 10 of a CONTINUE
-                # card. "= " there is not standard, but is still read.
-                valuecomment = valuecomment.removeprefix("=")
+            keyword, valuecomment = image.split(" ", 1)
         else:
             try:
                 delim_index = image.index(self._value_indicator)
@@ -901,7 +897,7 @@ class Card(_Verify):
     def _fix_keyword(self):
         if self.field_specifier:
             keyword, field_specifier = self._keyword.split(".", 1)
-            self._keyword = f"{keyword.upper()}.{field_specifier}"
+            self._keyword = ".".join([keyword.upper(), field_specifier])
         else:
             self._keyword = self._keyword.upper()
         self._modified = True
@@ -1014,18 +1010,21 @@ class Card(_Verify):
             delimiter = ""
 
         # put all parts together
-        output = f"{keyword}{delimiter}{value}{comment}"
+        output = "".join([keyword, delimiter, value, comment])
 
         # For HIERARCH cards we can save a bit of space if necessary by
         # removing the space between the keyword and the equals sign; I'm
         # guessing this is part of the HIEARCH card specification
         keywordvalue_length = len(keyword) + len(delimiter) + len(value)
-        if (
-            keywordvalue_length == self.length + 1
-            and keyword.startswith("HIERARCH")
-            and keyword[-1] == " "
-        ):
-            output = "".join([keyword[:-1], delimiter, value, comment])
+        if keywordvalue_length > self.length and keyword.startswith("HIERARCH"):
+            if keywordvalue_length == self.length + 1 and keyword[-1] == " ":
+                output = "".join([keyword[:-1], delimiter, value, comment])
+            else:
+                # I guess the HIERARCH card spec is incompatible with CONTINUE
+                # cards
+                raise ValueError(
+                    f"The header keyword {self.keyword!r} with its value is too long"
+                )
 
         if len(output) <= self.length:
             output = f"{output:80}"
@@ -1033,9 +1032,7 @@ class Card(_Verify):
             # longstring case (CONTINUE card)
             # try not to use CONTINUE if the string value can fit in one line.
             # Instead, just truncate the comment
-            if isinstance(self.value, str) and len(value) > (
-                self.length - len(keyword) - 2
-            ):
+            if isinstance(self.value, str) and len(value) > (self.length - 10):
                 output = self._format_long_image()
             else:
                 warnings.warn(
@@ -1057,17 +1054,15 @@ class Card(_Verify):
 
         value_length = 67
         comment_length = 64
-        # We have to be careful that the first line may be able to hold less
-        # of the value, if it is a HIERARCH keyword.
-        headstr = self._format_keyword() + VALUE_INDICATOR
-        first_value_length = value_length + KEYWORD_LENGTH + 2 - len(headstr)
+        output = []
 
         # do the value string
         value = self._value.replace("'", "''")
-        words = _words_group(value, value_length, first_value_length)
-        output = []
+        words = _words_group(value, value_length)
         for idx, word in enumerate(words):
-            if idx > 0:
+            if idx == 0:
+                headstr = "{:{len}}= ".format(self.keyword, len=KEYWORD_LENGTH)
+            else:
                 headstr = "CONTINUE  "
 
             # If this is the final CONTINUE remove the '&'
@@ -1113,127 +1108,113 @@ class Card(_Verify):
         return "".join(output)
 
     def _verify(self, option="warn"):
-        # Reading self.keyword parses the card's text, which sets self._invalid
-        # and self._hierarch.
-        keyword = self.keyword
+        errs = []
+        fix_text = f"Fixed {self.keyword!r} card to meet the FITS standard."
 
         # Don't try to verify cards that already don't meet any recognizable
         # standard
         if self._invalid:
-            return _ErrList([])
+            return _ErrList(errs)
 
-        # The layout and keyword case checks look for problems in text written
-        # elsewhere. Keep the text from before _split(), so they skip a card
-        # that had no text.
-        text = self._image
-        raw_keyword, valuecomment = self._split()
-
-        # Each check returns (message, fix) pairs; fix is None when the error
-        # cannot be fixed.
-        errs = []
-        errs += self._verify_layout(text)
-        errs += self._verify_keyword_name(text, raw_keyword)
-        errs += self._verify_value(valuecomment)
-        errs += self._verify_comment(valuecomment)
-
-        fix_text = f"Fixed {keyword!r} card to meet the FITS standard."
-        results = _ErrList()
-        for message, fix in errs:
-            fixable = fix is not None
-            results.append(self.run_option(option, message, fix_text, fix, fixable))
-        self._verified = True
-        return results
-
-    def _verify_layout(self, text):
-        """
-        Check that the first equal sign is at index 8, and that no CONTINUE
-        card has its string right after the keyword.
-        """
-        if not text or self.keyword in self._commentary_keywords:
-            return []
-
-        errs = []
-        if text[:9].upper() != "HIERARCH " and text.find("=") != 8:
-            message = (
-                f"Card {self.keyword!r} is not FITS standard (equal sign not "
-                "at column 8)."
-            )
-            errs.append((message, self._fix_value))
-
-        # Not checked once the value is replaced, because the card is then
-        # rewritten.
-        continue_starts = range(self.length, len(text), self.length)
-        if not self._valuemodified and any(
-            text[start + KEYWORD_LENGTH] == "'" for start in continue_starts
+        # verify the equal sign position
+        if self.keyword not in self._commentary_keywords and (
+            self._image
+            and self._image[:9].upper() != "HIERARCH "
+            and self._image.find("=") != 8
         ):
-            message = (
-                f"Card {self.keyword!r} is not FITS standard (no space "
-                "between CONTINUE and the string)."
-            )
-            errs.append((message, self._fix_value))
-        return errs
-
-    def _verify_keyword_name(self, text, raw_keyword):
-        """
-        Check that the keyword is upper case and uses only characters the
-        standard allows. HIERARCH keywords are not checked.
-        """
-        if (text and text[:8].upper() == "HIERARCH") or self._hierarch:
-            return []
-
-        errs = []
-        # Keywords set from Python are upper-cased, so only text read from a
-        # file can be lower case.
-        if text and raw_keyword != raw_keyword.upper():
             errs.append(
-                (f"Card keyword {raw_keyword!r} is not upper case.", self._fix_keyword)
+                dict(
+                    err_text=(
+                        "Card {!r} is not FITS standard (equal sign not "
+                        "at column 8).".format(self.keyword)
+                    ),
+                    fix_text=fix_text,
+                    fix=self._fix_value,
+                )
             )
 
-        keyword = self.keyword
-        if self.field_specifier:
-            keyword = keyword.split(".", 1)[0]
-        if not self._keywd_FSC_RE.match(keyword):
-            errs.append((f"Illegal keyword name {keyword!r}", None))
-        return errs
+        # verify the key, it is never fixable
+        # always fix silently the case where "=" is before column 9,
+        # since there is no way to communicate back to the _keys.
+        if (self._image and self._image[:8].upper() == "HIERARCH") or self._hierarch:
+            pass
+        else:
+            if self._image:
+                # PyFITS will auto-uppercase any standard keyword, so lowercase
+                # keywords can only occur if they came from the wild
+                keyword = self._split()[0]
+                if keyword != keyword.upper():
+                    # Keyword should be uppercase unless it's a HIERARCH card
+                    errs.append(
+                        dict(
+                            err_text=f"Card keyword {keyword!r} is not upper case.",
+                            fix_text=fix_text,
+                            fix=self._fix_keyword,
+                        )
+                    )
 
-    def _verify_value(self, valuecomment):
-        """
-        Check that commentary text is printable ASCII, and that other values
-        follow the standard's fixed format.
-        """
+            keyword = self.keyword
+            if self.field_specifier:
+                keyword = keyword.split(".", 1)[0]
+
+            if not self._keywd_FSC_RE.match(keyword):
+                errs.append(
+                    dict(err_text=f"Illegal keyword name {keyword!r}", fixable=False)
+                )
+
+        # verify the value, it may be fixable
+        keyword, valuecomment = self._split()
         if self.keyword in self._commentary_keywords:
-            if self._ascii_text_re.match(valuecomment):
-                return []
-            message = (
-                f"Unprintable string {valuecomment!r}; commentary cards may "
-                "only contain printable ASCII characters"
-            )
-            return [(message, None)]
+            # For commentary keywords all that needs to be ensured is that it
+            # contains only printable ASCII characters
+            if not self._ascii_text_re.match(valuecomment):
+                errs.append(
+                    dict(
+                        err_text=(
+                            f"Unprintable string {valuecomment!r}; commentary "
+                            "cards may only contain printable ASCII characters"
+                        ),
+                        fixable=False,
+                    )
+                )
+        else:
+            if not self._valuemodified:
+                m = self._value_FSC_RE.match(valuecomment)
+                # If the value of a card was replaced before the card was ever
+                # even verified, the new value can be considered valid, so we
+                # don't bother verifying the old value.  See
+                # https://github.com/astropy/astropy/issues/5408
+                if m is None:
+                    errs.append(
+                        dict(
+                            err_text=(
+                                f"Card {self.keyword!r} is not FITS standard "
+                                f"(invalid value string: {valuecomment!r})."
+                            ),
+                            fix_text=fix_text,
+                            fix=self._fix_value,
+                        )
+                    )
 
-        # A value replaced before the card was first verified counts as valid,
-        # so the old value is not checked; see
-        # https://github.com/astropy/astropy/issues/5408
-        if self._valuemodified or self._value_FSC_RE.match(valuecomment):
-            return []
-        message = (
-            f"Card {self.keyword!r} is not FITS standard (invalid value "
-            f"string: {valuecomment!r})."
-        )
-        return [(message, self._fix_value)]
-
-    def _verify_comment(self, valuecomment):
-        """Check that the comment is printable ASCII."""
+        # verify the comment (string), it is never fixable
         m = self._value_NFSC_RE.match(valuecomment)
-        if m is None:
-            return []
-        comment = m.group("comm")
-        if comment is None or self._ascii_text_re.match(comment):
-            return []
-        message = (
-            f"Unprintable string {comment!r}; header comments may only "
-            "contain printable ASCII characters"
-        )
-        return [(message, None)]
+        if m is not None:
+            comment = m.group("comm")
+            if comment is not None:
+                if not self._ascii_text_re.match(comment):
+                    errs.append(
+                        dict(
+                            err_text=(
+                                f"Unprintable string {comment!r}; header comments "
+                                "may only contain printable ASCII characters"
+                            ),
+                            fixable=False,
+                        )
+                    )
+
+        errs = _ErrList([self.run_option(option, **err) for err in errs])
+        self._verified = True
+        return errs
 
     def _itersubcards(self):
         """
@@ -1317,17 +1298,31 @@ def _format_value(value):
 
 
 def _format_float(value):
-    """Format a floating number to make sure it is at most 20 characters."""
-    value_str = str(value).replace("e", "E")
+    """Format a floating number to make sure it gets the decimal point."""
+    value_str = f"{value:.16G}"
+    if "." not in value_str and "E" not in value_str:
+        value_str += ".0"
+    elif "E" in value_str:
+        # On some Windows builds of Python (and possibly other platforms?) the
+        # exponent is zero-padded out to, it seems, three digits.  Normalize
+        # the format to pad only to two digits.
+        significand, exponent = value_str.split("E")
+        if exponent[0] in ("+", "-"):
+            sign = exponent[0]
+            exponent = exponent[1:]
+        else:
+            sign = ""
+        value_str = f"{significand}E{sign}{int(exponent):02d}"
 
     # Limit the value string to at most 20 characters.
-    if (str_len := len(value_str)) > 20:
+    str_len = len(value_str)
+
+    if str_len > 20:
         idx = value_str.find("E")
+
         if idx < 0:
-            # No scientific notation, truncate decimal places
             value_str = value_str[:20]
         else:
-            # Scientific notation, truncate significand (mantissa)
             value_str = value_str[: 20 - (str_len - idx)] + value_str[idx:]
 
     return value_str

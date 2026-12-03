@@ -4,13 +4,37 @@ Contains a class that makes it simple to stream out well-formed and
 nicely-indented XML.
 """
 
+# STDLIB
 import contextlib
 import textwrap
 
-from astropy.utils.compat.optional_deps import HAS_BLEACH
+try:
+    from . import _iterparser
+except ImportError:
 
-from ._iterparser import escape_xml as xml_escape
-from ._iterparser import escape_xml_cdata as xml_escape_cdata
+    def xml_escape_cdata(s):
+        """
+        Escapes &, < and > in an XML CDATA string.
+        """
+        s = s.replace("&", "&amp;")
+        s = s.replace("<", "&lt;")
+        s = s.replace(">", "&gt;")
+        return s
+
+    def xml_escape(s):
+        """
+        Escapes &, ', ", < and > in an XML attribute value.
+        """
+        s = s.replace("&", "&amp;")
+        s = s.replace("'", "&apos;")
+        s = s.replace('"', "&quot;")
+        s = s.replace("<", "&lt;")
+        s = s.replace(">", "&gt;")
+        return s
+
+else:
+    xml_escape_cdata = _iterparser.escape_xml_cdata
+    xml_escape = _iterparser.escape_xml
 
 
 class XMLWriter:
@@ -37,7 +61,7 @@ class XMLWriter:
         """
         Parameters
         ----------
-        file : :term:`file-like (writeable)`
+        file : writable file-like
         """
         self.write = file.write
         if hasattr(file, "flush"):
@@ -91,9 +115,6 @@ class XMLWriter:
         attrib : dict of str -> str
             Attribute dictionary.  Alternatively, attributes can
             be given as keyword arguments.
-
-        **extra
-            Additional attributes, given as keyword arguments.
 
         Returns
         -------
@@ -163,13 +184,14 @@ class XMLWriter:
 
         if method == "bleach_clean":
             # NOTE: bleach is imported locally to avoid importing it when
-            # it is not necessary
-            if not HAS_BLEACH:
+            # it is not nocessary
+            try:
+                import bleach
+            except ImportError:
                 raise ValueError(
                     "bleach package is required when HTML escaping is disabled.\n"
                     'Use "pip install bleach".'
                 )
-            import bleach
 
             if clean_kwargs is None:
                 clean_kwargs = {}
@@ -191,24 +213,14 @@ class XMLWriter:
         A convenience method for creating wrapper elements using the
         ``with`` statement.
 
-        Parameters
-        ----------
-        tag : str
-            The element name
-
-        attrib : dict of str -> str
-            Attribute dictionary.  Alternatively, attributes can
-            be given as keyword arguments.
-
-        **extra
-            Additional attributes, given as keyword arguments.
-
         Examples
         --------
         >>> with writer.tag('foo'):  # doctest: +SKIP
         ...     writer.element('bar')
         ... # </foo> is implicitly closed here
         ...
+
+        Parameters are the same as to `start`.
         """
         self.start(tag, attrib, **extra)
         yield
@@ -248,15 +260,6 @@ class XMLWriter:
         tag : str
             Element name.  If given, the tag must match the start tag.
             If omitted, the current element is closed.
-        indent : bool, optional
-            Whether to indent the element over multiple lines: a newline
-            after the start tag, and the current indentation before the end
-            tag.  If `False` the element is written on a single line, e.g.
-            ``<tag>data</tag>``.  This has no effect on an empty element,
-            which is always written as ``<tag/>``.  Default is `True`.
-        wrap : bool, optional
-            Whether to wrap buffered character data onto indented lines of
-            their own before closing the element. Default is `False`.
         """
         if tag:
             if not self._tags:
@@ -300,15 +303,6 @@ class XMLWriter:
         if text:
             self.data(text)
         self.end(indent=False, wrap=wrap)
-
-    def string_element(self, xml_string):
-        """
-        Reformat the indentation in the XML to insert the MIVOT block.
-        """
-        self._flush()
-        indent = self.get_indentation_spaces()
-        str_to_write = indent + xml_string.replace("\n", f"\n{indent}").strip() + "\n"
-        self.write(str_to_write)
 
     def flush(self):
         pass  # replaced by the constructor

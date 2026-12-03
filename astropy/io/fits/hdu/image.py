@@ -8,60 +8,17 @@ import numpy as np
 
 from astropy.io.fits.header import Header
 from astropy.io.fits.util import (
+    _is_dask_array,
     _is_int,
     _is_pseudo_integer,
     _pseudo_zero,
 )
 from astropy.io.fits.verify import VerifyWarning
-from astropy.utils import lazyproperty
-from astropy.utils.compat.dask import _is_dask_array
+from astropy.utils import isiterable, lazyproperty
 
 from .base import BITPIX2DTYPE, DELAYED, DTYPE2BITPIX, ExtensionHDU, _ValidHDU
 
-__all__ = ["ImageHDU", "PrimaryHDU", "Section"]
-
-
-class _MemmapRegion:
-    """
-    Target for `dask.array.store` that writes to part of a file.
-
-    The file is only memory-mapped when the first chunk is stored, and the
-    memory map is not included when the target is pickled, so that the target
-    can be used by schedulers that run tasks in other processes. Each process
-    then maps the file itself.
-    """
-
-    def __init__(self, filename, offset, shape, dtype):
-        self.filename = filename
-        self.offset = offset
-        self.shape = shape
-        self.dtype = dtype
-        self.length = offset + np.dtype(dtype).itemsize * int(np.prod(shape))
-        self._mmap = None
-        self._array = None
-
-    def __getstate__(self):
-        return {**self.__dict__, "_mmap": None, "_array": None}
-
-    def __setitem__(self, key, value):
-        if self._array is None:
-            with open(self.filename, mode="rb+") as fp:
-                self._mmap = mmap.mmap(
-                    fp.fileno(), length=self.length, access=mmap.ACCESS_WRITE
-                )
-            self._array = np.ndarray(
-                shape=self.shape,
-                dtype=self.dtype,
-                offset=self.offset,
-                buffer=self._mmap,
-            )
-        self._array[key] = value
-
-    def close(self):
-        if self._mmap is not None:
-            self._array = None
-            self._mmap.close()
-            self._mmap = None
+__all__ = ["Section", "PrimaryHDU", "ImageHDU"]
 
 
 class _ImageBaseHDU(_ValidHDU):
@@ -96,6 +53,8 @@ class _ImageBaseHDU(_ValidHDU):
         ignore_blank=False,
         **kwargs,
     ):
+        from .groups import GroupsHDU
+
         super().__init__(data=data, header=header)
 
         if data is DELAYED:
@@ -108,8 +67,6 @@ class _ImageBaseHDU(_ValidHDU):
             # TODO: Some of this card manipulation should go into the
             # PrimaryHDU and GroupsHDU subclasses
             # construct a list of cards of minimal header
-            from .groups import GroupsHDU
-
             if isinstance(self, ExtensionHDU):
                 c0 = ("XTENSION", "IMAGE", self.standard_keyword_comments["XTENSION"])
             else:
@@ -127,12 +84,17 @@ class _ImageBaseHDU(_ValidHDU):
                 cards.append(("PCOUNT", 0, self.standard_keyword_comments["PCOUNT"]))
                 cards.append(("GCOUNT", 1, self.standard_keyword_comments["GCOUNT"]))
 
-            new_header = Header(cards)
             if header is not None:
-                new_header.extend(header.copy(), strip=True, update=True, end=True)
-            self._header = new_header
+                orig = header.copy()
+                header = Header(cards)
+                header.extend(orig, strip=True, update=True, end=True)
+            else:
+                header = Header(cards)
+
+            self._header = header
 
         self._do_not_scale_image_data = do_not_scale_image_data
+
         self._uint = uint
         self._scale_back = scale_back
 
@@ -171,9 +133,9 @@ class _ImageBaseHDU(_ValidHDU):
         # Set the name attribute if it was provided (if this is an ImageHDU
         # this will result in setting the EXTNAME keyword of the header as
         # well)
-        if kwargs.get("name"):
+        if "name" in kwargs and kwargs["name"]:
             self.name = kwargs["name"]
-        if kwargs.get("ver"):
+        if "ver" in kwargs and kwargs["ver"]:
             self.ver = kwargs["ver"]
 
         # Set to True if the data or header is replaced, indicating that
@@ -302,16 +264,19 @@ class _ImageBaseHDU(_ValidHDU):
             self._data_replaced = True
             was_unsigned = False
 
-        if data is not None:
-            if not isinstance(data, np.ndarray) and not _is_dask_array(data):
-                # Try to coerce the data into a numpy array--this will work, on
-                # some level, for most objects
-                try:
-                    data = np.array(data)
-                except Exception:  # pragma: no cover
-                    raise TypeError(
-                        f"data object {data!r} could not be coerced into an ndarray"
-                    )
+        if (
+            data is not None
+            and not isinstance(data, np.ndarray)
+            and not _is_dask_array(data)
+        ):
+            # Try to coerce the data into a numpy array--this will work, on
+            # some level, for most objects
+            try:
+                data = np.array(data)
+            except Exception:
+                raise TypeError(
+                    f"data object {data!r} could not be coerced into an ndarray"
+                )
 
             if data.shape == ():
                 raise TypeError(
@@ -321,7 +286,7 @@ class _ImageBaseHDU(_ValidHDU):
         self.__dict__["data"] = data
         self._modified = True
 
-        if data is None:
+        if self.data is None:
             self._axes = []
         else:
             # Set new values of bitpix, bzero, and bscale now, but wait to
@@ -357,10 +322,6 @@ class _ImageBaseHDU(_ValidHDU):
         # setting self.__dict__['data']
         return data
 
-    @property
-    def _data_shape(self):
-        return self.data.shape
-
     def update_header(self):
         """
         Update the header keywords to agree with the data.
@@ -368,7 +329,7 @@ class _ImageBaseHDU(_ValidHDU):
         if not (
             self._modified
             or self._header._modified
-            or (self._has_data and self.shape != self._data_shape)
+            or (self._has_data and self.shape != self.data.shape)
         ):
             # Not likely that anything needs updating
             return
@@ -387,8 +348,8 @@ class _ImageBaseHDU(_ValidHDU):
         # If the data's shape has changed (this may have happened without our
         # noticing either via a direct update to the data.shape attribute) we
         # need to update the internal self._axes
-        if self._has_data and self.shape != self._data_shape:
-            self._axes = list(self._data_shape)
+        if self._has_data and self.shape != self.data.shape:
+            self._axes = list(self.data.shape)
             self._axes.reverse()
 
         # Update the NAXIS keyword and ensure it's in the correct location in
@@ -416,7 +377,10 @@ class _ImageBaseHDU(_ValidHDU):
 
         # delete extra NAXISi's
         for idx in range(len(self._axes) + 1, old_naxis + 1):
-            self._header.remove(f"NAXIS{idx}", ignore_missing=True)
+            try:
+                del self._header["NAXIS" + str(idx)]
+            except KeyError:
+                pass
 
         if "BLANK" in self._header:
             self._blank = self._header["BLANK"]
@@ -426,23 +390,44 @@ class _ImageBaseHDU(_ValidHDU):
 
         self._modified = False
 
-    def _update_header_scale_info(self, dtype):
+    def _update_header_scale_info(self, dtype=None):
         """
-        Delete BSCALE/BZERO from header if necessary, i.e. if data has been
-        scaled or replaced by another dtype.
+        Delete BSCALE/BZERO from header if necessary.
         """
+        # Note that _dtype_for_bitpix determines the dtype based on the
+        # "original" values of bitpix, bscale, and bzero, stored in
+        # self._orig_bitpix, etc. It contains the logic for determining which
+        # special cases of BZERO/BSCALE, if any, are auto-detected as following
+        # the FITS unsigned int convention.
+
+        # Added original_was_unsigned with the intent of facilitating the
+        # special case of do_not_scale_image_data=True and uint=True
+        # eventually.
+        # FIXME: unused, maybe it should be useful?
+        # if self._dtype_for_bitpix() is not None:
+        #     original_was_unsigned = self._dtype_for_bitpix().kind == 'u'
+        # else:
+        #     original_was_unsigned = False
+
         if self._do_not_scale_image_data or (
             self._orig_bzero == 0 and self._orig_bscale == 1
         ):
             return
 
-        if dtype.kind == "u" and (self._scale_back or self._scale_back is None):
+        if dtype is None:
+            dtype = self._dtype_for_bitpix()
+
+        if (
+            dtype is not None
+            and dtype.kind == "u"
+            and (self._scale_back or self._scale_back is None)
+        ):
             # Data is pseudo-unsigned integers, and the scale_back option
             # was not explicitly set to False, so preserve all the scale
             # factors
             return
 
-        for keyword in ("BSCALE", "BZERO"):
+        for keyword in ["BSCALE", "BZERO"]:
             try:
                 del self._header[keyword]
                 # Since _update_header_scale_info can, currently, be called
@@ -452,26 +437,15 @@ class _ImageBaseHDU(_ValidHDU):
             except KeyError:
                 pass
 
-        self._bitpix = self._header["BITPIX"] = DTYPE2BITPIX[dtype.name]
+        if dtype is None:
+            dtype = self._dtype_for_bitpix()
+        if dtype is not None:
+            self._header["BITPIX"] = DTYPE2BITPIX[dtype.name]
+
         self._bzero = 0
         self._bscale = 1
+        self._bitpix = self._header["BITPIX"]
         self._blank = self._header.pop("BLANK", None)
-
-    def _update_pseudo_int_scale_keywords(self):
-        """
-        If the data is signed int 8, unsigned int 16, 32, or 64,
-        add BSCALE/BZERO cards to header.
-        """
-        if self._has_data and self._standard and _is_pseudo_integer(self.data.dtype):
-            # CompImageHDUs need TFIELDS immediately after GCOUNT,
-            # so BSCALE has to go after TFIELDS if it exists.
-            if "TFIELDS" in self._header:
-                self._header.set("BSCALE", 1, after="TFIELDS")
-            elif "GCOUNT" in self._header:
-                self._header.set("BSCALE", 1, after="GCOUNT")
-            else:
-                self._header.set("BSCALE", 1)
-            self._header.set("BZERO", _pseudo_zero(self.data.dtype), after="BSCALE")
 
     def scale(self, type=None, option="old", bscale=None, bzero=None):
         """
@@ -552,8 +526,8 @@ class _ImageBaseHDU(_ValidHDU):
                 min = self.data.min().compute()
                 max = self.data.max().compute()
             else:
-                min = self.data.min()
-                max = self.data.max()
+                min = np.minimum.reduce(self.data.flat)
+                max = np.maximum.reduce(self.data.flat)
 
             if _type == np.uint8:  # uint8 case
                 _zero = min
@@ -577,16 +551,22 @@ class _ImageBaseHDU(_ValidHDU):
                 # We have to explicitly cast _zero to prevent numpy from raising an
                 # error when doing self.data -= zero, and we do this instead of
                 # self.data = self.data - zero to avoid doubling memory usage.
-                self.data -= np.array(_zero).astype(self.data.dtype, casting="unsafe")
+                np.add(self.data, -_zero, out=self.data, casting="unsafe")
             self._header["BZERO"] = _zero
         else:
-            self._header.remove("BZERO", ignore_missing=True)
+            try:
+                del self._header["BZERO"]
+            except KeyError:
+                pass
 
         if _scale and _scale != 1:
             self.data = self.data / _scale
             self._header["BSCALE"] = _scale
         else:
-            self._header.remove("BSCALE", ignore_missing=True)
+            try:
+                del self._header["BSCALE"]
+            except KeyError:
+                pass
 
         # Set blanks
         if blank is not None and issubclass(_type, np.integer):
@@ -596,10 +576,7 @@ class _ImageBaseHDU(_ValidHDU):
             self._header["BLANK"] = blank
 
         if self.data.dtype.type != _type:
-            if issubclass(_type, np.floating):
-                self.data = np.array(self.data, dtype=_type)
-            else:
-                self.data = np.array(np.around(self.data), dtype=_type)
+            self.data = np.array(np.around(self.data), dtype=_type)
 
         # Update the BITPIX Card to match the data
         self._bitpix = DTYPE2BITPIX[self.data.dtype.name]
@@ -636,9 +613,9 @@ class _ImageBaseHDU(_ValidHDU):
         # should be handled by the schema
         if not _is_int(self._blank):
             messages.append(
-                f"Invalid value for 'BLANK' keyword in header: {self._blank!r} "
+                "Invalid value for 'BLANK' keyword in header: {!r} "
                 "The 'BLANK' keyword must be an integer.  It will be "
-                "ignored in the meantime."
+                "ignored in the meantime.".format(self._blank)
             )
             self._blank = None
         if not self._bitpix > 0:
@@ -652,7 +629,7 @@ class _ImageBaseHDU(_ValidHDU):
         for msg in messages:
             warnings.warn(msg, VerifyWarning)
 
-    def _prewriteto(self, inplace=False):
+    def _prewriteto(self, checksum=False, inplace=False):
         if self._scale_back:
             self._scale_internal(
                 BITPIX2DTYPE[self._orig_bitpix], blank=self._orig_blank
@@ -664,9 +641,7 @@ class _ImageBaseHDU(_ValidHDU):
             # with the correct post-rescaling headers
             _ = self.data
 
-        self._update_pseudo_int_scale_keywords()
-
-        return super()._prewriteto(inplace)
+        return super()._prewriteto(checksum, inplace)
 
     def _writedata_internal(self, fileobj):
         size = 0
@@ -732,8 +707,9 @@ class _ImageBaseHDU(_ValidHDU):
             # NOTE: the inplace flag to byteswap needs to be False otherwise the array is
             # byteswapped in place every time it is computed and this affects
             # the input dask array.
-            output = output.map_blocks(M.byteswap, False)
-            output = output.view(output.dtype.newbyteorder("S"))
+            output = output.map_blocks(M.byteswap, False).map_blocks(
+                M.newbyteorder, "S"
+            )
 
         initial_position = fileobj.tell()
         n_bytes = output.nbytes
@@ -743,27 +719,36 @@ class _ImageBaseHDU(_ValidHDU):
         fileobj.write(b"\0")
         fileobj.flush()
 
-        # The target opens the file by name in each process that stores chunks,
-        # so that it also works with schedulers that run tasks in other
-        # processes. A memory-mapped array opened here would be copied to each
-        # process, so the data would never reach the file.
-        target = _MemmapRegion(
-            fileobj.name, initial_position, output.shape, output.dtype
-        )
-        # The lock needs to be appropriate for the scheduler being used. Recent
-        # versions of dask do this for lock=True, but older ones always use a
-        # threading lock, which can't be sent to other processes.
-        from dask.utils import get_scheduler_lock
+        if fileobj.fileobj_mode not in ("rb+", "wb+", "ab+"):
+            # Use another file handle if the current one is not in
+            # read/write mode
+            fp = open(fileobj.name, mode="rb+")
+            should_close = True
+        else:
+            fp = fileobj._file
+            should_close = False
 
         try:
-            output.store(
-                target, lock=get_scheduler_lock(collection=output), compute=True
+            outmmap = mmap.mmap(
+                fp.fileno(), length=initial_position + n_bytes, access=mmap.ACCESS_WRITE
             )
-        finally:
-            target.close()
 
-        # Make sure the file pointer is at the end of the data, since padding may
-        # be written after
+            outarr = np.ndarray(
+                shape=output.shape,
+                dtype=output.dtype,
+                offset=initial_position,
+                buffer=outmmap,
+            )
+
+            output.store(outarr, lock=True, compute=True)
+        finally:
+            if should_close:
+                fp.close()
+            outmmap.close()
+
+        # On Windows closing the memmap causes the file pointer to return to 0, so
+        # we need to go back to the end of the data (since padding may be written
+        # after)
         fileobj.seek(initial_position + n_bytes)
 
         return n_bytes
@@ -773,12 +758,6 @@ class _ImageBaseHDU(_ValidHDU):
         Determine the dtype that the data should be converted to depending on
         the BITPIX value in the header, and possibly on the BSCALE value as
         well.  Returns None if there should not be any change.
-
-        Note that _dtype_for_bitpix determines the dtype based on the
-        "original" values of bitpix, bscale, and bzero, stored in
-        self._orig_bitpix, etc. It contains the logic for determining which
-        special cases of BZERO/BSCALE, if any, are auto-detected as following
-        the FITS unsigned int convention.
         """
         bitpix = self._orig_bitpix
         # Handle possible conversion to uints if enabled
@@ -799,6 +778,29 @@ class _ImageBaseHDU(_ValidHDU):
         elif bitpix > 0:  # scale integers to Float32
             return np.dtype("float32")
 
+    def _convert_pseudo_integer(self, data):
+        """
+        Handle "pseudo-unsigned" integers, if the user requested it.  Returns
+        the converted data array if so; otherwise returns None.
+
+        In this case case, we don't need to handle BLANK to convert it to NAN,
+        since we can't do NaNs with integers, anyway, i.e. the user is
+        responsible for managing blanks.
+        """
+        dtype = self._dtype_for_bitpix()
+        # bool(dtype) is always False--have to explicitly compare to None; this
+        # caused a fair amount of hair loss
+        if dtype is not None and dtype.kind == "u":
+            # Convert the input raw data into an unsigned integer array and
+            # then scale the data adjusting for the value of BZERO.  Note that
+            # we subtract the value of BZERO instead of adding because of the
+            # way numpy converts the raw signed array into an unsigned array.
+            bits = dtype.itemsize * 8
+            data = np.array(data, dtype=dtype)
+            data -= np.uint64(1 << (bits - 1))
+
+            return data
+
     def _get_scaled_image_data(self, offset, shape):
         """
         Internal function for reading image data from a file and apply scale
@@ -808,11 +810,8 @@ class _ImageBaseHDU(_ValidHDU):
         code = BITPIX2DTYPE[self._orig_bitpix]
 
         raw_data = self._get_raw_data(shape, code, offset)
-        raw_data = raw_data.view(raw_data.dtype.newbyteorder(">"))
+        raw_data.dtype = raw_data.dtype.newbyteorder(">")
 
-        return self._scale_data(raw_data)
-
-    def _scale_data(self, raw_data):
         if self._do_not_scale_image_data or (
             self._orig_bzero == 0 and self._orig_bscale == 1 and self._blank is None
         ):
@@ -829,70 +828,50 @@ class _ImageBaseHDU(_ValidHDU):
         except AttributeError:  # strict_memmap not set
             pass
 
-        # In these cases, we end up with floating-point arrays and have to
-        # apply bscale and bzero. We may have to handle BLANK and convert
-        # to NaN in the resulting floating-point arrays.
-        # The BLANK keyword should only be applied for integer data (this
-        # is checked in __init__ but it can't hurt to double check here)
-        blanks = None
+        data = None
+        if not (self._orig_bzero == 0 and self._orig_bscale == 1):
+            data = self._convert_pseudo_integer(raw_data)
 
-        if self._blank is not None and self._bitpix > 0:
-            blanks = raw_data.flat == self._blank
-            # The size of blanks in bytes is the number of elements in
-            # raw_data.flat.  However, if we use np.where instead we will
-            # only use 8 bytes for each index where the condition is true.
-            # So if the number of blank items is fewer than
-            # len(raw_data.flat) / 8, using np.where will use less memory
-            if blanks.sum() < len(blanks) / 8:
-                blanks = np.where(blanks)
+        if data is None:
+            # In these cases, we end up with floating-point arrays and have to
+            # apply bscale and bzero. We may have to handle BLANK and convert
+            # to NaN in the resulting floating-point arrays.
+            # The BLANK keyword should only be applied for integer data (this
+            # is checked in __init__ but it can't hurt to double check here)
+            blanks = None
 
-        new_dtype = self._dtype_for_bitpix()
-        is_uint = False
+            if self._blank is not None and self._bitpix > 0:
+                blanks = raw_data.flat == self._blank
+                # The size of blanks in bytes is the number of elements in
+                # raw_data.flat.  However, if we use np.where instead we will
+                # only use 8 bytes for each index where the condition is true.
+                # So if the number of blank items is fewer than
+                # len(raw_data.flat) / 8, using np.where will use less memory
+                if blanks.sum() < len(blanks) / 8:
+                    blanks = np.where(blanks)
 
-        if new_dtype is not None:
-            data = np.array(raw_data, dtype=new_dtype)
-            if new_dtype.kind == "u":
-                # Handle "pseudo-unsigned" integers.
-                # Convert the input raw data into an unsigned integer array
-                # and then scale the data adjusting for the value of BZERO.
-                # Note that we subtract the value of BZERO instead of adding
-                # because of the way numpy converts the raw signed array into
-                # an unsigned array.
-                is_uint = True
-                bits = new_dtype.itemsize * 8
-                data -= np.uint64(1 << (bits - 1))
+            new_dtype = self._dtype_for_bitpix()
+            if new_dtype is not None:
+                data = np.array(raw_data, dtype=new_dtype)
+            else:  # floating point cases
+                if self._file is not None and self._file.memmap:
+                    data = raw_data.copy()
+                elif not raw_data.flags.writeable:
+                    # create a writeable copy if needed
+                    data = raw_data.copy()
+                # if not memmap, use the space already in memory
+                else:
+                    data = raw_data
 
-                if self._blank is not None:
-                    # For BLANK we need to convert to output array to float,
-                    # using the same logic as _dtype_for_bitpix for the
-                    # integer case. Since there are two conversions here
-                    # (-> uint -> float) we cannot rely on _dtype_for_bitpix
-                    # for the second one. This could be improved.
-                    new_dtype = np.dtype(
-                        "float64" if self._orig_bitpix > 16 else "float32"
-                    )
-                    data = np.array(data, dtype=new_dtype)
+            del raw_data
 
-        else:  # floating point cases
-            if self._file is not None and self._file.memmap:
-                data = raw_data.copy()
-            elif not raw_data.flags.writeable:
-                # create a writeable copy if needed
-                data = raw_data.copy()
-            # if not memmap, use the space already in memory
-            else:
-                data = raw_data
-
-        del raw_data
-
-        if not is_uint:
             if self._orig_bscale != 1:
                 np.multiply(data, self._orig_bscale, data)
             if self._orig_bzero != 0:
                 data += self._orig_bzero
 
-        if self._blank is not None:
-            data.flat[blanks] = np.nan
+            if self._blank:
+                data.flat[blanks] = np.nan
 
         return data
 
@@ -953,23 +932,23 @@ class _ImageBaseHDU(_ValidHDU):
                 if d.flags.writeable:
                     byteswapped = True
                     d = d.byteswap(True)
-                    d = d.view(d.dtype.newbyteorder(">"))
+                    d.dtype = d.dtype.newbyteorder(">")
                 else:
                     # If the data is not writeable, we just make a byteswapped
                     # copy and don't bother changing it back after
                     d = d.byteswap(False)
-                    d = d.view(d.dtype.newbyteorder(">"))
+                    d.dtype = d.dtype.newbyteorder(">")
                     byteswapped = False
             else:
                 byteswapped = False
 
-            cs = self._compute_checksum(d.ravel().view(np.uint8))
+            cs = self._compute_checksum(d.flatten().view(np.uint8))
 
             # If the data was byteswapped in this method then return it to
             # its original little-endian order.
             if byteswapped and not _is_pseudo_integer(self.data.dtype):
                 d.byteswap(True)
-                d = d.view(d.dtype.newbyteorder("<"))
+                d.dtype = d.dtype.newbyteorder("<")
 
             return cs
         else:
@@ -1002,17 +981,6 @@ class Section:
         # Implementing `.shape` enables `astropy.nddata.Cutout2D` to accept
         # `ImageHDU.section` in place of `.data`.
         return self.hdu.shape
-
-    @property
-    def dtype(self):
-        # Implementing `.dtype` enables `astropy.nddata.Cutout2D` to accept
-        # `ImageHDU.section` in place of `.data`.
-        if not self.hdu._do_not_scale_image_data and (
-            self.hdu._orig_bscale != 1 or self.hdu._orig_bzero != 0
-        ):
-            return self.hdu._dtype_for_bitpix()
-        else:
-            return np.dtype(BITPIX2DTYPE[self.hdu._bitpix])
 
     def __getitem__(self, key):
         """Returns a slice of HDU data specified by `key`.
@@ -1047,18 +1015,18 @@ class Section:
         # Find all leading axes for which a single point is used.
         for idx in range(naxis):
             axis = self.hdu.shape[idx]
-            index = _IndexInfo(key[idx], axis)
-            offset = offset * axis + index.offset
+            indx = _IndexInfo(key[idx], axis)
+            offset = offset * axis + indx.offset
             if not _is_int(key[idx]):
-                dims.append(index.npts)
+                dims.append(indx.npts)
                 break
 
-        is_contiguous = index.contiguous
+        is_contiguous = indx.contiguous
         for jdx in range(idx + 1, naxis):
             axis = self.hdu.shape[jdx]
-            index = _IndexInfo(key[jdx], axis)
-            dims.append(index.npts)
-            if index.npts == axis and index.contiguous:
+            indx = _IndexInfo(key[jdx], axis)
+            dims.append(indx.npts)
+            if indx.npts == axis and indx.contiguous:
                 # The offset needs to multiply the length of all remaining axes
                 offset *= axis
             else:
@@ -1085,8 +1053,7 @@ class Section:
             if isinstance(key, slice):
                 ks = range(*key.indices(axis))
                 break
-
-            if np.iterable(key):
+            elif isiterable(key):
                 # Handle both integer and boolean arrays.
                 ks = np.arange(axis, dtype=int)[key]
                 break
@@ -1094,7 +1061,7 @@ class Section:
 
         data = [self[keys[:idx] + (k,) + keys[idx + 1 :]] for k in ks]
 
-        if any(isinstance(key, slice) or np.iterable(key) for key in keys[idx + 1 :]):
+        if any(isinstance(key, slice) or isiterable(key) for key in keys[idx + 1 :]):
             # data contains multidimensional arrays; combine them.
             return np.array(data)
         else:
@@ -1108,7 +1075,6 @@ class PrimaryHDU(_ImageBaseHDU):
     """
 
     _default_name = "PRIMARY"
-    _expected_header_primary_like = True
 
     def __init__(
         self,
@@ -1137,9 +1103,8 @@ class PrimaryHDU(_ImageBaseHDU):
 
         ignore_blank : bool, optional
             If `True`, the BLANK header keyword will be ignored if present.
-            Otherwise, integer data will be converted to float and pixels
-            originally equal to this value will be replaced with NaNs.
-            (default: False)
+            Otherwise, pixels equal to this value will be replaced with
+            NaNs. (default: False)
 
         uint : bool, optional
             Interpret signed integer data where ``BZERO`` is the
@@ -1180,7 +1145,7 @@ class PrimaryHDU(_ImageBaseHDU):
         # keyword to be True/False, have to check the value
         return (
             card.keyword == "SIMPLE"
-            and ("GROUPS" not in header or header["GROUPS"] is not True)
+            and ("GROUPS" not in header or header["GROUPS"] != True)  # noqa: E712
             and card.value
         )
 
@@ -1224,7 +1189,6 @@ class ImageHDU(_ImageBaseHDU, ExtensionHDU):
         name=None,
         do_not_scale_image_data=False,
         uint=True,
-        ignore_blank=False,
         scale_back=None,
         ver=None,
     ):
@@ -1247,12 +1211,6 @@ class ImageHDU(_ImageBaseHDU, ExtensionHDU):
         do_not_scale_image_data : bool, optional
             If `True`, image data is not scaled using BSCALE/BZERO values
             when read. (default: False)
-
-        ignore_blank : bool, optional
-            If `True`, the BLANK header keyword will be ignored if present.
-            Otherwise, integer data will be converted to float and pixels
-            originally equal to this value will be replaced with NaNs.
-            (default: False)
 
         uint : bool, optional
             Interpret signed integer data where ``BZERO`` is the
@@ -1285,7 +1243,6 @@ class ImageHDU(_ImageBaseHDU, ExtensionHDU):
             name=name,
             do_not_scale_image_data=do_not_scale_image_data,
             uint=uint,
-            ignore_blank=ignore_blank,
             scale_back=scale_back,
             ver=ver,
         )
@@ -1303,38 +1260,35 @@ class ImageHDU(_ImageBaseHDU, ExtensionHDU):
         ImageHDU verify method.
         """
         errs = super()._verify(option=option)
+        naxis = self._header.get("NAXIS", 0)
         # PCOUNT must == 0, GCOUNT must == 1; the former is verified in
         # ExtensionHDU._verify, however ExtensionHDU._verify allows PCOUNT
-        # to be >= 0, so we need to check it here.
-        # Only check for extension-style headers (not primary-style like
-        # CompImageHDU with SIMPLE).
-        if not self._expected_header_primary_like:
-            naxis = self._header.get("NAXIS", 0)
-            self.req_cards(
-                "PCOUNT", naxis + 3, lambda v: _is_int(v) and v == 0, 0, option, errs
-            )
+        # to be >= 0, so we need to check it here
+        self.req_cards(
+            "PCOUNT", naxis + 3, lambda v: (_is_int(v) and v == 0), 0, option, errs
+        )
         return errs
 
 
 class _IndexInfo:
-    def __init__(self, index, naxis):
-        if _is_int(index):
-            if index < 0:  # support negative indexing
-                index = index + naxis
-            if 0 <= index < naxis:
+    def __init__(self, indx, naxis):
+        if _is_int(indx):
+            if indx < 0:  # support negative indexing
+                indx = indx + naxis
+            if 0 <= indx < naxis:
                 self.npts = 1
-                self.offset = index
+                self.offset = indx
                 self.contiguous = True
             else:
-                raise IndexError(f"Index {index} out of range.")
-        elif isinstance(index, slice):
-            start, stop, step = index.indices(naxis)
+                raise IndexError(f"Index {indx} out of range.")
+        elif isinstance(indx, slice):
+            start, stop, step = indx.indices(naxis)
             self.npts = (stop - start) // step
             self.offset = start
             self.contiguous = step == 1
-        elif np.iterable(index):
-            self.npts = len(index)
+        elif isiterable(indx):
+            self.npts = len(indx)
             self.offset = 0
             self.contiguous = False
         else:
-            raise IndexError(f"Illegal index {index}")
+            raise IndexError(f"Illegal index {indx}")

@@ -6,16 +6,11 @@ part of a larger framework or standard.
 
 import pickle
 
-from astropy.utils.decorators import deprecated
-
 __all__ = ["fnpickle", "fnunpickle"]
 
 
-@deprecated(since="6.0", message="Use pickle from standard library, if you must")
 def fnunpickle(fileorname, number=0):
     """Unpickle pickled objects from a specified file and return the contents.
-
-    .. warning:: The ``pickle`` module is not secure. Only unpickle data you trust.
 
     Parameters
     ----------
@@ -37,7 +32,7 @@ def fnunpickle(fileorname, number=0):
     Returns
     -------
     contents : object or list
-        If ``number`` is 0, this is an individual object - the first one
+        If ``number`` is 0, this is a individual object - the first one
         unpickled from the file. Otherwise, it is a list of objects unpickled
         from the file.
 
@@ -71,7 +66,6 @@ def fnunpickle(fileorname, number=0):
     return res
 
 
-@deprecated(since="6.0", message="Use pickle from standard library, if you must")
 def fnpickle(object, fileorname, protocol=None, append=False):
     """Pickle an object to a specified file.
 

@@ -5,60 +5,55 @@ The SCEngine class uses the ``sortedcontainers`` package to implement an
 Index engine for Tables.
 """
 
-from __future__ import annotations
-
 from collections import OrderedDict
-from collections.abc import Hashable, Mapping, Sequence
-from numbers import Integral
+from itertools import starmap
 
 from astropy.utils.compat.optional_deps import HAS_SORTEDCONTAINERS
 
 if HAS_SORTEDCONTAINERS:
     from sortedcontainers import SortedList
 
-from .table import Column, Table
-
 
 class Node:
     __slots__ = ("key", "value")
 
-    def __init__(self, key: tuple[Hashable, ...], value: int) -> None:
+    def __init__(self, key, value):
         self.key = key
         self.value = value
 
-    def __lt__(self, other: Node | tuple[Hashable, ...]) -> bool:
+    def __lt__(self, other):
         if other.__class__ is Node:
             return (self.key, self.value) < (other.key, other.value)
         return self.key < other
 
-    def __le__(self, other: Node | tuple[Hashable, ...]) -> bool:
+    def __le__(self, other):
         if other.__class__ is Node:
             return (self.key, self.value) <= (other.key, other.value)
         return self.key <= other
 
-    def __eq__(self, other: object) -> bool:
+    def __eq__(self, other):
         if other.__class__ is Node:
             return (self.key, self.value) == (other.key, other.value)
         return self.key == other
 
-    def __ne__(self, other: object) -> bool:
+    def __ne__(self, other):
         if other.__class__ is Node:
             return (self.key, self.value) != (other.key, other.value)
         return self.key != other
 
-    def __gt__(self, other: Node | tuple[Hashable, ...]) -> bool:
+    def __gt__(self, other):
         if other.__class__ is Node:
             return (self.key, self.value) > (other.key, other.value)
         return self.key > other
 
-    def __ge__(self, other: Node | tuple[Hashable, ...]) -> bool:
+    def __ge__(self, other):
         if other.__class__ is Node:
             return (self.key, self.value) >= (other.key, other.value)
         return self.key >= other
 
     __hash__ = None
 
-    def __repr__(self) -> str:
+    def __repr__(self):
         return f"Node({self.key!r}, {self.value!r})"
 
 
@@ -78,30 +73,30 @@ class SCEngine:
         Defaults to False.
     """
 
-    def __init__(self, data: Table, row_index: Column, unique: bool = False) -> None:
+    def __init__(self, data, row_index, unique=False):
         if not HAS_SORTEDCONTAINERS:
             raise ImportError("sortedcontainers is needed for using SCEngine")
 
         node_keys = map(tuple, data)
-        self._nodes = SortedList(map(Node, node_keys, row_index))
+        self._nodes = SortedList(starmap(Node, zip(node_keys, row_index)))
         self._unique = unique
 
-    def add(self, key: tuple, row: int) -> None:
+    def add(self, key, value):
         """
         Add a key, value pair.
         """
-        if self.unique and (key in self._nodes):
+        if self._unique and (key in self._nodes):
             message = f"duplicate {key!r} in unique index"
             raise ValueError(message)
-        self._nodes.add(Node(key, row))
+        self._nodes.add(Node(key, value))
 
-    def find(self, key: tuple) -> Sequence[Integral]:
+    def find(self, key):
         """
         Find rows corresponding to the given key.
         """
         return [node.value for node in self._nodes.irange(key, key)]
 
-    def remove(self, key: tuple, data: int) -> bool:
+    def remove(self, key, data=None):
         """
         Remove data from the given key.
         """
@@ -117,7 +112,7 @@ class SCEngine:
             self._nodes.remove(item)
         return bool(items)
 
-    def shift_left(self, row: int) -> None:
+    def shift_left(self, row):
         """
         Decrement rows larger than the given row.
         """
@@ -125,7 +120,7 @@ class SCEngine:
             if node.value > row:
                 node.value -= 1
 
-    def shift_right(self, row: int) -> None:
+    def shift_right(self, row):
         """
         Increment rows greater than or equal to the given row.
         """
@@ -133,7 +128,7 @@ class SCEngine:
             if node.value >= row:
                 node.value += 1
 
-    def items(self) -> list[tuple[Hashable, list[Integral]]]:
+    def items(self):
         """
         Return a list of key, data tuples.
         """
@@ -143,37 +138,29 @@ class SCEngine:
                 result[node.key].append(node.value)
             else:
                 result[node.key] = [node.value]
-        return list(result.items())
+        return result.items()
 
-    def sort(self) -> None:
+    def sort(self):
         """
         Make row order align with key order.
         """
         for index, node in enumerate(self._nodes):
             node.value = index
 
-    def sorted_data(self) -> list[int]:
+    def sorted_data(self):
         """
         Return a list of rows in order sorted by key.
         """
         return [node.value for node in self._nodes]
 
-    def range(
-        self,
-        lower: tuple[Hashable, ...] | None,
-        upper: tuple[Hashable, ...] | None,
-        bounds: tuple[bool, bool],
-    ) -> list[int]:
+    def range(self, lower, upper, bounds=(True, True)):
         """
         Return row values in the given range.
-
-        A ``None`` value for ``lower`` or ``upper`` corresponds to no limit just like
-        slicing.
         """
         iterator = self._nodes.irange(lower, upper, bounds)
         return [node.value for node in iterator]
 
-    def replace_rows(self, row_map: Mapping[int, int]) -> None:
+    def replace_rows(self, row_map):
         """
         Replace rows with the values in row_map.
         """
@@ -183,17 +170,10 @@ class SCEngine:
         self._nodes.clear()
         self._nodes.update(nodes)
 
-    def __repr__(self) -> str:
+    def __repr__(self):
         if len(self._nodes) > 6:
             nodes = list(self._nodes[:3]) + ["..."] + list(self._nodes[-3:])
         else:
             nodes = self._nodes
         nodes_str = ", ".join(str(node) for node in nodes)
         return f"<{self.__class__.__name__} nodes={nodes_str}>"
-
-    @property
-    def unique(self) -> bool:
-        return self._unique
-
-    def __len__(self) -> int:
-        return len(self._nodes)

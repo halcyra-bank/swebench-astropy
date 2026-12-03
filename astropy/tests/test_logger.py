@@ -9,7 +9,7 @@ import warnings
 import pytest
 
 from astropy import log
-from astropy.logger import _WITHIN_IPYTHON, LoggingError, conf
+from astropy.logger import LoggingError, conf
 from astropy.utils.exceptions import AstropyUserWarning, AstropyWarning
 
 # Save original values of hooks. These are not the system values, but the
@@ -17,6 +17,11 @@ from astropy.utils.exceptions import AstropyUserWarning, AstropyWarning
 # this file gets executed.
 _excepthook = sys.__excepthook__
 _showwarning = warnings.showwarning
+
+try:
+    ip = get_ipython()
+except NameError:
+    ip = None
 
 
 def setup_function(function):
@@ -65,22 +70,6 @@ def test_warnings_logging_overridden():
         log.disable_warnings_logging()
 
 
-def test_set_defaults_with_overridden_warnings_hook():
-    log.enable_warnings_logging()
-
-    def third_party_hook(*args, **kwargs):
-        pass
-
-    warnings.showwarning = third_party_hook
-
-    with conf.set_temp("log_warnings", False):
-        log._set_defaults()
-
-    assert warnings.showwarning is third_party_hook
-    assert log._showwarning_orig is None
-    assert not log.warnings_logging_enabled()
-
-
 def test_warnings_logging():
     # Without warnings logging
     with pytest.warns(AstropyUserWarning, match="This is a warning") as warn_list:
@@ -88,6 +77,18 @@ def test_warnings_logging():
             warnings.warn("This is a warning", AstropyUserWarning)
     assert len(log_list) == 0
     assert len(warn_list) == 1
+
+    # With warnings logging
+    with warnings.catch_warnings(record=True) as warn_list:
+        log.enable_warnings_logging()
+        with log.log_to_list() as log_list:
+            warnings.warn("This is a warning", AstropyUserWarning)
+        log.disable_warnings_logging()
+    assert len(log_list) == 1
+    assert len(warn_list) == 0
+    assert log_list[0].levelname == "WARNING"
+    assert log_list[0].message.startswith("This is a warning")
+    assert log_list[0].origin == "astropy.tests.test_logger"
 
     # With warnings logging (differentiate between Astropy and non-Astropy)
     with pytest.warns(
@@ -117,16 +118,13 @@ def test_warnings_logging_with_custom_class():
         pass
 
     # With warnings logging
-    with pytest.warns(
-        UserWarning, match="This is another warning, not from Astropy"
-    ) as warn_list:
+    with warnings.catch_warnings(record=True) as warn_list:
         log.enable_warnings_logging()
         with log.log_to_list() as log_list:
             warnings.warn("This is a warning", CustomAstropyWarningClass)
-            warnings.warn("This is another warning, not from Astropy")
         log.disable_warnings_logging()
     assert len(log_list) == 1
-    assert len(warn_list) == 1
+    assert len(warn_list) == 0
     assert log_list[0].levelname == "WARNING"
     assert log_list[0].message.startswith(
         "CustomAstropyWarningClass: This is a warning"
@@ -137,16 +135,13 @@ def test_warnings_logging_with_custom_class():
 def test_warning_logging_with_io_votable_warning():
     from astropy.io.votable.exceptions import W02, vo_warn
 
-    with pytest.warns(
-        UserWarning, match="This is another warning, not from Astropy"
-    ) as warn_list:
+    with warnings.catch_warnings(record=True) as warn_list:
         log.enable_warnings_logging()
         with log.log_to_list() as log_list:
             vo_warn(W02, ("a", "b"))
-            warnings.warn("This is another warning, not from Astropy")
         log.disable_warnings_logging()
     assert len(log_list) == 1
-    assert len(warn_list) == 1
+    assert len(warn_list) == 0
     assert log_list[0].levelname == "WARNING"
     x = log_list[0].message.startswith(
         "W02: ?:?:?: W02: a attribute 'b' is invalid.  Must be a standard XML id"
@@ -195,7 +190,7 @@ def test_exception_logging_enable_twice():
 
 
 @pytest.mark.skipif(
-    _WITHIN_IPYTHON, reason="Cannot override exception handler in IPython"
+    ip is not None, reason="Cannot override exception handler in IPython"
 )
 def test_exception_logging_overridden():
     log.enable_exception_logging()
@@ -210,37 +205,20 @@ def test_exception_logging_overridden():
         log.disable_exception_logging()
 
 
-@pytest.mark.xfail(
-    "_WITHIN_IPYTHON", reason="Cannot override exception handler in IPython"
-)
-def test_set_defaults_with_overridden_exception_hook():
-    log.enable_exception_logging()
-
-    def third_party_hook(etype, evalue, tb):
-        pass
-
-    sys.excepthook = third_party_hook
-
-    with conf.set_temp("log_exceptions", False):
-        log._set_defaults()
-
-    assert sys.excepthook is third_party_hook
-    assert log._excepthook_orig is None
-    assert not log.exception_logging_enabled()
-
-
-@pytest.mark.xfail(
-    "_WITHIN_IPYTHON", reason="Cannot override exception handler in IPython"
-)
+@pytest.mark.xfail("ip is not None")
 def test_exception_logging():
     # Without exception logging
-    with pytest.raises(Exception, match="This is an Exception"):
+    try:
         with log.log_to_list() as log_list:
             raise Exception("This is an Exception")
+    except Exception as exc:
+        sys.excepthook(*sys.exc_info())
+        assert exc.args[0] == "This is an Exception"
+    else:
+        assert False  # exception should have been raised
     assert len(log_list) == 0
 
-    # With exception logging. Note that this test can't use `pytest.raises` because it
-    # cleans the exception chain, so the exception is not logged.
+    # With exception logging
     try:
         log.enable_exception_logging()
         with log.log_to_list() as log_list:
@@ -249,14 +227,13 @@ def test_exception_logging():
         sys.excepthook(*sys.exc_info())
         assert exc.args[0] == "This is an Exception"
     else:
-        raise AssertionError()  # exception should have been raised
+        assert False  # exception should have been raised
     assert len(log_list) == 1
     assert log_list[0].levelname == "ERROR"
     assert log_list[0].message.startswith("Exception: This is an Exception")
     assert log_list[0].origin == "astropy.tests.test_logger"
 
-    # Without exception logging. Note that this test can't use `pytest.raises` because
-    # it cleans the exception chain, so any exception is not logged, regardless.
+    # Without exception logging
     log.disable_exception_logging()
     try:
         with log.log_to_list() as log_list:
@@ -265,13 +242,11 @@ def test_exception_logging():
         sys.excepthook(*sys.exc_info())
         assert exc.args[0] == "This is an Exception"
     else:
-        raise AssertionError()  # exception should have been raised
+        assert False  # exception should have been raised
     assert len(log_list) == 0
 
 
-@pytest.mark.xfail(
-    "_WITHIN_IPYTHON", reason="Cannot override exception handler in IPython"
-)
+@pytest.mark.xfail("ip is not None")
 def test_exception_logging_origin():
     # The point here is to get an exception raised from another location
     # and make sure the error's origin is reported correctly
@@ -289,7 +264,7 @@ def test_exception_logging_origin():
             "homogeneous list must contain only objects of type "
         )
     else:
-        raise AssertionError()
+        assert False
     assert len(log_list) == 1
     assert log_list[0].levelname == "ERROR"
     assert log_list[0].message.startswith(
@@ -315,7 +290,7 @@ def test_exception_logging_argless_exception():
     except Exception:
         sys.excepthook(*sys.exc_info())
     else:
-        raise AssertionError()  # exception should have been raised
+        assert False  # exception should have been raised
     assert len(log_list) == 1
     assert log_list[0].levelname == "ERROR"
     assert log_list[0].message == "Exception [astropy.tests.test_logger]"

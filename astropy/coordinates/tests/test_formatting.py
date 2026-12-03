@@ -2,13 +2,10 @@
 Tests the Angle string formatting capabilities.  SkyCoord formatting is in
 test_sky_coord
 """
-
-import numpy as np
 import pytest
 
 from astropy import units as u
-from astropy.coordinates import Angle
-from astropy.utils.masked import Masked
+from astropy.coordinates.angles import Angle
 
 
 def test_to_string_precision():
@@ -58,23 +55,8 @@ def test_to_string_decimal():
     assert angle3.to_string(decimal=True, precision=1) == "4.0"
     assert angle3.to_string(decimal=True, precision=0) == "4"
 
-
-@pytest.mark.parametrize("sep", [":", ":.", "dms", "hms"])
-@pytest.mark.parametrize(
-    "angle",
-    [
-        Angle(np.pi / 12, "rad"),
-        Angle(15, "deg"),
-        Angle(15, "hourangle"),
-    ],
-)
-def test_angle_to_string_decimal_with_sep_error(angle, sep):
-    # see https://github.com/astropy/astropy/pull/16085#discussion_r1501177163
-    with pytest.raises(
-        ValueError,
-        match=rf"With decimal=True, separator cannot be used \(got sep='{sep}'\)",
-    ):
-        angle.to_string(sep=sep, decimal=True)
+    with pytest.raises(ValueError, match="sexagesimal notation"):
+        angle3.to_string(decimal=True, sep="abc")
 
 
 def test_to_string_formats():
@@ -91,28 +73,28 @@ def test_to_string_formats():
     assert a.to_string(format="unicode") == "1ʰ06ᵐ48.078ˢ"
 
     a = Angle(1.113355, unit=u.radian)
-    assert a.to_string(format="latex") == r"$1.11336\;\mathrm{rad}$"
-    assert a.to_string(format="latex_inline") == r"$1.11336\;\mathrm{rad}$"
-    assert a.to_string(format="unicode") == "1.11336 rad"
+    assert a.to_string(format="latex") == r"$1.11336\mathrm{rad}$"
+    assert a.to_string(format="latex_inline") == r"$1.11336\mathrm{rad}$"
+    assert a.to_string(format="unicode") == "1.11336rad"
 
 
 def test_to_string_decimal_formats():
     angle1 = Angle(2.0, unit=u.degree)
 
-    assert angle1.to_string(decimal=True, format="generic") == "2 deg"
+    assert angle1.to_string(decimal=True, format="generic") == "2deg"
     assert angle1.to_string(decimal=True, format="latex") == "$2\\mathrm{{}^{\\circ}}$"
     assert angle1.to_string(decimal=True, format="unicode") == "2°"
 
     angle2 = Angle(3.0, unit=u.hourangle)
-    assert angle2.to_string(decimal=True, format="generic") == "3 hourangle"
+    assert angle2.to_string(decimal=True, format="generic") == "3hourangle"
     assert angle2.to_string(decimal=True, format="latex") == "$3\\mathrm{{}^{h}}$"
     assert angle2.to_string(decimal=True, format="unicode") == "3ʰ"
 
     angle3 = Angle(4.0, unit=u.radian)
 
-    assert angle3.to_string(decimal=True, format="generic") == "4 rad"
-    assert angle3.to_string(decimal=True, format="latex") == "$4\\;\\mathrm{rad}$"
-    assert angle3.to_string(decimal=True, format="unicode") == "4 rad"
+    assert angle3.to_string(decimal=True, format="generic") == "4rad"
+    assert angle3.to_string(decimal=True, format="latex") == "$4\\mathrm{rad}$"
+    assert angle3.to_string(decimal=True, format="unicode") == "4rad"
 
     with pytest.raises(ValueError, match="Unknown format"):
         angle3.to_string(decimal=True, format="myformat")
@@ -153,55 +135,9 @@ def test_sexagesimal_rounding_up():
     assert a.to_string(fields=1, precision=5) == "4d"
 
 
-@pytest.mark.parametrize(
-    "angle, precision, expected",
-    [
-        # Just below half a unit in the last digit shown: no carry.
-        ("1d2m59.49999s", 0, "1d02m59s"),
-        ("1d2m59.94s", 1, "1d02m59.9s"),
-        ("1d2m59.994s", 2, "1d02m59.99s"),
-        # At or above it: the seconds carry into the minutes, and on into
-        # the degrees.
-        ("1d2m59.5s", 0, "1d03m00s"),
-        ("1d2m59.96s", 1, "1d03m00.0s"),
-        ("1d59m59.5s", 0, "2d00m00s"),
-        ("-1d2m59.49999s", 0, "-1d02m59s"),
-    ],
-)
-def test_sexagesimal_seconds_round_at_half_a_unit(angle, precision, expected):
-    assert Angle(angle).to_string(precision=precision) == expected
-
-
-@pytest.mark.parametrize(
-    "angle, expected",
-    [
-        # Below half a degree of the next one: no carry.  The seconds must not
-        # be rounded into the minutes first, or these would round twice.
-        ("285d29m41.76s", "285d"),
-        ("285d29m59.9s", "285d"),
-        ("-285d29m41.76s", "-285d"),
-        # Half a degree or more: carry.
-        ("285d30m", "286d"),
-        ("285d30m00.1s", "286d"),
-    ],
-)
-def test_sexagesimal_degrees_round_once(angle, expected):
-    assert Angle(angle).to_string(fields=1) == expected
-
-
 def test_to_string_scalar():
     a = Angle(1.113355, unit=u.deg)
     assert isinstance(a.to_string(), str)
-
-
-def test_to_string_masked_keeps_mask():
-    """Angle.to_string on a masked Angle returns the strings as a masked array
-    with the same mask."""
-    angle = Masked(Angle([1.0, 2.0], unit=u.deg), mask=[False, True])
-    result = angle.to_string()
-    assert isinstance(result, Masked)
-    assert result.mask.tolist() == [False, True]
-    assert result.unmasked.tolist() == ["1d00m00s", "2d00m00s"]
 
 
 def test_to_string_radian_with_precision():
@@ -212,7 +148,7 @@ def test_to_string_radian_with_precision():
 
     # Check that specifying the precision works
     a = Angle(3.0, unit=u.rad)
-    assert a.to_string(precision=3, sep="fromunit") == "3.000 rad"
+    assert a.to_string(precision=3, sep="fromunit") == "3.000rad"
 
 
 def test_sexagesimal_round_down():

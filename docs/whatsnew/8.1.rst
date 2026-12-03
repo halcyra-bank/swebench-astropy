@@ -1,4 +1,0 @@
-:orphan:
-
-`What's New in Astropy 8.1?
-<https://docs.astropy.org/en/v8.1.x/whatsnew/8.1.html>`__

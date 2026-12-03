@@ -1,47 +1,28 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
-from __future__ import annotations
-
 import itertools
 import sys
 import types
 import warnings
 import weakref
 from collections import OrderedDict, defaultdict
-from collections.abc import (
-    Callable,
-    Collection,
-    ItemsView,
-    Iterable,
-    Iterator,
-    Mapping,
-    Sequence,
-    ValuesView,
-)
-from contextlib import AbstractContextManager
+from collections.abc import Mapping
 from copy import deepcopy
-from pathlib import Path
-from types import TracebackType
-from typing import Any, Literal, Self, overload
 
 import numpy as np
-import numpy.typing as npt
 from numpy import ma
 
 from astropy import log
 from astropy.io.registry import UnifiedReadWriteMethod
 from astropy.units import Quantity, QuantityInfo
-from astropy.units.quantity import preserve_dtype_by_default
-from astropy.units.typing import UnitLike
-from astropy.utils import deprecated
+from astropy.utils import ShapedLikeNDArray, isiterable
 from astropy.utils.console import color_print
 from astropy.utils.data_info import BaseColumnInfo, DataInfo, MixinInfo
 from astropy.utils.decorators import format_doc
-from astropy.utils.exceptions import AstropyDeprecationWarning, AstropyUserWarning
+from astropy.utils.exceptions import AstropyUserWarning
 from astropy.utils.masked import Masked
 from astropy.utils.metadata import MetaAttribute, MetaData
 
 from . import conf, groups
-from ._typing import ColumnLike, DataLike, RowsLike, SortKind, TableLike
 from .column import (
     BaseColumn,
     Column,
@@ -52,7 +33,6 @@ from .column import (
     col_copy,
 )
 from .connect import TableRead, TableWrite
-from .groups import TableGroups
 from .index import (
     Index,
     SlicedIndex,
@@ -107,10 +87,7 @@ __doctest_skip__ = [
     "Table.convert_unicode_to_bytestring",
 ]
 
-__doctest_requires__ = {
-    ("Table.from_df", "Table.to_df"): ["pandas", "polars"],
-    ("Table.from_pandas", "Table.to_pandas"): ["pandas"],
-}
+__doctest_requires__ = {"*pandas": ["pandas>=1.1"]}
 
 _pprint_docs = """
     {__doc__}
@@ -199,8 +176,10 @@ class TableReplaceWarning(UserWarning):
     stacklevel=3 to show the user where the issue occurred in their code.
     """
 
+    pass
 
-def descr(col: ColumnLike) -> tuple[str, npt.DTypeLike, tuple[int, ...]]:
+
+def descr(col):
     """Array-interface compliant full description of a column.
 
     This returns a 3-tuple (name, type, shape) that can always be
@@ -211,7 +190,7 @@ def descr(col: ColumnLike) -> tuple[str, npt.DTypeLike, tuple[int, ...]]:
     return (col.info.name, col_dtype, col_shape)
 
 
-def has_info_class(obj, cls: type) -> bool:
+def has_info_class(obj, cls):
     """Check if the object's info is an instance of cls."""
     # We check info on the class of the instance, since on the instance
     # itself accessing 'info' has side effects in that it sets
@@ -219,7 +198,7 @@ def has_info_class(obj, cls: type) -> bool:
     return isinstance(getattr(obj.__class__, "info", None), cls)
 
 
-def _get_names_from_list_of_dict(rows: Iterable[Any] | None) -> list[str] | None:
+def _get_names_from_list_of_dict(rows):
     """Return list of column names if ``rows`` is a list of dict that
     defines table data.
 
@@ -228,9 +207,9 @@ def _get_names_from_list_of_dict(rows: Iterable[Any] | None) -> list[str] | None
     if rows is None:
         return None
 
-    names = {}
+    names = set()
     for row in rows:
-        if not isinstance(row, (Mapping, Row)):
+        if not isinstance(row, Mapping):
             return None
         names.update(row)
     return list(names)
@@ -257,10 +236,7 @@ class TableColumns(OrderedDict):
         Column objects as data structure that can init dict (see above)
     """
 
-    def __init__(
-        self,
-        cols: Mapping[str, ColumnLike] | Iterable[ColumnLike | tuple] = {},
-    ) -> None:
+    def __init__(self, cols={}):
         if isinstance(cols, (list, tuple)):
             # `cols` should be a list of two-tuples, but it is allowed to have
             # columns (BaseColumn or mixins) in the list.
@@ -273,16 +249,7 @@ class TableColumns(OrderedDict):
             cols = newcols
         super().__init__(cols)
 
-    @overload
-    def __getitem__(self, item: str) -> ColumnLike: ...
-    @overload
-    def __getitem__(self, item: int | np.integer | npt.NDArray) -> ColumnLike: ...
-    @overload
-    def __getitem__(self, item: tuple | slice) -> Self: ...
-
-    def __getitem__(
-        self, item: str | int | np.integer | npt.NDArray | tuple | slice
-    ) -> ColumnLike | Self:
+    def __getitem__(self, item):
         """Get items from a TableColumns object.
 
         ::
@@ -310,9 +277,7 @@ class TableColumns(OrderedDict):
                 f"Illegal key or index value for {type(self).__name__} object"
             )
 
-    def __setitem__(
-        self, item: str, value: ColumnLike, validated: bool = False
-    ) -> None:
+    def __setitem__(self, item, value, validated=False):
         """
         Set item in this dict instance, but do not allow directly replacing an
         existing column unless it is already validated (and thus is certain to
@@ -329,23 +294,16 @@ class TableColumns(OrderedDict):
             )
         super().__setitem__(item, value)
 
-    def __repr__(self) -> str:
+    def __repr__(self):
         names = (f"'{x}'" for x in self.keys())
         return f"<{self.__class__.__name__} names=({','.join(names)})>"
 
-    def _rename_column(self, name: str, new_name: str) -> None:
+    def _rename_column(self, name, new_name):
         if name == new_name:
             return
 
         if new_name in self:
             raise KeyError(f"Column {new_name} already exists")
-
-        if isinstance(new_name, str):
-            new_name = str(new_name)
-        else:
-            raise TypeError(
-                f"Expected a str value, got {new_name} with type {type(new_name).__name__}"
-            )
 
         # Rename column names in pprint include/exclude attributes as needed
         parent_table = self[name].info.parent_table
@@ -357,9 +315,9 @@ class TableColumns(OrderedDict):
         new_names = [mapper.get(name, name) for name in self]
         cols = list(self.values())
         self.clear()
-        super().update(zip(new_names, cols))
+        self.update(list(zip(new_names, cols)))
 
-    def __delitem__(self, name: str) -> None:
+    def __delitem__(self, name):
         # Remove column names from pprint include/exclude attributes as needed.
         # __delitem__ also gets called for pop() and popitem().
         parent_table = self[name].info.parent_table
@@ -369,7 +327,7 @@ class TableColumns(OrderedDict):
             parent_table.pprint_include_names._remove(name)
         return super().__delitem__(name)
 
-    def isinstance(self, cls: type | tuple[type, ...]) -> list[ColumnLike]:
+    def isinstance(self, cls):
         """
         Return a list of columns which are instances of the specified classes.
 
@@ -386,7 +344,7 @@ class TableColumns(OrderedDict):
         cols = [col for col in self.values() if isinstance(col, cls)]
         return cols
 
-    def not_isinstance(self, cls: type | tuple[type, ...]) -> list[ColumnLike]:
+    def not_isinstance(self, cls):
         """
         Return a list of columns which are not instances of the specified classes.
 
@@ -402,19 +360,6 @@ class TableColumns(OrderedDict):
         """
         cols = [col for col in self.values() if not isinstance(col, cls)]
         return cols
-
-    # When the deprecation period of setdefault() and update() is over then they
-    # need to be rewritten to raise an error, not removed.
-
-    @deprecated(
-        since="6.1", alternative="t.setdefault()", name="t.columns.setdefault()"
-    )
-    def setdefault(self, key: str, default: ColumnLike) -> ColumnLike:
-        return super().setdefault(key, default)
-
-    @deprecated(since="6.1", alternative="t.update()", name="t.columns.update()")
-    def update(self, *args: Any, **kwargs) -> None:
-        return super().update(*args, **kwargs)
 
 
 class TableAttribute(MetaAttribute):
@@ -446,7 +391,7 @@ class TableAttribute(MetaAttribute):
       >>> t.identifier
       10
       >>> t.meta
-      {'__attributes__': {'identifier': 10}}
+      OrderedDict([('__attributes__', {'identifier': 10})])
     """
 
 
@@ -460,7 +405,7 @@ class PprintIncludeExclude(TableAttribute):
     attributes.
     """
 
-    def __get__(self, instance: Table | None, owner_cls: type[Table]) -> Self:
+    def __get__(self, instance, owner_cls):
         """Get the attribute.
 
         This normally returns an instance of this class which is stored on the
@@ -483,7 +428,7 @@ class PprintIncludeExclude(TableAttribute):
         value._instance_ref = weakref.ref(instance)
         return value
 
-    def __set__(self, instance: Table, names: str | Iterable[str] | None) -> None:
+    def __set__(self, instance, names):
         """Set value of ``instance`` attribute to ``names``.
 
         Parameters
@@ -503,7 +448,7 @@ class PprintIncludeExclude(TableAttribute):
             # This stores names into instance.meta['__attributes__'] as tuple
             return super().__set__(instance, tuple(names))
 
-    def __call__(self) -> tuple[str, ...] | None:
+    def __call__(self):
         """Get the value of the attribute.
 
         Returns
@@ -515,16 +460,14 @@ class PprintIncludeExclude(TableAttribute):
         instance = self._instance_ref()
         return super().__get__(instance, instance.__class__)
 
-    def __repr__(self) -> str:
+    def __repr__(self):
         if hasattr(self, "_instance_ref"):
             out = f"<{self.__class__.__name__} name={self.name} value={self()}>"
         else:
             out = super().__repr__()
         return out
 
-    def _add_remove_setup(
-        self, names: str | Iterable[str]
-    ) -> tuple[Table, list[str], list[str]]:
+    def _add_remove_setup(self, names):
         """Common setup for add and remove.
 
         - Coerce attribute value to a list
@@ -538,7 +481,7 @@ class PprintIncludeExclude(TableAttribute):
         value = [] if value is None else list(value)
         return instance, names, value
 
-    def add(self, names: str | Iterable[str]) -> None:
+    def add(self, names):
         """Add ``names`` to the include/exclude attribute.
 
         Parameters
@@ -550,7 +493,7 @@ class PprintIncludeExclude(TableAttribute):
         value.extend(name for name in names if name not in value)
         super().__set__(instance, tuple(value))
 
-    def remove(self, names: str | Iterable[str]) -> None:
+    def remove(self, names):
         """Remove ``names`` from the include/exclude attribute.
 
         Parameters
@@ -560,7 +503,7 @@ class PprintIncludeExclude(TableAttribute):
         """
         self._remove(names, raise_exc=True)
 
-    def _remove(self, names: str | Iterable[str], raise_exc: bool = False) -> None:
+    def _remove(self, names, raise_exc=False):
         """Remove ``names`` with optional checking if they exist."""
         instance, names, value = self._add_remove_setup(names)
 
@@ -579,7 +522,7 @@ class PprintIncludeExclude(TableAttribute):
         value = None if value == [] else tuple(value)
         self.__set__(instance, value)
 
-    def _rename(self, name: str, new_name: str) -> None:
+    def _rename(self, name, new_name):
         """Rename ``name`` to ``new_name`` if ``name`` is in the list."""
         names = self() or ()
         if name in names:
@@ -587,7 +530,7 @@ class PprintIncludeExclude(TableAttribute):
             new_names[new_names.index(name)] = new_name
             self.set(new_names)
 
-    def set(self, names: str | Iterable[str] | None) -> AbstractContextManager[None]:
+    def set(self, names):
         """Set value of include/exclude attribute to ``names``.
 
         Parameters
@@ -597,24 +540,19 @@ class PprintIncludeExclude(TableAttribute):
         """
 
         class _Context:
-            def __init__(self, descriptor_self: PprintIncludeExclude) -> None:
+            def __init__(self, descriptor_self):
                 self.descriptor_self = descriptor_self
                 self.names_orig = descriptor_self()
 
-            def __enter__(self) -> None:
+            def __enter__(self):
                 pass
 
-            def __exit__(
-                self,
-                type: type[BaseException] | None,
-                value: BaseException | None,
-                tb: TracebackType | None,
-            ) -> None:
+            def __exit__(self, type, value, tb):
                 descriptor_self = self.descriptor_self
                 instance = descriptor_self._instance_ref()
                 descriptor_self.__set__(instance, self.names_orig)
 
-            def __repr__(self) -> str:
+            def __repr__(self):
                 return repr(self.descriptor_self)
 
         ctx = _Context(descriptor_self=self)
@@ -654,7 +592,8 @@ class Table:
     meta : dict, optional
         Metadata associated with the table.
     copy : bool, optional
-        Copy the input column data and make a deep copy of the input meta.
+        Copy the input data. If the input is a Table the ``meta`` is always
+        copied regardless of the ``copy`` parameter.
         Default is True.
     rows : numpy ndarray, list of list, optional
         Row-oriented data for table instead of ``data`` argument.
@@ -668,7 +607,7 @@ class Table:
         Additional keyword args when converting table-like object.
     """
 
-    meta = MetaData(copy=False, default_factory=dict)
+    meta = MetaData(copy=False)
 
     # Define class attributes for core container objects to allow for subclass
     # customization.
@@ -685,9 +624,7 @@ class Table:
     pprint_exclude_names = PprintIncludeExclude()
     pprint_include_names = PprintIncludeExclude()
 
-    def as_array(
-        self, keep_byteorder: bool = False, names: Iterable[str] | None = None
-    ) -> npt.NDArray | ma.MaskedArray:
+    def as_array(self, keep_byteorder=False, names=None):
         """
         Return a new copy of the table in the form of a structured np.ndarray or
         np.ma.MaskedArray object (as appropriate).
@@ -741,38 +678,29 @@ class Table:
             if masked and has_info_class(col, MixinInfo) and hasattr(col, "mask"):
                 data[col.info.name].mask = col.mask
 
-            # Propagate the fill_value from the table column to the output array.
-            # If this is not done, then the output array will use numpy.ma's default
-            # fill values (999999 for ints, 1E20 for floats, "N/A" for strings)
-            if masked and hasattr(col, "fill_value"):
-                data[col.info.name].fill_value = col.fill_value
-
         return data
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
-        data: TableLike | None = None,
-        masked: bool | None = False,
-        names: Iterable[str | None] | None = None,
-        dtype: npt.DTypeLike | Iterable[npt.DTypeLike] | None = None,
-        meta: Mapping[Any, Any] | None = None,
-        copy: bool = True,
-        rows: RowsLike | None = None,
-        copy_indices: bool = True,
-        units: Mapping[str, UnitLike] | Collection[UnitLike | None] | None = None,
-        descriptions: Mapping[str, str] | Collection[str | None] | None = None,
+        data=None,
+        masked=False,
+        names=None,
+        dtype=None,
+        meta=None,
+        copy=True,
+        rows=None,
+        copy_indices=True,
+        units=None,
+        descriptions=None,
         **kwargs,
-    ) -> None:
+    ):
         # Set up a placeholder empty table
         self._set_masked(masked)
-        # Ordered dict of table columns keyed by column name.
-        self.columns: TableColumns = self.TableColumns()
-        # Object doing all the repr / pprint formatting for this table.
-        self.formatter: TableFormatter = self.TableFormatter()
-        self._copy_indices: bool = True  # copy indices from this Table by default
-        self._init_indices: bool = copy_indices  # whether to copy indices in init
-        # Column name(s) of the primary index, None if the table has no index.
-        self.primary_key: tuple[str, ...] | None = None
+        self.columns = self.TableColumns()
+        self.formatter = self.TableFormatter()
+        self._copy_indices = True  # copy indices from this Table by default
+        self._init_indices = copy_indices  # whether to copy indices in init
+        self.primary_key = None
 
         # Must copy if dtype are changing
         if not copy and dtype is not None:
@@ -796,9 +724,7 @@ class Table:
             names_from_list_of_dict = _get_names_from_list_of_dict(rows)
             if names_from_list_of_dict:
                 data = rows
-            elif isinstance(rows, self.Row) or (
-                isinstance(rows, np.ndarray) and rows.dtype.names
-            ):
+            elif isinstance(rows, self.Row):
                 data = rows
             else:
                 data = list(zip(*rows))
@@ -827,22 +753,13 @@ class Table:
             # self.__class__ and respects the `copy` arg.  The returned
             # Table object should NOT then be copied.
             data = data.__astropy_table__(self.__class__, copy, **kwargs)
-            copy = None
+            copy = False
         elif kwargs:
             raise TypeError(
-                f"__init__() got unexpected keyword argument {next(iter(kwargs.keys()))!r}"
+                f"__init__() got unexpected keyword argument {list(kwargs.keys())[0]!r}"
             )
 
-        # Treat any empty numpy array as None, except for structured arrays since they
-        # provide column names and dtypes.
-        #
-        # Init with rows=[] or data=[] (or tuples) is allowed and taken to mean no data.
-        # This allows supplying names and dtype if desired. `data=[]` is ambiguous,
-        # because it could mean no columns, or it could mean no rows for list of dict.
-        # For compatibility with the latter, interpret data=[] as data=None.
-        if (
-            isinstance(data, np.ndarray) and data.size == 0 and not data.dtype.names
-        ) or (isinstance(data, (list, tuple)) and len(data) == 0):
+        if isinstance(data, np.ndarray) and data.shape == (0,) and not data.dtype.names:
             data = None
 
         if isinstance(data, self.Row):
@@ -970,9 +887,7 @@ class Table:
         self._set_column_attribute("unit", units)
         self._set_column_attribute("description", descriptions)
 
-    def _set_column_attribute(
-        self, attr: str, values: Mapping[str, Any] | Collection[Any] | Row | None
-    ) -> None:
+    def _set_column_attribute(self, attr, values):
         """Set ``attr`` for columns to ``values``, which can be either a dict (keyed by column
         name) or a dict of name: value pairs.  This is used for handling the ``units`` and
         ``descriptions`` kwargs to ``__init__``.
@@ -994,14 +909,16 @@ class Table:
 
         for name, value in values.items():
             if name not in self.columns:
-                continue
+                raise ValueError(
+                    f"invalid column name {name} for setting {attr} attribute"
+                )
 
             # Special case: ignore unit if it is an empty or blank string
             if attr == "unit" and isinstance(value, str):
                 if value.strip() == "":
                     value = None
 
-            if value is not None and value is not np.ma.masked:
+            if value not in (np.ma.masked, None):
                 col = self[name]
                 if attr == "unit" and isinstance(col, Quantity):
                     # Update the Quantity unit in-place
@@ -1009,21 +926,19 @@ class Table:
                 else:
                     setattr(col.info, attr, value)
 
-    def __getstate__(self) -> tuple[OrderedDict[str, ColumnLike], Mapping[Any, Any]]:
+    def __getstate__(self):
         columns = OrderedDict(
             (key, col if isinstance(col, BaseColumn) else col_copy(col))
             for key, col in self.columns.items()
         )
         return (columns, self.meta)
 
-    def __setstate__(
-        self, state: tuple[Mapping[str, ColumnLike], Mapping[Any, Any]]
-    ) -> None:
+    def __setstate__(self, state):
         columns, meta = state
         self.__init__(columns, meta=meta)
 
     @property
-    def mask(self) -> Table | None:
+    def mask(self):
         # Dynamic view of available masks
         if self.masked or self.has_masked_columns or self.has_masked_values:
             mask_table = Table(
@@ -1045,18 +960,18 @@ class Table:
         return mask_table
 
     @mask.setter
-    def mask(self, val) -> None:
+    def mask(self, val):
         self.mask[:] = val
 
     @property
-    def _mask(self) -> npt.NDArray:
+    def _mask(self):
         """This is needed so that comparison of a masked Table and a
         MaskedArray works.  The requirement comes from numpy.ma.core
         so don't remove this property.
         """
         return self.as_array().mask
 
-    def filled(self, fill_value=None) -> Self:
+    def filled(self, fill_value=None):
         """Return copy of self, with masked values filled.
 
         If input ``fill_value`` supplied then that value is used for all
@@ -1065,7 +980,7 @@ class Table:
 
         Parameters
         ----------
-        fill_value : object
+        fill_value : str
             If supplied, this ``fill_value`` is used for all masked entries
             in the entire table.
 
@@ -1087,7 +1002,7 @@ class Table:
             return self.copy()
 
     @property
-    def indices(self) -> TableIndices:
+    def indices(self):
         """
         Return the indices associated with columns of the table
         as a TableIndices object.
@@ -1100,7 +1015,7 @@ class Table:
         return TableIndices(lst)
 
     @property
-    def loc(self) -> TableLoc:
+    def loc(self):
         """
         Return a TableLoc object that can be used for retrieving
         rows by index in a given data range. Note that both loc
@@ -1109,7 +1024,7 @@ class Table:
         return TableLoc(self)
 
     @property
-    def loc_indices(self) -> TableLocIndices:
+    def loc_indices(self):
         """
         Return a TableLocIndices object that can be used for retrieving
         the row indices corresponding to given table index key value or values.
@@ -1117,19 +1032,14 @@ class Table:
         return TableLocIndices(self)
 
     @property
-    def iloc(self) -> TableILoc:
+    def iloc(self):
         """
         Return a TableILoc object that can be used for retrieving
         indexed rows in the order they appear in the index.
         """
         return TableILoc(self)
 
-    def add_index(
-        self,
-        colnames: str | Sequence[str],
-        engine: type | None = None,
-        unique: bool = False,
-    ) -> None:
+    def add_index(self, colnames, engine=None, unique=False):
         """
         Insert a new index among one or more columns.
         If there are no indices, make this index the
@@ -1137,39 +1047,26 @@ class Table:
 
         Parameters
         ----------
-        colnames : str or tuple[str, ...] or list[str]
-            Single column name or tuple or list of column names to index.
+        colnames : str or list
+            List of column names (or a single column name) to index
         engine : type or None
             Indexing engine class to use, either `~astropy.table.SortedArray`,
             `~astropy.table.BST`, or `~astropy.table.SCEngine`. If the supplied
             argument is None (by default), use `~astropy.table.SortedArray`.
-        unique : bool (default: False)
-            If set to True, an exception will be raised if duplicate rows exist.
-
-        Raises
-        ------
-        ValueError
-            If any selected column does not support indexing, or has more than
-            one dimension.
-        ValueError
-            If unique=True and duplicate rows are found.
-
+        unique : bool
+            Whether the values of the index must be unique. Default is False.
         """
-        # Ensure colnames (and later self.primary_key) is a tuple from here forward
-        colnames = (colnames,) if isinstance(colnames, str) else tuple(colnames)
-        columns = self.columns[colnames].values()
+        if isinstance(colnames, str):
+            colnames = (colnames,)
+        columns = self.columns[tuple(colnames)].values()
 
         # make sure all columns support indexing
         for col in columns:
             if not getattr(col.info, "_supports_indexing", False):
                 raise ValueError(
-                    f'Cannot create an index on column "{col.info.name}", '
-                    f'of type "{type(col)}"'
-                )
-            if col.ndim > 1:
-                raise ValueError(
-                    f"Multi-dimensional column {col.info.name!r} "
-                    "cannot be used as an index."
+                    'Cannot create an index on column "{}", of type "{}"'.format(
+                        col.info.name, type(col)
+                    )
                 )
 
         is_primary = not self.indices
@@ -1180,7 +1077,7 @@ class Table:
         for col in columns:
             col.info.indices.append(sliced_index)
 
-    def remove_indices(self, colname: str) -> None:
+    def remove_indices(self, colname):
         """
         Remove all indices involving the given column.
         If the primary index is removed, the new primary
@@ -1202,9 +1099,7 @@ class Table:
                 for c in index.columns:
                     c.info.indices.remove(index)
 
-    def index_mode(
-        self, mode: Literal["freeze", "copy_on_getitem", "discard_on_copy"]
-    ) -> _IndexModeContext:
+    def index_mode(self, mode):
         """
         Return a context manager for an indexing mode.
 
@@ -1225,9 +1120,7 @@ class Table:
         """
         return _IndexModeContext(self, mode)
 
-    def __array__(
-        self, dtype: npt.DTypeLike | None = None, copy: bool | None = None
-    ) -> npt.NDArray:
+    def __array__(self, dtype=None):
         """Support converting Table to np.array via np.array(table).
 
         Coercion to a different dtype via np.array(table, dtype) is not
@@ -1237,7 +1130,7 @@ class Table:
             if np.dtype(dtype) != object:
                 raise ValueError("Datatype coercion is not allowed")
 
-            out = np.array(None, dtype=object, copy=copy)
+            out = np.array(None, dtype=object)
             out[()] = self
             return out
 
@@ -1252,17 +1145,12 @@ class Table:
         out = self.as_array()
         return out.data if isinstance(out, np.ma.MaskedArray) else out
 
-    def _check_names_dtype(
-        self,
-        names: Sequence[str | None],
-        dtype: Sequence[npt.DTypeLike],
-        n_cols: int,
-    ) -> None:
+    def _check_names_dtype(self, names, dtype, n_cols):
         """Make sure that names and dtype are both iterable and have
         the same length as data.
         """
         for inp_list, inp_str in ((dtype, "dtype"), (names, "names")):
-            if not np.iterable(inp_list):
+            if not isiterable(inp_list):
                 raise ValueError(f"{inp_str} must be a list or None")
 
         if len(names) != n_cols or len(dtype) != n_cols:
@@ -1270,21 +1158,24 @@ class Table:
                 'Arguments "names" and "dtype" must match number of columns'
             )
 
-    def _init_from_list_of_dicts(
-        self,
-        data: Sequence[Mapping | Row],
-        names: Sequence[str | None],
-        dtype: Sequence[npt.DTypeLike],
-        n_cols: int,
-        copy: bool | None,
-    ) -> None:
+    def _init_from_list_of_dicts(self, data, names, dtype, n_cols, copy):
         """Initialize table from a list of dictionaries representing rows."""
         # Define placeholder for missing values as a unique object that cannot
         # every occur in user data.
         MISSING = object()
 
         # Gather column names that exist in the input `data`.
-        names_from_data = _get_names_from_list_of_dict(data)
+        names_from_data = set()
+        for row in data:
+            names_from_data.update(row)
+
+        if set(data[0].keys()) == names_from_data:
+            names_from_data = list(data[0].keys())
+        else:
+            names_from_data = sorted(names_from_data)
+
+        # Note: if set(data[0].keys()) != names_from_data, this will give an
+        # exception later, so NO need to catch here.
 
         # Convert list of dict into dict of list (cols), keep track of missing
         # indexes and put in MISSING placeholders in the `cols` lists.
@@ -1320,23 +1211,16 @@ class Table:
             for name, indexes in missing_indexes.items():
                 col = self[name]
                 # Ensure that any Column subclasses with MISSING values can support
-                # setting masked values.
+                # setting masked values. As of astropy 4.0 the test condition below is
+                # always True since _init_from_dict cannot result in mixin columns.
                 if isinstance(col, Column) and not isinstance(col, MaskedColumn):
                     self[name] = self.MaskedColumn(col, copy=False)
-                elif isinstance(col, Quantity) and not isinstance(col, Masked):
-                    self[name] = Masked(col)
 
                 # Finally do the masking in a mixin-safe way.
                 self[name][indexes] = np.ma.masked
+        return
 
-    def _init_from_list(
-        self,
-        data: Sequence[DataLike],
-        names: Sequence[str | None],
-        dtype: Sequence[npt.DTypeLike],
-        n_cols: int,
-        copy: bool | None,
-    ) -> None:
+    def _init_from_list(self, data, names, dtype, n_cols, copy):
         """Initialize table from a list of column data.  A column can be a
         Column object, np.ndarray, mixin, or any other iterable object.
         """
@@ -1348,21 +1232,16 @@ class Table:
         cols = []
         default_names = _auto_names(n_cols)
 
-        for col, name, default_name, dt in zip(data, names, default_names, dtype):
-            col = self._convert_data_to_col(col, copy, default_name, dt, name)
+        for col, name, default_name, dtype in zip(data, names, default_names, dtype):
+            col = self._convert_data_to_col(col, copy, default_name, dtype, name)
 
             cols.append(col)
 
         self._init_from_cols(cols)
 
     def _convert_data_to_col(
-        self,
-        data: DataLike,
-        copy: bool | None = True,
-        default_name: str | None = None,
-        dtype: npt.DTypeLike | None = None,
-        name: str | None = None,
-    ) -> ColumnLike:
+        self, data, copy=True, default_name=None, dtype=None, name=None
+    ):
         """
         Convert any allowed sequence data ``col`` to a column object that can be used
         directly in the self.columns dict.  This could be a Column, MaskedColumn,
@@ -1493,7 +1372,7 @@ class Table:
             # scalar then it gets returned unchanged so the original object gets
             # passed to `Column` later.
             data = _convert_sequence_data_to_array(data, dtype)
-            copy = None  # Already made a copy above
+            copy = False  # Already made a copy above
             col_cls = (
                 masked_col_cls
                 if isinstance(data, np.ma.MaskedArray)
@@ -1519,14 +1398,7 @@ class Table:
 
         return col
 
-    def _init_from_ndarray(
-        self,
-        data: npt.NDArray,
-        names: Sequence[str | None],
-        dtype: Sequence[npt.DTypeLike],
-        n_cols: int,
-        copy: bool | None,
-    ) -> None:
+    def _init_from_ndarray(self, data, names, dtype, n_cols, copy):
         """Initialize table from an ndarray structured array."""
         data_names = data.dtype.names or _auto_names(n_cols)
         struct = data.dtype.names is not None
@@ -1540,19 +1412,12 @@ class Table:
 
         self._init_from_list(cols, names, dtype, n_cols, copy)
 
-    def _init_from_dict(
-        self,
-        data: Mapping[str, DataLike],
-        names: Sequence[str],
-        dtype: Sequence[npt.DTypeLike],
-        n_cols: int,
-        copy: bool | None,
-    ) -> None:
+    def _init_from_dict(self, data, names, dtype, n_cols, copy):
         """Initialize table from a dictionary of columns."""
         data_list = [data[name] for name in names]
         self._init_from_list(data_list, names, dtype, n_cols, copy)
 
-    def _get_col_cls_for_table(self, col: ColumnLike) -> type:
+    def _get_col_cls_for_table(self, col):
         """Get the correct column class to use for upgrading any Column-like object.
 
         For a masked table, ensure any Column-like object is a subclass
@@ -1567,8 +1432,6 @@ class Table:
         if self.masked:
             if isinstance(col, Column) and not isinstance(col, self.MaskedColumn):
                 col_cls = self.MaskedColumn
-            elif isinstance(col, Quantity) and not isinstance(col, Masked):
-                col_cls = Masked(col_cls)
         else:
             if isinstance(col, MaskedColumn):
                 if not isinstance(col, self.MaskedColumn):
@@ -1578,7 +1441,7 @@ class Table:
 
         return col_cls
 
-    def _convert_col_for_table(self, col: ColumnLike) -> ColumnLike:
+    def _convert_col_for_table(self, col):
         """
         Make sure that all Column objects have correct base class for this type of
         Table.  For a base Table this most commonly means setting to
@@ -1588,11 +1451,11 @@ class Table:
         if isinstance(col, Column) and not isinstance(col, self.ColumnClass):
             col_cls = self._get_col_cls_for_table(col)
             if col_cls is not col.__class__:
-                col = col_cls(col, copy=None)
+                col = col_cls(col, copy=False)
 
         return col
 
-    def _init_from_cols(self, cols: Sequence[ColumnLike]) -> None:
+    def _init_from_cols(self, cols):
         """Initialize table from a list of Column or mixin objects."""
         lengths = {len(col) for col in cols}
         if len(lengths) > 1:
@@ -1617,14 +1480,7 @@ class Table:
                 else:
                     index_dict[names] = index
 
-        # Columns that were copied from an indexed table carry their indices
-        # along (e.g. ``t[["a", "b"]]`` or ``Table([t["a"]])``), but nothing has
-        # set the primary key yet.  Follow ``add_index()`` and make the first
-        # index the primary one so that ``loc``, ``iloc`` etc. work.
-        if self.primary_key is None and index_dict:
-            self.primary_key = next(iter(index_dict))
-
-    def _new_from_slice(self, slice_: slice | npt.NDArray | list | tuple) -> Self:
+    def _new_from_slice(self, slice_):
         """Create a new table as a referenced slice from self."""
         table = self.__class__(masked=self.masked)
         if self.meta:
@@ -1632,7 +1488,6 @@ class Table:
         table.primary_key = self.primary_key
 
         newcols = []
-        new_indices = {}
         for col in self.columns.values():
             newcol = col[slice_]
 
@@ -1645,16 +1500,6 @@ class Table:
                 # Why isn't that just sent as an arg to the function?
                 col.info._copy_indices = self._copy_indices
                 newcol = col.info.slice_indices(newcol, slice_, len(col))
-
-                # The line above (unfortunately) makes a new *independent* index in each
-                # column for a multi-column index. This causes confusion later in
-                # Table.indices since that property checks for object uniqueness of each
-                # index. The root cause of making new independent indices should be
-                # fixed but this is not so easy. Since this is a less-common case, for
-                # now we do a post-facto fix of simply forcing indices to be one object,
-                # namely the first instance encountered in processing, keyed by id.
-                for ii, index in enumerate(newcol.info.indices):
-                    newcol.info.indices[ii] = new_indices.setdefault(index.id, index)
 
                 # Don't understand why this is forcing a value on the original column.
                 # Normally col.info does not even have a _copy_indices attribute.  Tests
@@ -1670,12 +1515,7 @@ class Table:
         return table
 
     @staticmethod
-    def _make_table_from_cols(
-        table: Table,
-        cols: Sequence[ColumnLike],
-        verify: bool = True,
-        names: Collection[str] | None = None,
-    ) -> None:
+    def _make_table_from_cols(table, cols, verify=True, names=None):
         """
         Make ``table`` in-place so that it represents the given list of ``cols``.
         """
@@ -1699,7 +1539,7 @@ class Table:
         for col in cols:
             table._set_col_parent_table_and_mask(col)
 
-    def _set_col_parent_table_and_mask(self, col: ColumnLike) -> None:
+    def _set_col_parent_table_and_mask(self, col):
         """
         Set ``col.parent_table = self`` and force ``col`` to have ``mask``
         attribute if the table is masked and ``col.mask`` does not exist.
@@ -1713,7 +1553,7 @@ class Table:
         if self.masked and not hasattr(col, "mask"):
             col.mask = FalseArray(col.shape)
 
-    def itercols(self) -> Iterator[ColumnLike]:
+    def itercols(self):
         """
         Iterate over the columns of this table.
 
@@ -1737,16 +1577,16 @@ class Table:
         for colname in self.columns:
             yield self[colname]
 
-    def _base_repr_(  # ruff: ignore[PLR0917]
+    def _base_repr_(
         self,
-        html: bool = False,
-        descr_vals: list[str] | None = None,
-        max_width: int | None = None,
-        tableid: str | None = None,
-        show_dtype: bool = True,
-        max_lines: int | None = None,
-        tableclass: str | list[str] | None = None,
-    ) -> str:
+        html=False,
+        descr_vals=None,
+        max_width=None,
+        tableid=None,
+        show_dtype=True,
+        max_lines=None,
+        tableclass=None,
+    ):
         if descr_vals is None:
             descr_vals = [self.__class__.__name__]
             if self.masked:
@@ -1780,7 +1620,7 @@ class Table:
 
         return out
 
-    def _repr_html_(self) -> str:
+    def _repr_html_(self):
         out = self._base_repr_(
             html=True, max_width=-1, tableclass=conf.default_notebook_table_class
         )
@@ -1789,17 +1629,17 @@ class Table:
         out = f"<div>{out}</div>"
         return out
 
-    def __repr__(self) -> str:
+    def __repr__(self):
         return self._base_repr_(html=False, max_width=None)
 
-    def __str__(self) -> str:
-        return "\n".join(self.pformat(max_lines=None, max_width=None))
+    def __str__(self):
+        return "\n".join(self.pformat())
 
-    def __bytes__(self) -> bytes:
+    def __bytes__(self):
         return str(self).encode("utf-8")
 
     @property
-    def has_mixin_columns(self) -> bool:
+    def has_mixin_columns(self):
         """
         True if table has any mixin columns (defined as columns that are not Column
         subclasses).
@@ -1807,7 +1647,7 @@ class Table:
         return any(has_info_class(col, MixinInfo) for col in self.columns.values())
 
     @property
-    def has_masked_columns(self) -> bool:
+    def has_masked_columns(self):
         """True if table has any ``MaskedColumn`` columns.
 
         This does not check for mixin columns that may have masked values, use the
@@ -1817,18 +1657,15 @@ class Table:
         return any(isinstance(col, MaskedColumn) for col in self.itercols())
 
     @property
-    def has_masked_values(self) -> bool:
+    def has_masked_values(self):
         """True if column in the table has values which are masked.
 
         This may be relatively slow for large tables as it requires checking the mask
         values of each column.
         """
-        return any(
-            hasattr(col, "mask") and np.any(col.mask != np.zeros((), col.mask.dtype))
-            for col in self.itercols()
-        )
+        return any(hasattr(col, "mask") and np.any(col.mask) for col in self.itercols())
 
-    def _is_mixin_for_table(self, col: ColumnLike) -> bool:
+    def _is_mixin_for_table(self, col):
         """
         Determine if ``col`` should be added to the table directly as
         a mixin column.
@@ -1841,15 +1678,15 @@ class Table:
         return has_info_class(col, MixinInfo) and not has_info_class(col, QuantityInfo)
 
     @format_doc(_pprint_docs)
-    def pprint(  # ruff: ignore[PLR0917]
+    def pprint(
         self,
-        max_lines: int | None = None,
-        max_width: int | None = None,
-        show_name: bool = True,
-        show_unit: bool | None = None,
-        show_dtype: bool = False,
-        align: str | list[str | None] | tuple[str | None, ...] | None = None,
-    ) -> None:
+        max_lines=None,
+        max_width=None,
+        show_name=True,
+        show_unit=None,
+        show_dtype=False,
+        align=None,
+    ):
         """Print a formatted string representation of the table.
 
         If no value of ``max_lines`` is supplied then the height of the
@@ -1884,15 +1721,15 @@ class Table:
                 print(line)
 
     @format_doc(_pprint_docs)
-    def pprint_all(  # ruff: ignore[PLR0917]
+    def pprint_all(
         self,
-        max_lines: int | None = -1,
-        max_width: int | None = -1,
-        show_name: bool = True,
-        show_unit: bool | None = None,
-        show_dtype: bool = False,
-        align: str | list[str | None] | tuple[str | None, ...] | None = None,
-    ) -> None:
+        max_lines=-1,
+        max_width=-1,
+        show_name=True,
+        show_unit=None,
+        show_dtype=False,
+        align=None,
+    ):
         """Print a formatted string representation of the entire table.
 
         This method is the same as `astropy.table.Table.pprint` except that
@@ -1905,7 +1742,7 @@ class Table:
             max_lines, max_width, show_name, show_unit, show_dtype, align
         )
 
-    def _make_index_row_display_table(self, index_row_name: str) -> Self:
+    def _make_index_row_display_table(self, index_row_name):
         if index_row_name not in self.columns:
             idx_col = self.ColumnClass(name=index_row_name, data=np.arange(len(self)))
             return self.__class__([idx_col] + list(self.columns.values()), copy=False)
@@ -1913,83 +1750,92 @@ class Table:
             return self
 
     def show_in_notebook(
-        self, *, backend: Literal["ipydatagrid", "classic"] = "ipydatagrid", **kwargs
-    ) -> Any:
-        """Render the table in HTML and show it in the Jupyter notebook.
-
-        .. note:: The method API was modified in v7.0 to include a ``backend``
-           argument and require only keyword arguments.
+        self,
+        tableid=None,
+        css=None,
+        display_length=50,
+        table_class="astropy-default",
+        show_row_index="idx",
+    ):
+        """Render the table in HTML and show it in the IPython notebook.
 
         Parameters
         ----------
-        backend : {"ipydatagrid", "classic"}
-            Backend to use for rendering (default="ipydatagrid"). The "classic" backend
-            is deprecated since v6.1.
+        tableid : str or None
+            An html ID tag for the table.  Default is ``table{id}-XXX``, where
+            id is the unique integer id of the table object, id(self), and XXX
+            is a random number to avoid conflicts when printing the same table
+            multiple times.
+        table_class : str or None
+            A string with a list of HTML classes used to style the table.
+            The special default string ('astropy-default') means that the string
+            will be retrieved from the configuration item
+            ``astropy.table.default_notebook_table_class``. Note that these
+            table classes may make use of bootstrap, as this is loaded with the
+            notebook.  See `this page <https://getbootstrap.com/css/#tables>`_
+            for the list of classes.
+        css : str
+            A valid CSS string declaring the formatting for the table. Defaults
+            to ``astropy.table.jsviewer.DEFAULT_CSS_NB``.
+        display_length : int, optional
+            Number or rows to show. Defaults to 50.
+        show_row_index : str or False
+            If this does not evaluate to False, a column with the given name
+            will be added to the version of the table that gets displayed.
+            This new column shows the index of the row in the table itself,
+            even when the displayed table is re-sorted by another column. Note
+            that if a column with this name already exists, this option will be
+            ignored. Defaults to "idx".
 
-        **kwargs : dict, optional
-            Keyword arguments as accepted by desired backend. See `astropy.table.notebook_backends`
-            for the available backends and their respective keyword arguments.
-
-        Raises
-        ------
-        NotImplementedError
-            Requested backend is not supported.
-
-        See Also
-        --------
-        astropy.table.notebook_backends
-
+        Notes
+        -----
+        Currently, unlike `show_in_browser` (with ``jsviewer=True``), this
+        method needs to access online javascript code repositories.  This is due
+        to modern browsers' limitations on accessing local files.  Hence, if you
+        call this method while offline (and don't have a cached version of
+        jquery and jquery.dataTables), you will not get the jsviewer features.
         """
-        if backend == "ipydatagrid":
-            try:
-                import pandas  # noqa: F401
+        from IPython.display import HTML
 
-                from astropy.table.notebook_backends import ipydatagrid
-            except ImportError:
-                raise ImportError(
-                    "The default option for show_in_notebook now requires pandas "
-                    "and ipydatagrid to also be installed, or please consider using the astropy[jupyter] extras"
-                ) from None
+        from .jsviewer import JSViewer
 
-            func = ipydatagrid
+        if tableid is None:
+            tableid = f"table{id(self)}-{np.random.randint(1, 1e6)}"
 
-        elif backend == "classic":
-            from astropy.table.notebook_backends import classic
-
-            # NOTE: The leading whitespace in warning lines is for backward compatibility.
-            warnings.warn(
-                "'classic' backend for show_in_notebook() is deprecated as of 6.1. "
-                "Instead, use the supported backend 'ipydatagrid'.",
-                AstropyDeprecationWarning,
-            )
-            func = classic
-
+        jsv = JSViewer(display_length=display_length)
+        if show_row_index:
+            display_table = self._make_index_row_display_table(show_row_index)
         else:
-            raise NotImplementedError(
-                f'"{backend}" backend is not supported for rendering Astropy table '
-                "in Jupyter notebook."
-            )
+            display_table = self
+        if table_class == "astropy-default":
+            table_class = conf.default_notebook_table_class
+        html = display_table._base_repr_(
+            html=True,
+            max_width=-1,
+            tableid=tableid,
+            max_lines=-1,
+            show_dtype=False,
+            tableclass=table_class,
+        )
 
-        return func(self, **kwargs)
+        columns = display_table.columns.values()
+        sortable_columns = [
+            i for i, col in enumerate(columns) if col.info.dtype.kind in "iufc"
+        ]
+        html += jsv.ipynb(tableid, css=css, sort_columns=sortable_columns)
+        return HTML(html)
 
-    @deprecated(
-        "6.1",
-        pending=True,
-        message="""We are planning on deprecating show_in_browser in the future.
-                If you are actively using this method, please let us know
-                at https://github.com/astropy/astropy/issues/16067""",
-    )
-    def show_in_browser(  # ruff: ignore[PLR0917]
+    def show_in_browser(
         self,
-        max_lines: int = 5000,
-        jsviewer: bool = False,
-        browser: str = "default",
-        jskwargs: Mapping[str, Any] = {"use_local_files": False},
-        tableid: str | None = None,
-        table_class: str | None = "display compact",
-        css: str | None = None,
-        show_row_index: str | Literal[False] = "idx",
-    ) -> None:
+        max_lines=5000,
+        jsviewer=False,
+        browser="default",
+        jskwargs={"use_local_files": True},
+        tableid=None,
+        table_class="display compact",
+        css=None,
+        show_row_index="idx",
+    ):
         """Render the table in HTML and show it in a web browser.
 
         Parameters
@@ -2002,11 +1848,7 @@ class Table:
         jsviewer : bool
             If `True`, prepends some javascript headers so that the table is
             rendered as a `DataTables <https://datatables.net>`_ data table.
-            This allows in-browser searching & sorting, but requires a
-            connection to the internet to load the necessary javascript
-            libraries from a CDN. Working offline may work in limited
-            circumstances, if the browser has cached the necessary libraries
-            from a previous use of this method.
+            This allows in-browser searching & sorting.
         browser : str
             Any legal browser name, e.g. ``'firefox'``, ``'chrome'``,
             ``'safari'`` (for mac, you may need to use ``'open -a
@@ -2014,8 +1856,8 @@ class Table:
             ``'default'``, will use the system default browser.
         jskwargs : dict
             Passed to the `astropy.table.JSViewer` init. Defaults to
-            ``{'use_local_files': False}`` which means that the JavaScript
-            libraries will be loaded from a CDN.
+            ``{'use_local_files': True}`` which means that the JavaScript
+            libraries will be served from local copies.
         tableid : str or None
             An html ID tag for the table.  Default is ``table{id}``, where id
             is the unique integer id of the table object, id(self).
@@ -2034,6 +1876,7 @@ class Table:
             that if a column with this name already exists, this option will be
             ignored. Defaults to "idx".
         """
+        import os
         import tempfile
         import webbrowser
         from urllib.parse import urljoin
@@ -2047,9 +1890,9 @@ class Table:
         # We can't use NamedTemporaryFile here because it gets deleted as
         # soon as it gets garbage collected.
         tmpdir = tempfile.mkdtemp()
-        path = Path(tmpdir, "table.html")
+        path = os.path.join(tmpdir, "table.html")
 
-        with path.open("w") as tmp:
+        with open(path, "w") as tmp:
             if jsviewer:
                 if show_row_index:
                     display_table = self._make_index_row_display_table(show_row_index)
@@ -2072,30 +1915,30 @@ class Table:
         except webbrowser.Error:
             log.error(f"Browser '{browser}' not found.")
         else:
-            br.open(urljoin("file:", pathname2url(str(path))))
+            br.open(urljoin("file:", pathname2url(path)))
 
     @format_doc(_pformat_docs, id="{id}")
-    def pformat(  # ruff: ignore[PLR0917]
+    def pformat(
         self,
-        max_lines: int | None = -1,
-        max_width: int | None = -1,
-        show_name: bool = True,
-        show_unit: bool | None = None,
-        show_dtype: bool = False,
-        html: bool = False,
-        tableid: str | None = None,
-        align: str | list[str | None] | tuple[str | None, ...] | None = None,
-        tableclass: str | list[str] | None = None,
-    ) -> list[str]:
+        max_lines=None,
+        max_width=None,
+        show_name=True,
+        show_unit=None,
+        show_dtype=False,
+        html=False,
+        tableid=None,
+        align=None,
+        tableclass=None,
+    ):
         """Return a list of lines for the formatted string representation of
         the table.
 
-        If ``max_lines=None`` is supplied then the height of the
+        If no value of ``max_lines`` is supplied then the height of the
         screen terminal is used to set ``max_lines``.  If the terminal
-        height cannot be determined then the default will be
-        determined using the ``astropy.conf.max_lines`` configuration
-        item. If a negative value of ``max_lines`` is supplied then
-        there is no line limit applied (default).
+        height cannot be determined then the default is taken from the
+        configuration item ``astropy.conf.max_lines``.  If a negative
+        value of ``max_lines`` is supplied then there is no line limit
+        applied.
 
         The same applies for ``max_width`` except the configuration item  is
         ``astropy.conf.max_width``.
@@ -2119,29 +1962,28 @@ class Table:
 
         return lines
 
-    @deprecated(since="7.0", alternative="Table.pformat")
     @format_doc(_pformat_docs, id="{id}")
-    def pformat_all(  # ruff: ignore[PLR0917]
+    def pformat_all(
         self,
-        max_lines: int | None = -1,
-        max_width: int | None = -1,
-        show_name: bool = True,
-        show_unit: bool | None = None,
-        show_dtype: bool = False,
-        html: bool = False,
-        tableid: str | None = None,
-        align: str | list[str | None] | tuple[str | None, ...] | None = None,
-        tableclass: str | list[str] | None = None,
-    ) -> list[str]:
+        max_lines=-1,
+        max_width=-1,
+        show_name=True,
+        show_unit=None,
+        show_dtype=False,
+        html=False,
+        tableid=None,
+        align=None,
+        tableclass=None,
+    ):
         """Return a list of lines for the formatted string representation of
         the entire table.
 
-        If ``max_lines=None`` is supplied then the height of the
+        If no value of ``max_lines`` is supplied then the height of the
         screen terminal is used to set ``max_lines``.  If the terminal
-        height cannot be determined then the default will be
-        determined using the ``astropy.conf.max_lines`` configuration
-        item. If a negative value of ``max_lines`` is supplied then
-        there is no line limit applied (default).
+        height cannot be determined then the default is taken from the
+        configuration item ``astropy.conf.max_lines``.  If a negative
+        value of ``max_lines`` is supplied then there is no line limit
+        applied.
 
         The same applies for ``max_width`` except the configuration item  is
         ``astropy.conf.max_width``.
@@ -2161,12 +2003,12 @@ class Table:
 
     def more(
         self,
-        max_lines: int | None = None,
-        max_width: int | None = None,
-        show_name: bool = True,
-        show_unit: bool | None = None,
-        show_dtype: bool = False,
-    ) -> None:
+        max_lines=None,
+        max_width=None,
+        show_name=True,
+        show_unit=None,
+        show_dtype=False,
+    ):
         """Interactively browse table with a paging interface.
 
         Supported keys::
@@ -2209,16 +2051,7 @@ class Table:
             show_dtype=show_dtype,
         )
 
-    @overload
-    def __getitem__(self, item: str) -> ColumnLike: ...
-    @overload
-    def __getitem__(self, item: int | np.integer) -> Row: ...
-    @overload
-    def __getitem__(self, item: slice | list | tuple | npt.NDArray) -> Self: ...
-
-    def __getitem__(
-        self, item: str | int | np.integer | slice | list | tuple | npt.NDArray
-    ) -> ColumnLike | Row | Self:
+    def __getitem__(self, item):
         if isinstance(item, str):
             return self.columns[item]
         elif isinstance(item, (int, np.integer)):
@@ -2235,18 +2068,16 @@ class Table:
                 out, indices=self.groups._indices, keys=self.groups._keys
             )
             out.meta = self.meta.copy()  # Shallow copy for meta
-            # Keep the primary key if its index survived the slice, otherwise
-            # the first remaining index (if any) has been made primary.
-            if self.primary_key in [index.id for index in out.indices]:
-                out.primary_key = self.primary_key
             return out
         elif (isinstance(item, np.ndarray) and item.size == 0) or (
             isinstance(item, (tuple, list)) and not item
         ):
             # If item is an empty array/list/tuple then return the table with no rows
             return self._new_from_slice([])
-        elif isinstance(item, (slice, np.ndarray, list)) or (
-            isinstance(item, tuple) and all(isinstance(x, np.ndarray) for x in item)
+        elif (
+            isinstance(item, (slice, np.ndarray, list))
+            or isinstance(item, tuple)
+            and all(isinstance(x, np.ndarray) for x in item)
         ):
             # here for the many ways to give a slice; a tuple of ndarray
             # is produced by np.where, as in t[np.where(t['a'] > 2)]
@@ -2255,11 +2086,7 @@ class Table:
         else:
             raise ValueError(f"Illegal type {type(item)} for table item access")
 
-    def __setitem__(
-        self,
-        item: str | int | np.integer | slice | list | tuple | npt.NDArray,
-        value,
-    ) -> None:
+    def __setitem__(self, item, value):
         # If the item is a string then it must be the name of a column.
         # If that column doesn't already exist then create it now.
         if isinstance(item, str) and item not in self.colnames:
@@ -2286,8 +2113,10 @@ class Table:
             elif isinstance(item, (int, np.integer)):
                 self._set_row(idx=item, colnames=self.colnames, vals=value)
 
-            elif isinstance(item, (slice, np.ndarray, list)) or (
-                isinstance(item, tuple) and all(isinstance(x, np.ndarray) for x in item)
+            elif (
+                isinstance(item, (slice, np.ndarray, list))
+                or isinstance(item, tuple)
+                and all(isinstance(x, np.ndarray) for x in item)
             ):
                 if isinstance(value, Table):
                     vals = (col for col in value.columns.values())
@@ -2301,7 +2130,9 @@ class Table:
                 else:  # Assume this is an iterable that will work
                     if len(value) != n_cols:
                         raise ValueError(
-                            f"Right side value needs {n_cols} elements (one for each column)"
+                            "Right side value needs {} elements (one for each column)".format(
+                                n_cols
+                            )
                         )
                     vals = value
 
@@ -2311,9 +2142,7 @@ class Table:
             else:
                 raise ValueError(f"Illegal type {type(item)} for table item access")
 
-    def __delitem__(
-        self, item: str | int | np.integer | slice | list | tuple | npt.NDArray
-    ) -> None:
+    def __delitem__(self, item):
         if isinstance(item, str):
             self.remove_column(item)
         elif isinstance(item, (int, np.integer)):
@@ -2331,27 +2160,25 @@ class Table:
         else:
             raise IndexError("illegal key or index value")
 
-    def _ipython_key_completions_(self) -> list[str]:
+    def _ipython_key_completions_(self):
         return self.colnames
 
-    def field(
-        self, item: str | int | np.integer | npt.NDArray | tuple | slice
-    ) -> ColumnLike | TableColumns:
+    def field(self, item):
         """Return column[item] for recarray compatibility."""
         return self.columns[item]
 
     @property
-    def masked(self) -> bool | None:
+    def masked(self):
         return self._masked
 
     @masked.setter
-    def masked(self, masked: bool | None) -> None:
+    def masked(self, masked):
         raise Exception(
             "Masked attribute is read-only (use t = Table(t, masked=True)"
             " to convert to a masked table)"
         )
 
-    def _set_masked(self, masked: bool | None) -> None:
+    def _set_masked(self, masked):
         """
         Set the table masked property.
 
@@ -2361,29 +2188,29 @@ class Table:
             State of table masking (`True` or `False`)
         """
         if masked in [True, False, None]:
-            self._masked: bool | None = masked
+            self._masked = masked
         else:
             raise ValueError("masked should be one of True, False, None")
 
-        self._column_class: type = self.MaskedColumn if self._masked else self.Column
+        self._column_class = self.MaskedColumn if self._masked else self.Column
 
     @property
-    def ColumnClass(self) -> type:
+    def ColumnClass(self):
         if self._column_class is None:
             return self.Column
         else:
             return self._column_class
 
     @property
-    def dtype(self) -> np.dtype:
+    def dtype(self):
         return np.dtype([descr(col) for col in self.columns.values()])
 
     @property
-    def colnames(self) -> list[str]:
+    def colnames(self):
         return list(self.columns.keys())
 
     @staticmethod
-    def _is_list_or_tuple_of_str(names) -> bool:
+    def _is_list_or_tuple_of_str(names):
         """Check that ``names`` is a tuple or list of strings."""
         return (
             isinstance(names, (tuple, list))
@@ -2391,16 +2218,16 @@ class Table:
             and all(isinstance(x, str) for x in names)
         )
 
-    def keys(self) -> list[str]:
+    def keys(self):
         return list(self.columns.keys())
 
-    def values(self) -> ValuesView[ColumnLike]:
+    def values(self):
         return self.columns.values()
 
-    def items(self) -> ItemsView[str, ColumnLike]:
+    def items(self):
         return self.columns.items()
 
-    def __len__(self) -> int:
+    def __len__(self):
         # For performance reasons (esp. in Row) cache the first column name
         # and use that subsequently for the table length.  If might not be
         # available yet or the column might be gone now, in which case
@@ -2415,22 +2242,7 @@ class Table:
             self._first_colname = next(iter(self.columns))
             return len(self.columns[self._first_colname])
 
-    def __or__(self, other: object) -> Self:
-        if isinstance(other, Table):
-            updated_table = self.copy()
-            updated_table.update(other)
-            return updated_table
-        else:
-            return NotImplemented
-
-    def __ior__(self, other: TableLike) -> Self:
-        try:
-            self.update(other)
-            return self
-        except TypeError:
-            return NotImplemented
-
-    def index_column(self, name: str) -> int:
+    def index_column(self, name):
         """
         Return the positional index of column ``name``.
 
@@ -2467,15 +2279,15 @@ class Table:
         except ValueError:
             raise ValueError(f"Column {name} does not exist")
 
-    def add_column(  # ruff: ignore[PLR0917]
+    def add_column(
         self,
-        col: DataLike,
-        index: int | None = None,
-        name: str | None = None,
-        rename_duplicate: bool = False,
-        copy: bool = True,
-        default_name: str | None = None,
-    ) -> None:
+        col,
+        index=None,
+        name=None,
+        rename_duplicate=False,
+        copy=True,
+        default_name=None,
+    ):
         """
         Add a new column to the table using ``col`` as input.  If ``index``
         is supplied then insert column before ``index`` position
@@ -2563,18 +2375,21 @@ class Table:
             col, name=name, copy=copy, default_name=default_name
         )
 
-        # For scalars and for arrays with length 1, allow broadcasting to the
-        # length of the table. This includes zero-length tables, i.e., we
-        # broadcast the column to zero length (since astropy 7.0; this
-        # follows numpy behaviour; see gh-17078 for discussion).
-        # If the table is not yet initialized, we use the column for its length,
-        # which for a scalar will be length zero (which is most easily achieved
-        # by pass-through here).
-        if col.shape == () or (col.shape[0] == 1 and self.columns):
+        # Assigning a scalar column to an empty table should result in an
+        # exception (see #3811).
+        if col.shape == () and len(self) == 0:
+            raise TypeError("Empty table cannot have column set to scalar value")
+        # Make col data shape correct for scalars.  The second test is to allow
+        # broadcasting an N-d element to a column, e.g. t['new'] = [[1, 2]].
+        elif (col.shape == () or col.shape[0] == 1) and len(self) > 0:
             new_shape = (len(self),) + getattr(col, "shape", ())[1:]
-            col = np.broadcast_to(col, shape=new_shape, subok=True)
-            # broadcast_to() just creates a read-only view that looks like the
-            # broadcasted array, but we want a full, writable version.  So copy.
+            if isinstance(col, np.ndarray):
+                col = np.broadcast_to(col, shape=new_shape, subok=True)
+            elif isinstance(col, ShapedLikeNDArray):
+                col = col._apply(np.broadcast_to, shape=new_shape, subok=True)
+
+            # broadcast_to() results in a read-only array.  Apparently it only changes
+            # the view to look like the broadcasted array.  So copy.
             col = col_copy(col)
 
         name = col.info.name
@@ -2605,13 +2420,8 @@ class Table:
                 self.columns.move_to_end(move_name, last=True)
 
     def add_columns(
-        self,
-        cols: Sequence[DataLike],
-        indexes: Sequence[int] | None = None,
-        names: Sequence[str | None] | None = None,
-        copy: bool = True,
-        rename_duplicate: bool = False,
-    ) -> None:
+        self, cols, indexes=None, names=None, copy=True, rename_duplicate=False
+    ):
         """
         Add a list of new columns the table using ``cols`` data objects.  If a
         corresponding list of ``indexes`` is supplied then insert column
@@ -2718,7 +2528,7 @@ class Table:
                 copy=copy,
             )
 
-    def _replace_column_warnings(self, name: str, col: DataLike) -> None:
+    def _replace_column_warnings(self, name, col):
         """
         Same as replace_column but issues warnings under various circumstances.
         """
@@ -2753,9 +2563,9 @@ class Table:
                 # as parent.
                 if isinstance(old_col.base, old_col.__class__):
                     msg = (
-                        f"replaced column '{name}' which looks like an array slice. "
+                        "replaced column '{}' which looks like an array slice. "
                         "The new column no longer shares memory with the "
-                        "original array."
+                        "original array.".format(name)
                     )
                     warnings.warn(msg, TableReplaceWarning, stacklevel=3)
             except AttributeError:
@@ -2767,8 +2577,8 @@ class Table:
             new_refcount = sys.getrefcount(self[name])
             if refcount != new_refcount:
                 msg = (
-                    f"replaced column '{name}' and the number of references "
-                    "to the column changed."
+                    "replaced column '{}' and the number of references "
+                    "to the column changed.".format(name)
                 )
                 warnings.warn(msg, TableReplaceWarning, stacklevel=3)
 
@@ -2782,13 +2592,12 @@ class Table:
                     changed_attrs.append(attr)
 
             if changed_attrs:
-                msg = (
-                    f"replaced column '{name}' and column attributes "
-                    f"{changed_attrs} changed."
+                msg = "replaced column '{}' and column attributes {} changed.".format(
+                    name, changed_attrs
                 )
                 warnings.warn(msg, TableReplaceWarning, stacklevel=3)
 
-    def replace_column(self, name: str, col: DataLike, copy: bool = True) -> None:
+    def replace_column(self, name, col, copy=True):
         """
         Replace column ``name`` with the new ``col`` object.
 
@@ -2828,9 +2637,6 @@ class Table:
             raise ValueError("cannot replace a table index column")
 
         col = self._convert_data_to_col(col, name=name, copy=copy)
-        if col.shape == ():
-            raise ValueError("cannot replace a column with a scalar.")
-
         self._set_col_parent_table_and_mask(col)
 
         # Ensure that new column is the right length, unless it is the only column
@@ -2840,7 +2646,7 @@ class Table:
 
         self.columns.__setitem__(name, col, validated=True)
 
-    def remove_row(self, index: int | np.integer) -> None:
+    def remove_row(self, index):
         """
         Remove a row from the table.
 
@@ -2878,9 +2684,7 @@ class Table:
             raise TypeError("Row index must be an integer")
         self.remove_rows(index)
 
-    def remove_rows(
-        self, row_specifier: int | np.integer | slice | Sequence[int] | npt.NDArray
-    ) -> None:
+    def remove_rows(self, row_specifier):
         """
         Remove rows from the table.
 
@@ -2924,27 +2728,9 @@ class Table:
               2 0.2   y
               3 0.3   z
         """
-        # If the table has been sliced then each index will have original=False
-        # indicating that the data are a sliced reference (not from the original table).
-        sliced = any(not index.original for index in self.indices)
-        if not sliced:
-            # For the not-sliced case we can use the remove_rows method to efficiently
-            # update the existing indices.
-            for index in self.indices:
-                index.remove_rows(row_specifier)
-        else:
-            # Removing rows in a sliced table requires fully remaking the indices. Each
-            # such SlicedIndex has a reference to the original table index and the
-            # slice, and it is not possible to maintain that if a row is removed. First
-            # remove all the existing indices but keep track of the index column names
-            # to later remake the indices.
-            indices_colnames = [
-                tuple(col.info.name for col in index.columns) for index in self.indices
-            ]
-            for col in self.itercols():
-                # Note - `indices` is a property of BaseColumnInfo and will always exist
-                # (and be a list) on col.info.
-                col.info.indices.clear()
+        # Update indices
+        for index in self.indices:
+            index.remove_rows(row_specifier)
 
         keep_mask = np.ones(len(self), dtype=bool)
         keep_mask[row_specifier] = False
@@ -2957,17 +2743,11 @@ class Table:
 
         self._replace_cols(columns)
 
-        if sliced:
-            # For the sliced case, re-create the indices (in order) after row removal.
-            # This will also preserve the first index as the primary key.
-            for index_colnames in indices_colnames:
-                self.add_index(index_colnames)
-
         # Revert groups to default (ungrouped) state
         if hasattr(self, "_groups"):
             del self._groups
 
-    def iterrows(self, *names: str) -> Iterator[tuple]:
+    def iterrows(self, *names):
         """
         Iterate over rows of table returning a tuple of values for each row.
 
@@ -3016,7 +2796,7 @@ class Table:
         out = zip(*cols)
         return out
 
-    def _set_of_names_in_colnames(self, names: str | Iterable[str]) -> set[str]:
+    def _set_of_names_in_colnames(self, names):
         """Return ``names`` as a set if valid, or raise a `KeyError`.
 
         ``names`` is valid if all elements in it are in ``self.colnames``.
@@ -3031,7 +2811,7 @@ class Table:
             raise KeyError(f"columns {invalid_names} do not exist")
         return names
 
-    def remove_column(self, name: str) -> None:
+    def remove_column(self, name):
         """
         Remove a column from the table.
 
@@ -3071,7 +2851,7 @@ class Table:
         """
         self.remove_columns([name])
 
-    def remove_columns(self, names: str | Iterable[str]) -> None:
+    def remove_columns(self, names):
         """
         Remove several columns from the table.
 
@@ -3120,9 +2900,7 @@ class Table:
         for name in self._set_of_names_in_colnames(names):
             del self.columns[name]
 
-    def _convert_string_dtype(
-        self, in_kind: str, out_kind: str, encode_decode_func: Callable
-    ) -> None:
+    def _convert_string_dtype(self, in_kind, out_kind, encode_decode_func):
         """
         Convert string-like columns to/from bytestring and unicode (internal only).
 
@@ -3132,10 +2910,6 @@ class Table:
             Input dtype.kind
         out_kind : str
             Output dtype.kind
-        encode_decode_func : function
-            Function used to convert the column data when the fast ASCII
-            conversion fails, called as ``encode_decode_func(col, 'utf-8')``.
-            This is `numpy.strings.encode` or `numpy.strings.decode`.
         """
         for col in self.itercols():
             if col.dtype.kind == in_kind:
@@ -3157,7 +2931,7 @@ class Table:
 
                 self[col.name] = newcol
 
-    def convert_bytestring_to_unicode(self) -> None:
+    def convert_bytestring_to_unicode(self):
         """
         Convert bytestring columns (dtype.kind='S') to unicode (dtype.kind='U')
         using UTF-8 encoding.
@@ -3167,9 +2941,9 @@ class Table:
         for memory but allows scripts to manipulate string arrays with
         natural syntax.
         """
-        self._convert_string_dtype("S", "U", np.strings.decode)
+        self._convert_string_dtype("S", "U", np.char.decode)
 
-    def convert_unicode_to_bytestring(self) -> None:
+    def convert_unicode_to_bytestring(self):
         """
         Convert unicode columns (dtype.kind='U') to bytestring (dtype.kind='S')
         using UTF-8 encoding.
@@ -3177,9 +2951,9 @@ class Table:
         When exporting a unicode string array to a file, it may be desirable
         to encode unicode columns as bytestrings.
         """
-        self._convert_string_dtype("U", "S", np.strings.encode)
+        self._convert_string_dtype("U", "S", np.char.encode)
 
-    def keep_columns(self, names: str | Iterable[str]) -> None:
+    def keep_columns(self, names):
         """
         Keep only the columns specified (remove the others).
 
@@ -3228,14 +3002,16 @@ class Table:
             if colname not in names:
                 del self.columns[colname]
 
-    def rename_column(self, name: str, new_name: str) -> None:
+    def rename_column(self, name, new_name):
         """
         Rename a column.
 
-        This can also be done directly by setting the ``name`` attribute
-        of the ``info`` property of the column::
+        This can also be done directly with by setting the ``name`` attribute
+        for a column::
 
-          table[name].info.name = new_name
+          table[name].name = new_name
+
+        TODO: this won't work for mixins
 
         Parameters
         ----------
@@ -3269,9 +3045,7 @@ class Table:
 
         self.columns[name].info.name = new_name
 
-    def rename_columns(
-        self, names: list[str] | tuple[str, ...], new_names: list[str] | tuple[str, ...]
-    ) -> None:
+    def rename_columns(self, names, new_names):
         """
         Rename multiple columns.
 
@@ -3320,10 +3094,9 @@ class Table:
         for name, new_name in zip(names, new_names):
             self.rename_column(name, new_name)
 
-    def _set_row(self, idx: int, colnames: Sequence[str], vals: Sequence[Any]) -> None:
+    def _set_row(self, idx, colnames, vals):
         try:
-            if not len(vals) == len(colnames):
-                raise Exception
+            assert len(vals) == len(colnames)
         except Exception:
             raise ValueError(
                 "right hand side must be a sequence of values with "
@@ -3344,11 +3117,7 @@ class Table:
                 cols[name][idx] = val
             raise
 
-    def add_row(
-        self,
-        vals: Sequence[Any] | Mapping[str, Any] | None = None,
-        mask: Sequence[bool] | Mapping[str, bool] | None = None,
-    ) -> None:
+    def add_row(self, vals=None, mask=None):
         """Add a new row to the end of the table.
 
         The ``vals`` argument can be:
@@ -3401,12 +3170,7 @@ class Table:
         """
         self.insert_row(len(self), vals, mask)
 
-    def insert_row(
-        self,
-        index: int,
-        vals: Sequence[Any] | Mapping[str, Any] | None = None,
-        mask: Sequence[bool] | Mapping[str, bool] | None = None,
-    ) -> None:
+    def insert_row(self, index, vals=None, mask=None):
         """Add a new row before the given ``index`` position in the table.
 
         The ``vals`` argument can be:
@@ -3427,8 +3191,6 @@ class Table:
 
         Parameters
         ----------
-        index : int
-            Insert the new row before this row index position
         vals : tuple, list, dict or None
             Use the specified values in the new row
         mask : tuple, list, dict or None
@@ -3481,10 +3243,8 @@ class Table:
             vals = vals_list
             mask = mask_list
 
-        if np.iterable(vals):
-            if mask is not None and (
-                not np.iterable(mask) or isinstance(mask, Mapping)
-            ):
+        if isiterable(vals):
+            if mask is not None and (not isiterable(mask) or isinstance(mask, Mapping)):
                 raise TypeError("Mismatch between type of vals and mask")
 
             if len(self.columns) != len(vals):
@@ -3498,29 +3258,6 @@ class Table:
 
         else:
             raise TypeError("Vals must be an iterable or mapping or None")
-
-        if N == 0 and any(
-            isinstance(column, BaseColumn) and isinstance(v, Quantity)
-            for column, v in zip(self.columns.values(), vals)
-        ):
-            msg = "Units from inserted quantities will be ignored."
-
-            if isinstance(self, QTable):
-                suggested_units = []
-                for column, v in zip(self.columns.values(), vals):
-                    u = column.unit or getattr(v, "unit", None)
-                    suggested_units.append(str(u) if u is not None else None)
-                del u
-
-                msg += (
-                    "\nIf you were hoping to fill a QTable row by row, "
-                    "also initialize the units before starting, for instance\n"
-                    f"QTable(names={self.colnames}, units={suggested_units})"
-                )
-                del suggested_units
-
-            warnings.warn(msg, category=UserWarning, stacklevel=2)
-            del msg
 
         # Insert val at index for each column
         columns = self.TableColumns()
@@ -3545,8 +3282,8 @@ class Table:
 
                 if len(newcol) != N + 1:
                     raise ValueError(
-                        f"Incorrect length for column {name} after inserting {val}"
-                        f" (expected {len(newcol)}, got {N + 1})"
+                        "Incorrect length for column {} after inserting {}"
+                        " (expected {}, got {})".format(name, val, len(newcol), N + 1)
                     )
                 newcol.info.parent_table = self
 
@@ -3556,15 +3293,17 @@ class Table:
                         newcol[index] = np.ma.masked
                     else:
                         raise TypeError(
-                            f"mask was supplied for column '{col.info.name}' "
-                            "but it does not support masked values"
+                            "mask was supplied for column '{}' but it does not "
+                            "support masked values".format(col.info.name)
                         )
 
                 columns[name] = newcol
 
             except Exception as err:
                 raise ValueError(
-                    f"Unable to insert row because of exception in column '{name}':\n{err}"
+                    "Unable to insert row because of exception in column '{}':\n{}".format(
+                        name, err
+                    )
                 ) from err
 
         for table_index in self.indices:
@@ -3576,7 +3315,7 @@ class Table:
         if hasattr(self, "_groups"):
             del self._groups
 
-    def _replace_cols(self, columns: TableColumns) -> None:
+    def _replace_cols(self, columns):
         for col, new_col in zip(self.columns.values(), columns.values()):
             new_col.info.indices = []
             for index in col.info.indices:
@@ -3585,89 +3324,14 @@ class Table:
 
         self.columns = columns
 
-    def setdefault(self, name: str, default: DataLike) -> ColumnLike:
-        """Ensure a column named ``name`` exists.
-
-        If ``name`` is already present then ``default`` is ignored.
-        Otherwise ``default`` can be any data object which is acceptable as
-        a `~astropy.table.Table` column object or can be converted.  This
-        includes mixin columns and scalar or length=1 objects which get
-        broadcast to match the table length.
-
-        Parameters
-        ----------
-        name : str
-            Name of the column.
-        default : object
-            Data object for the new column.
-
-        Returns
-        -------
-        `~astropy.table.Column`, `~astropy.table.MaskedColumn` or mixin-column type
-            The column named ``name`` if it is present already, or the
-            validated ``default`` converted to a column otherwise.
-
-        Raises
-        ------
-        TypeError
-            If the table is empty and ``default`` is a scalar object.
-
-        Examples
-        --------
-        Start with a simple table::
-
-          >>> t0 = Table({"a": ["Ham", "Spam"]})
-          >>> t0
-          <Table length=2>
-           a
-          str4
-          ----
-           Ham
-          Spam
-
-        Trying to add a column that already exists does not modify it::
-
-          >>> t0.setdefault("a", ["Breakfast"])
-          <Column name='a' dtype='str4' length=2>
-           Ham
-          Spam
-          >>> t0
-          <Table length=2>
-           a
-          str4
-          ----
-           Ham
-          Spam
-
-        But if the column does not exist it will be created with the
-        default value::
-
-          >>> t0.setdefault("approved", False)
-          <Column name='approved' dtype='bool' length=2>
-          False
-          False
-          >>> t0
-          <Table length=2>
-           a   approved
-          str4   bool
-          ---- --------
-           Ham    False
-          Spam    False
-        """
-        if name not in self.columns:
-            self[name] = default
-        return self[name]
-
-    def update(self, other: TableLike, copy: bool = True) -> None:
+    def update(self, other, copy=True):
         """
         Perform a dictionary-style update and merge metadata.
 
         The argument ``other`` must be a |Table|, or something that can be used
         to initialize a table. Columns from (possibly converted) ``other`` are
         added to this table. In case of matching column names the column from
-        this table is replaced with the one from ``other``. If ``other`` is a
-        |Table| instance then ``|=`` is available as alternate syntax for in-place
-        update and ``|`` can be used merge data to a new table.
+        this table is replaced with the one from ``other``.
 
         Parameters
         ----------
@@ -3722,31 +3386,18 @@ class Table:
                 self.add_column(col, name=name, copy=copy)
         _merge_table_meta(self, [self, other], metadata_conflicts="silent")
 
-    def argsort(
-        self,
-        keys: str | Sequence[str] | None = None,
-        kind: SortKind | None = None,
-        reverse: bool = False,
-    ) -> npt.NDArray:
+    def argsort(self, keys=None, kind=None, reverse=False):
         """
         Return the indices which would sort the table according to one or
-        more key columns.
-
-        For each key column this calls ``col.info.get_sortable_arrays()`` to get
-        one or more arrays which can be lexically sorted to represent the sort
-        order of that column, and assembles the results from all the key
-        columns using `numpy.lexsort` (or `numpy.argsort` if there is only a
-        single sortable array).  This allows efficient and correct sorting of
-        mixin columns like `~astropy.time.Time`.
+        more key columns.  This simply calls the `numpy.argsort` function on
+        the table with the ``order`` parameter set to ``keys``.
 
         Parameters
         ----------
         keys : str or list of str
             The column name(s) to order the table by
         kind : {'quicksort', 'mergesort', 'heapsort', 'stable'}, optional
-            Passed on to `numpy.argsort` if sorting is on a single column,
-            ignored for sorting on multiple columns (including mixin columns
-            that expand into multiple sortable arrays, like |Time|).
+            Sorting algorithm used by ``numpy.argsort``.
         reverse : bool
             Sort in reverse order (default=False)
 
@@ -3766,38 +3417,33 @@ class Table:
                 idx = np.asarray(index.sorted_data())
                 return idx[::-1] if reverse else idx
 
-        key_names = keys if keys is not None else self.colnames
-
-        # Get the list of sortable arrays for each key column and flatten them
-        # into a single list.  Most columns provide just a single array (the
-        # column data itself), but some mixin columns need more than one array
-        # to fully and efficiently represent the sort order (e.g. Time uses
-        # two float arrays instead of an object array of Time instances).
-        sortable_arrays = []
-        for key in key_names:
-            try:
-                sortable_arrays.extend(self[key].info.get_sortable_arrays())
-            except NotImplementedError as err:
-                raise TypeError(f"column {key!r} is not sortable") from err
-
-        if len(sortable_arrays) == 1:
-            kwargs = {"kind": kind} if kind else {}
-            idx = np.argsort(sortable_arrays[0], **kwargs)
+        kwargs = {}
+        if keys:
+            # For multiple keys return a structured array which gets sorted,
+            # while for a single key return a single ndarray.  Sorting a
+            # one-column structured array is slower than ndarray (e.g. a
+            # factor of ~6 for a 10 million long random array), and much slower
+            # for in principle sortable columns like Time, which get stored as
+            # object arrays.
+            if len(keys) > 1:
+                kwargs["order"] = keys
+                data = self.as_array(names=keys)
+            else:
+                data = self[keys[0]]
         else:
-            # np.lexsort treats its last argument as the primary sort key,
-            # while the sortable arrays are ordered from most to least
-            # significant, so reverse the order before calling lexsort.
-            idx = np.lexsort(sortable_arrays[::-1])
+            # No keys provided so sort on all columns.
+            data = self.as_array()
+
+        if kind:
+            kwargs["kind"] = kind
+
+        # np.argsort will look for a possible .argsort method (e.g., for Time),
+        # and if that fails cast to an array and try sorting that way.
+        idx = np.argsort(data, **kwargs)
 
         return idx[::-1] if reverse else idx
 
-    def sort(
-        self,
-        keys: str | Sequence[str] | None = None,
-        *,
-        kind: SortKind | None = None,
-        reverse: bool = False,
-    ) -> None:
+    def sort(self, keys=None, *, kind=None, reverse=False):
         """
         Sort the table according to one or more keys. This operates
         on the existing table and does not return a new table.
@@ -3857,7 +3503,7 @@ class Table:
         indexes = self.argsort(keys, kind=kind, reverse=reverse)
 
         with self.index_mode("freeze"):
-            for col in self.columns.values():
+            for name, col in self.columns.items():
                 # Make a new sorted column.  This requires that take() also copies
                 # relevant info attributes for mixin columns.
                 new_col = col.take(indexes, axis=0)
@@ -3873,7 +3519,7 @@ class Table:
                     # predictable for arbitrary mixin.
                     self[col.info.name] = new_col
 
-    def reverse(self) -> None:
+    def reverse(self):
         """
         Reverse the row order of table rows.  The table is reversed
         in place and there are no function arguments.
@@ -3917,7 +3563,7 @@ class Table:
         for index in self.indices:
             index.reverse()
 
-    def round(self, decimals: int | Mapping[str, int] = 0) -> None:
+    def round(self, decimals=0):
         """
         Round numeric columns in-place to the specified number of decimals.
         Non-numeric columns will be ignored.
@@ -3957,7 +3603,7 @@ class Table:
 
         Parameters
         ----------
-        decimals : int or dict
+        decimals: int, dict
             Number of decimals to round the columns to. If a dict is given,
             the columns will be rounded to the number specified as the value.
             If a certain column is not in the dict given, it will remain the
@@ -3981,16 +3627,16 @@ class Table:
                     # Bug in numpy see https://github.com/numpy/numpy/issues/15438
                     col[()] = np.around(col, decimals=decimal)
 
-    def copy(self, copy_data: bool = True) -> Self:
+    def copy(self, copy_data=True):
         """
         Return a copy of the table.
 
         Parameters
         ----------
         copy_data : bool
-            If `True` (the default), copy the underlying data array and make
-            a deep copy of the ``meta`` attribute. Otherwise, use the same
-            data array and make a shallow (key-only) copy of ``meta``.
+            If `True` (the default), copy the underlying data array.
+            Otherwise, use the same data array. The ``meta`` is always
+            deepcopied regardless of the value for ``copy_data``.
         """
         out = self.__class__(self, copy=copy_data)
 
@@ -4001,44 +3647,37 @@ class Table:
             )
         return out
 
-    def __deepcopy__(self, memo: dict | None = None) -> Self:
-        out = self.copy(False)
-        for name in out.colnames:
-            new_col = deepcopy(self[name])
-            out.columns.__setitem__(name, new_col, validated=True)
-            # The deep-copied column dropped its link to the original parent
-            # table, so re-link it to the copied table (#20087).
-            out._set_col_parent_table_and_mask(new_col)
-        out.meta = deepcopy(self.meta)
-        return out
+    def __deepcopy__(self, memo=None):
+        return self.copy(True)
 
-    def __copy__(self) -> Self:
+    def __copy__(self):
         return self.copy(False)
 
-    def __eq__(self, other: object) -> npt.NDArray | bool:
+    def __lt__(self, other):
+        return super().__lt__(other)
+
+    def __gt__(self, other):
+        return super().__gt__(other)
+
+    def __le__(self, other):
+        return super().__le__(other)
+
+    def __ge__(self, other):
+        return super().__ge__(other)
+
+    def __eq__(self, other):
         return self._rows_equal(other)
 
-    def __ne__(self, other: object) -> npt.NDArray | bool:
-        eq = self.__eq__(other)
-        if isinstance(eq, bool):
-            # bitwise operators on bool values not reliable (e.g. `bool(~True) == True`)
-            # and are deprecated in Python 3.12
-            # see https://github.com/python/cpython/pull/103487
-            return not eq
-        else:
-            return ~eq
+    def __ne__(self, other):
+        return ~self.__eq__(other)
 
-    def _rows_equal(self, other: TableLike) -> npt.NDArray | bool:
+    def _rows_equal(self, other):
         """
         Row-wise comparison of table with any other object.
 
         This is actual implementation for __eq__.
 
-        Returns a 1-D boolean numpy array showing result of row-wise comparison,
-        or a bool (False) in cases where comparison isn't possible (uncomparable dtypes
-        or unbroadcastable shapes). Intended to follow legacy numpy's elementwise
-        comparison rules.
-
+        Returns a 1-D boolean numpy array showing result of row-wise comparison.
         This is the same as the ``==`` comparison for tables.
 
         Parameters
@@ -4059,36 +3698,26 @@ class Table:
         if isinstance(other, Table):
             other = other.as_array()
 
-        self_is_masked = self.has_masked_columns
-        other_is_masked = isinstance(other, np.ma.MaskedArray)
-
-        allowed_numpy_exceptions = (TypeError, ValueError)
-        # One table is masked and the other is not
-        if self_is_masked ^ other_is_masked:
-            # remap variables to a and b where a is masked and b isn't
-            a, b = (
-                (self.as_array(), other) if self_is_masked else (other, self.as_array())
-            )
-
-            # If mask is True, then by definition the row doesn't match
-            # because the other array is not masked.
-            false_mask = np.zeros(1, dtype=[(n, bool) for n in a.dtype.names])
-            try:
-                result = (a.data == b) & (a.mask == false_mask)
-            except allowed_numpy_exceptions:
-                # numpy may complain that structured array are not comparable (TypeError)
-                # or that operands are not brodcastable (ValueError)
-                # see https://github.com/astropy/astropy/issues/13421
-                result = False
-        else:
-            try:
+        if self.has_masked_columns:
+            if isinstance(other, np.ma.MaskedArray):
                 result = self.as_array() == other
-            except allowed_numpy_exceptions:
-                result = False
+            else:
+                # If mask is True, then by definition the row doesn't match
+                # because the other array is not masked.
+                false_mask = np.zeros(1, dtype=[(n, bool) for n in self.dtype.names])
+                result = (self.as_array().data == other) & (self.mask == false_mask)
+        else:
+            if isinstance(other, np.ma.MaskedArray):
+                # If mask is True, then by definition the row doesn't match
+                # because the other array is not masked.
+                false_mask = np.zeros(1, dtype=[(n, bool) for n in other.dtype.names])
+                result = (self.as_array() == other.data) & (other.mask == false_mask)
+            else:
+                result = self.as_array() == other
 
         return result
 
-    def values_equal(self, other: TableLike) -> Table:
+    def values_equal(self, other):
         """
         Element-wise comparison of table with another table, list, or scalar.
 
@@ -4126,7 +3755,7 @@ class Table:
                 # other = {'a': 2, 'b': 2} and then equality does a
                 # column-by-column broadcasting.
                 names = self.colnames
-                other = dict.fromkeys(names, other)
+                other = {name: other for name in names}
 
         # Require column names match but do not require same column order
         if set(self.colnames) != set(names):
@@ -4171,14 +3800,12 @@ class Table:
         return out
 
     @property
-    def groups(self) -> TableGroups:
+    def groups(self):
         if not hasattr(self, "_groups"):
             self._groups = groups.TableGroups(self)
         return self._groups
 
-    def group_by(
-        self, keys: str | list[str] | tuple[str, ...] | npt.NDArray | Table
-    ) -> Self:
+    def group_by(self, keys):
         """
         Group this table by the specified ``keys``.
 
@@ -4202,174 +3829,10 @@ class Table:
         -------
         out : `~astropy.table.Table`
             New table with groups set
-
-        Notes
-        -----
-        The underlying sorting algorithm is guaranteed stable, meaning that the
-        original table order is preserved within each group.
         """
         return groups.table_group_by(self, keys)
 
-    def to_df(
-        self,
-        backend: str,
-        /,
-        *,
-        index: bool | str | None = None,
-        use_nullable_int: bool = True,
-    ) -> Any:  # Returns a Dataframe of type depending on backend
-        """
-        Convert the table to an eager DataFrame using the ``narwhals`` backend.
-
-        This method supports converting Astropy Table instances into a variety of
-        DataFrame formats via the ``narwhals`` library. The output can be any supported eager
-        DataFrame type, such as `pandas`, ``polars``, ``pyarrow``, or others, depending on the
-        specified backend.
-
-        Mixin columns such as ``Quantity``, ``Time``, ``TimeDelta``, or ``SkyCoord`` are automatically
-        converted to plain Column or MaskedColumn types when necessary. Time-related mixins
-        will be represented using ``np.datetime64`` or ``np.timedelta64`` as appropriate. All
-        other mixins are serialized into a flat column structure using standard representations.
-
-        Parameters
-        ----------
-        backend : str
-            The backend to use for conversion. This should be a string
-            such as "pandas", "polars", or "pyarrow".
-
-        index : None, bool, str, optional
-            Specifies the index column in the resulting DataFrame.
-
-            - If None (default), use the table’s primary index if it exists and is a single column.
-            - If False, no index is set on the DataFrame.
-            - If a string, use the column with that name as the index.
-
-        use_nullable_int : bool, optional
-            If True (default), masked integer columns are converted to the backend's nullable integer type.
-            If False, an error is raised if a masked integer column is encountered.
-
-        Returns
-        -------
-        dataframe : Any
-            An eager DataFrame instance as specified by the backend.
-
-        Raises
-        ------
-        ValueError
-            If the backend is not compatible with eager DataFrame conversion, or if the index argument is invalid.
-        ImportError
-            If the narwhals library is not installed.
-
-        Examples
-        --------
-        Convert a QTable with mixin columns to a pandas DataFrame:
-
-            >>> from astropy.table import QTable
-            >>> import astropy.units as u
-            >>> from astropy.time import Time, TimeDelta
-            >>> from astropy.coordinates import SkyCoord
-
-            >>> q = [1, 2] * u.m
-            >>> tm = Time([1998, 2002], format='jyear')
-            >>> sc = SkyCoord([5, 6], [7, 8], unit='deg')
-            >>> dt = TimeDelta([3, 200] * u.s)
-
-            >>> t = QTable([q, tm, sc, dt], names=['q', 'tm', 'sc', 'dt'])
-            >>> df = t.to_df('pandas', index='tm')
-            >>> print(df)
-                            q  sc.ra  sc.dec              dt
-            tm
-            1998-01-01  1.0    5.0     7.0 0 days 00:00:03
-            2002-01-01  2.0    6.0     8.0 0 days 00:03:20
-
-        """
-        from ._dataframes import to_df
-
-        return to_df(
-            self, backend=backend, index=index, use_nullable_int=use_nullable_int
-        )
-
-    @classmethod
-    def from_df(
-        cls, df: Any, /, *, index: bool = False, units: Mapping[str, Any] | None = None
-    ) -> Table:
-        """
-        Create a `~astropy.table.Table` from any ``narwhals``-compatible dataframe
-        (e.g., `pandas`, ``polars``, ``pyarrow``, etc).
-
-        Parameters
-        ----------
-        df : Any
-            A dataframe-like object (e.g., a `pandas.DataFrame`, ``polars.DataFrame``,
-            ``pyarrow.Table`` or other ``narwhals`` compatible dataframe).
-        index : bool, optional
-            Whether to include the index (if applicable, like in pandas) (default=False).
-        units : dict, optional
-            A dict mapping column names to a `~astropy.units.Unit`.
-            The columns will have the specified unit in the Table.
-
-        Returns
-        -------
-        table : astropy.table.Table
-
-        Raises
-        ------
-        ImportError
-            If the narwhals library is not installed.
-
-        Examples
-        --------
-        Here we convert a :class:`pandas.DataFrame` instance
-        to a `~astropy.table.QTable`.
-
-          >>> import numpy as np
-          >>> import pandas as pd
-          >>> from astropy.table import QTable
-
-          >>> time = pd.Series(['1998-01-01', '2002-01-01'], dtype='datetime64[ns]')
-          >>> dt = pd.Series(np.array([1, 300], dtype='timedelta64[s]'))
-          >>> df = pd.DataFrame({'time': time})
-          >>> df['dt'] = dt
-          >>> df['x'] = [3., 4.]
-          >>> with pd.option_context('display.max_columns', 20):
-          ...     print(df)
-                  time              dt    x
-          0 1998-01-01 0 days 00:00:01  3.0
-          1 2002-01-01 0 days 00:05:00  4.0
-
-          >>> QTable.from_pandas(df)
-          <QTable length=2>
-                    time              dt       x
-                    Time          TimeDelta float64
-          ----------------------- --------- -------
-          1998-01-01T00:00:00.000       1.0     3.0
-          2002-01-01T00:00:00.000     300.0     4.0
-
-        Here we convert a ``polars.DataFrame`` instance to a `~astropy.table.QTable`.
-
-          >>> import polars as pl
-          >>> from astropy.table import QTable
-          >>> df_polars = pl.DataFrame({
-          ...     'time': [1998, 2002],
-          ...     'values': [1.0, 2.0]
-          ... })
-          >>> QTable.from_df(df_polars, units={'values': 'm'})
-          <QTable length=2>
-          time  values
-                  m
-          int64 float64
-          ----- -------
-          1998     1.0
-          2002     2.0
-
-        """
-        from ._dataframes import from_df
-
-        return from_df(cls, df, index=index, units=units)
-
-    def to_pandas(
-        self, index: bool | str | None = None, use_nullable_int: bool = True
-    ) -> Any:  # Returns pandas.DataFrame but pandas may not be installed
+    def to_pandas(self, index=None, use_nullable_int=True):
         """
         Return a :class:`pandas.DataFrame` instance.
 
@@ -4390,16 +3853,13 @@ class Table:
 
         Parameters
         ----------
-        index : None, bool, str, optional
-            Specify DataFrame index mode. If ``None`` (default), use the
-            table's primary index if it exists and is a single column.
-            If ``False``, no index is set. If ``True``, use the primary
-            index (requires single-column primary key). If a string,
-            use the column with that name as the index.
-        use_nullable_int : bool, optional
-            If True (default), masked integer columns are converted to the pandas
-            nullable integer type. If False, an error is raised if a masked
-            integer column is encountered.
+        index : None, bool, str
+            Specify DataFrame index mode
+        use_nullable_int : bool, default=True
+            Convert integer MaskedColumn to pandas nullable integer type.
+            If ``use_nullable_int=False`` or the pandas version does not support
+            nullable integer types (version < 0.24), then the column is converted
+            to float with NaN for missing elements and a warning is issued.
 
         Returns
         -------
@@ -4411,7 +3871,7 @@ class Table:
         ImportError
             If pandas is not installed
         ValueError
-            If the Table has multi-dimensional columns or if index argument is invalid
+            If the Table has multi-dimensional columns
 
         Examples
         --------
@@ -4440,14 +3900,126 @@ class Table:
           2002-01-01  2.0    6.0     8.0 0 days 00:03:20
 
         """
-        from ._dataframes import to_pandas
+        from pandas import DataFrame, Series
 
-        return to_pandas(self, index=index, use_nullable_int=use_nullable_int)
+        if index is not False:
+            if index in (None, True):
+                # Default is to use the table primary key if available and a single column
+                if self.primary_key and len(self.primary_key) == 1:
+                    index = self.primary_key[0]
+                else:
+                    index = False
+            else:
+                if index not in self.colnames:
+                    raise ValueError(
+                        "index must be None, False, True or a table column name"
+                    )
+
+        def _encode_mixins(tbl):
+            """Encode a Table ``tbl`` that may have mixin columns to a Table with only
+            astropy Columns + appropriate meta-data to allow subsequent decoding.
+            """
+            from astropy.time import TimeBase, TimeDelta
+
+            from . import serialize
+
+            # Convert any Time or TimeDelta columns and pay attention to masking
+            time_cols = [col for col in tbl.itercols() if isinstance(col, TimeBase)]
+            if time_cols:
+                # Make a light copy of table and clear any indices
+                new_cols = []
+                for col in tbl.itercols():
+                    new_col = (
+                        col_copy(col, copy_indices=False) if col.info.indices else col
+                    )
+                    new_cols.append(new_col)
+                tbl = tbl.__class__(new_cols, copy=False)
+
+                # Certain subclasses (e.g. TimeSeries) may generate new indices on
+                # table creation, so make sure there are no indices on the table.
+                for col in tbl.itercols():
+                    col.info.indices.clear()
+
+                for col in time_cols:
+                    if isinstance(col, TimeDelta):
+                        # Convert to nanoseconds (matches astropy datetime64 support)
+                        new_col = (col.sec * 1e9).astype("timedelta64[ns]")
+                        nat = np.timedelta64("NaT")
+                    else:
+                        new_col = col.datetime64.copy()
+                        nat = np.datetime64("NaT")
+                    if col.masked:
+                        new_col[col.mask] = nat
+                    tbl[col.info.name] = new_col
+
+            # Convert the table to one with no mixins, only Column objects.
+            encode_tbl = serialize.represent_mixins_as_columns(tbl)
+            return encode_tbl
+
+        tbl = _encode_mixins(self)
+
+        badcols = [name for name, col in self.columns.items() if len(col.shape) > 1]
+        if badcols:
+            # fmt: off
+            raise ValueError(
+                f'Cannot convert a table with multidimensional columns to a '
+                f'pandas DataFrame. Offending columns are: {badcols}\n'
+                f'One can filter out such columns using:\n'
+                f'names = [name for name in tbl.colnames if len(tbl[name].shape) <= 1]\n'
+                f'tbl[names].to_pandas(...)'
+            )
+            # fmt: on
+
+        out = OrderedDict()
+
+        for name, column in tbl.columns.items():
+            if getattr(column.dtype, "isnative", True):
+                out[name] = column
+            else:
+                out[name] = column.data.byteswap().newbyteorder("=")
+
+            if isinstance(column, MaskedColumn) and np.any(column.mask):
+                if column.dtype.kind in ["i", "u"]:
+                    pd_dtype = column.dtype.name
+                    if use_nullable_int:
+                        # Convert int64 to Int64, uint32 to UInt32, etc for nullable types
+                        pd_dtype = pd_dtype.replace("i", "I").replace("u", "U")
+                    out[name] = Series(out[name], dtype=pd_dtype)
+
+                    # If pandas is older than 0.24 the type may have turned to float
+                    if column.dtype.kind != out[name].dtype.kind:
+                        warnings.warn(
+                            f"converted column '{name}' from {column.dtype} to"
+                            f" {out[name].dtype}",
+                            TableReplaceWarning,
+                            stacklevel=3,
+                        )
+                elif column.dtype.kind not in ["f", "c"]:
+                    out[name] = column.astype(object).filled(np.nan)
+
+        kwargs = {}
+
+        if index:
+            idx = out.pop(index)
+
+            kwargs["index"] = idx
+
+            # We add the table index to Series inputs (MaskedColumn with int values) to override
+            # its default RangeIndex, see #11432
+            for v in out.values():
+                if isinstance(v, Series):
+                    v.index = idx
+
+        df = DataFrame(out, **kwargs)
+        if index:
+            # Explicitly set the pandas DataFrame index to the original table
+            # index name.
+            df.index.name = idx.info.name
+
+        return df
 
     @classmethod
-    def from_pandas(
-        cls, dataframe: Any, index: bool = False, units: Mapping[str, Any] | None = None
-    ) -> Table:
+    def from_pandas(cls, dataframe, index=False, units=None):
         """
         Create a `~astropy.table.Table` from a :class:`pandas.DataFrame` instance.
 
@@ -4459,10 +4031,10 @@ class Table:
         ----------
         dataframe : :class:`pandas.DataFrame`
             A pandas :class:`pandas.DataFrame` instance
-        index : bool, optional
+        index : bool
             Include the index column in the returned table (default=False)
-        units : dict, optional
-            A dict mapping column names to a `~astropy.units.Unit`.
+        units: dict
+            A dict mapping column names to to a `~astropy.units.Unit`.
             The columns will have the specified unit in the Table.
 
         Returns
@@ -4504,9 +4076,84 @@ class Table:
           2002-01-01T00:00:00.000     300.0     4.0
 
         """
-        from ._dataframes import from_pandas
+        out = OrderedDict()
 
-        return from_pandas(cls, dataframe, index=index, units=units)
+        names = list(dataframe.columns)
+        columns = [dataframe[name] for name in names]
+        datas = [np.array(column) for column in columns]
+        masks = [np.array(column.isnull()) for column in columns]
+
+        if index:
+            index_name = dataframe.index.name or "index"
+            while index_name in names:
+                index_name = "_" + index_name + "_"
+            names.insert(0, index_name)
+            columns.insert(0, dataframe.index)
+            datas.insert(0, np.array(dataframe.index))
+            masks.insert(0, np.zeros(len(dataframe), dtype=bool))
+
+        if units is None:
+            units = [None] * len(names)
+        else:
+            if not isinstance(units, Mapping):
+                raise TypeError('Expected a Mapping "column-name" -> "unit"')
+
+            not_found = set(units.keys()) - set(names)
+            if not_found:
+                warnings.warn(f"`units` contains additional columns: {not_found}")
+
+            units = [units.get(name) for name in names]
+
+        for name, column, data, mask, unit in zip(names, columns, datas, masks, units):
+            if column.dtype.kind in ["u", "i"] and np.any(mask):
+                # Special-case support for pandas nullable int
+                np_dtype = str(column.dtype).lower()
+                data = np.zeros(shape=column.shape, dtype=np_dtype)
+                data[~mask] = column[~mask]
+                out[name] = MaskedColumn(
+                    data=data, name=name, mask=mask, unit=unit, copy=False
+                )
+                continue
+
+            if data.dtype.kind == "O":
+                # If all elements of an object array are string-like or np.nan
+                # then coerce back to a native numpy str/unicode array.
+                string_types = (str, bytes)
+                nan = np.nan
+                if all(isinstance(x, string_types) or x is nan for x in data):
+                    # Force any missing (null) values to b''.  Numpy will
+                    # upcast to str/unicode as needed.
+                    data[mask] = b""
+
+                    # When the numpy object array is represented as a list then
+                    # numpy initializes to the correct string or unicode type.
+                    data = np.array([x for x in data])
+
+            # Numpy datetime64
+            if data.dtype.kind == "M":
+                from astropy.time import Time
+
+                out[name] = Time(data, format="datetime64")
+                if np.any(mask):
+                    out[name][mask] = np.ma.masked
+                out[name].format = "isot"
+
+            # Numpy timedelta64
+            elif data.dtype.kind == "m":
+                from astropy.time import TimeDelta
+
+                data_sec = data.astype("timedelta64[ns]").astype(np.float64) / 1e9
+                out[name] = TimeDelta(data_sec, format="sec")
+                if np.any(mask):
+                    out[name][mask] = np.ma.masked
+
+            else:
+                if np.any(mask):
+                    out[name] = MaskedColumn(data=data, name=name, mask=mask, unit=unit)
+                else:
+                    out[name] = Column(data=data, name=name, unit=unit)
+
+        return cls(out)
 
     info = TableInfo()
 
@@ -4539,43 +4186,30 @@ class QTable(Table):
     meta : dict, optional
         Metadata associated with the table.
     copy : bool, optional
-        Copy the input data. If the input is a (Q)Table the ``meta`` is always
-        copied regardless of the ``copy`` parameter.
-        Default is True.
+        Copy the input data. Default is True.
     rows : numpy ndarray, list of list, optional
         Row-oriented data for table instead of ``data`` argument.
     copy_indices : bool, optional
         Copy any indices in the input data. Default is True.
-    units : list, dict, optional
-        List or dict of units to apply to columns.
-    descriptions : list, dict, optional
-        List or dict of descriptions to apply to columns.
     **kwargs : dict, optional
         Additional keyword args when converting table-like object.
 
     """
 
-    def _is_mixin_for_table(self, col: ColumnLike) -> bool:
+    def _is_mixin_for_table(self, col):
         """
         Determine if ``col`` should be added to the table directly as
         a mixin column.
         """
         return has_info_class(col, MixinInfo)
 
-    def _convert_col_for_table(self, col: ColumnLike) -> ColumnLike:
-        if isinstance(col, Quantity):
-            if self.masked and not isinstance(col, Masked):
-                col = Masked(col)
-
-        elif isinstance(col, Column) and getattr(col, "unit", None) is not None:
+    def _convert_col_for_table(self, col):
+        if isinstance(col, Column) and getattr(col, "unit", None) is not None:
             # We need to turn the column into a quantity; use subok=True to allow
             # Quantity subclasses identified in the unit (such as u.mag()).
             q_cls = Masked(Quantity) if isinstance(col, MaskedColumn) else Quantity
             try:
-                # An integer column keeps its dtype by default but can be modified by
-                # the ``quantity_convert_int_to_float`` configuration item.
-                with preserve_dtype_by_default():
-                    qcol = q_cls(col.data, col.unit, copy=None, subok=True)
+                qcol = q_cls(col.data, col.unit, copy=False, subok=True)
             except Exception as exc:
                 warnings.warn(
                     f"column {col.info.name} has a unit but is kept as "
@@ -4591,18 +4225,3 @@ class QTable(Table):
             col = super()._convert_col_for_table(col)
 
         return col
-
-    def _convert_data_to_col(
-        self,
-        data: DataLike,
-        copy: bool | None = True,
-        default_name: str | None = None,
-        dtype: npt.DTypeLike | None = None,
-        name: str | None = None,
-    ) -> ColumnLike:
-        if self.masked and isinstance(data, Quantity):
-            data = Masked(data)
-
-        return super()._convert_data_to_col(
-            data, copy=copy, default_name=default_name, dtype=dtype, name=name
-        )

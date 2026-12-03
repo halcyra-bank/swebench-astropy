@@ -1,30 +1,20 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
-from __future__ import annotations
 
 import fnmatch
 import os
 import re
 import sys
-from collections.abc import Callable, Iterable, Iterator
-from shutil import get_terminal_size
-from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import numpy.typing as npt
 
-from astropy import log, table
-from astropy.utils.console import Getch, color_print, conf
+from astropy import log
+from astropy.utils.console import Getch, color_print, conf, terminal_size
 from astropy.utils.data_info import dtype_info_name
-
-from ._typing import ColumnFormat, ColumnLike
-
-if TYPE_CHECKING:
-    from .table import Table
 
 __all__ = []
 
 
-def default_format_func(format_: ColumnFormat | None, val) -> str:
+def default_format_func(format_, val):
     if isinstance(val, bytes):
         return val.decode("utf-8", errors="replace")
     else:
@@ -34,9 +24,7 @@ def default_format_func(format_: ColumnFormat | None, val) -> str:
 # The first three functions are helpers for _auto_format_func
 
 
-def _use_str_for_masked_values(
-    format_func: Callable[[Any, Any], str],
-) -> Callable[[Any, Any], str]:
+def _use_str_for_masked_values(format_func):
     """Wrap format function to trap masked values.
 
     String format functions and most user functions will not be able to deal
@@ -47,9 +35,7 @@ def _use_str_for_masked_values(
     )
 
 
-def _possible_string_format_functions(
-    format_: str,
-) -> Iterator[Callable[[Any, Any], str]]:
+def _possible_string_format_functions(format_):
     """Iterate through possible string-derived format functions.
 
     A string can either be a format specifier for the format built-in,
@@ -62,11 +48,8 @@ def _possible_string_format_functions(
 
 
 def get_auto_format_func(
-    col: ColumnLike | None = None,
-    possible_string_format_functions: Callable[
-        [str], Iterator[Callable[[Any, Any], str]]
-    ] = _possible_string_format_functions,
-) -> Callable[[Any, Any], str]:
+    col=None, possible_string_format_functions=_possible_string_format_functions
+):
     """
     Return a wrapped ``auto_format_func`` function which is used in
     formatting table columns.  This is primarily an internal function but
@@ -74,7 +57,7 @@ def get_auto_format_func(
 
     Parameters
     ----------
-    col : object, optional
+    col_name : object, optional
         Hashable object to identify column like id or name. Default is None.
 
     possible_string_format_functions : func, optional
@@ -86,7 +69,7 @@ def get_auto_format_func(
     Wrapped ``auto_format_func`` function
     """
 
-    def _auto_format_func(format_: ColumnFormat | None, val) -> str:
+    def _auto_format_func(format_, val):
         """Format ``val`` according to ``format_`` for a plain format specifier,
         old- or new-style format strings, or using a user supplied function.
         More importantly, determine and cache (in _format_funcs) a function
@@ -107,8 +90,8 @@ def get_auto_format_func(
                 out = format_func(format_, val)
                 if not isinstance(out, str):
                     raise ValueError(
-                        f"Format function for value {val} returned {type(val)} "
-                        "instead of string type"
+                        "Format function for value {} returned {} "
+                        "instead of string type".format(val, type(val))
                     )
             except Exception as err:
                 # For a masked element, the format function call likely failed
@@ -158,16 +141,14 @@ def get_auto_format_func(
     return _auto_format_func
 
 
-def _get_pprint_include_names(table: Table) -> set[str]:
+def _get_pprint_include_names(table):
     """Get the set of names to show in pprint from the table pprint_include_names
     and pprint_exclude_names attributes.
 
     These may be fnmatch unix-style globs.
     """
 
-    def get_matches(
-        name_globs: Iterable[str] | None, default: Iterable[str]
-    ) -> set[str]:
+    def get_matches(name_globs, default):
         match_names = set()
         if name_globs:  # For None or () use the default
             for name in table.colnames:
@@ -187,21 +168,19 @@ def _get_pprint_include_names(table: Table) -> set[str]:
 
 class TableFormatter:
     @staticmethod
-    def _get_pprint_size(
-        max_lines: int | None = None, max_width: int | None = None
-    ) -> tuple[int, int]:
+    def _get_pprint_size(max_lines=None, max_width=None):
         """Get the output size (number of lines and character width) for Column and
         Table pformat/pprint methods.
 
         If no value of ``max_lines`` is supplied then the height of the
         screen terminal is used to set ``max_lines``.  If the terminal
         height cannot be determined then the default will be determined
-        using the ``astropy.console.max_lines`` console configuration item. If a
+        using the ``astropy.table.conf.max_lines`` configuration item. If a
         negative value of ``max_lines`` is supplied then there is no line
         limit applied.
 
         The same applies for max_width except the configuration item is
-        ``astropy.console.conf.max_width``.
+        ``astropy.table.conf.max_width``.
 
         Parameters
         ----------
@@ -227,7 +206,7 @@ class TableFormatter:
             max_width = conf.max_width
 
         if max_lines is None or max_width is None:
-            width, lines = get_terminal_size()
+            lines, width = terminal_size()
 
         if max_lines is None:
             max_lines = lines
@@ -245,24 +224,21 @@ class TableFormatter:
 
         return max_lines, max_width
 
-    def _pformat_col(  # ruff: ignore[PLR0917]
+    def _pformat_col(
         self,
-        col: ColumnLike,
-        max_lines: int | None = None,
-        show_name: bool = True,
-        show_unit: bool | None = None,
-        show_dtype: bool = False,
-        show_length: bool | None = None,
-        html: bool = False,
-        align: str | None = None,
-    ) -> tuple[list[str], dict[str, Any]]:
+        col,
+        max_lines=None,
+        show_name=True,
+        show_unit=None,
+        show_dtype=False,
+        show_length=None,
+        html=False,
+        align=None,
+    ):
         """Return a list of formatted string representation of column values.
 
         Parameters
         ----------
-        col : column-like
-            Column to format
-
         max_lines : int
             Maximum lines of output (header + data rows)
 
@@ -352,7 +328,7 @@ class TableFormatter:
             if outs["i_dashes"] is not None:
                 col_strs[outs["i_dashes"]] = "-" * col_width
 
-            # Format columns according to alignment.  `align` arg has precedence, otherwise
+            # Format columns according to alignment.  `align` arg has precedent, otherwise
             # use `col.format` if it starts as a legal alignment string.  If neither applies
             # then right justify.
             re_fill_align = re.compile(r"(?P<fill>.?)(?P<align>[<^>=])")
@@ -392,9 +368,7 @@ class TableFormatter:
 
         return col_strs, outs
 
-    def _name_and_structure(
-        self, name: str, dtype: np.dtype | None, sep: str = " "
-    ) -> str:
+    def _name_and_structure(self, name, dtype, sep=" "):
         """Format a column name, including a possible structure.
 
         Normally, just returns the name, but if it has a structured dtype,
@@ -412,23 +386,20 @@ class TableFormatter:
         )
         return f"{name}{sep}[{structure}]"
 
-    def _pformat_col_iter(  # ruff: ignore[PLR0917]
+    def _pformat_col_iter(
         self,
-        col: ColumnLike,
-        max_lines: int | None,
-        show_name: bool,
-        show_unit: bool,
-        outs: dict[str, Any],
-        show_dtype: bool = False,
-        show_length: bool | None = None,
-    ) -> Iterator[str]:
+        col,
+        max_lines,
+        show_name,
+        show_unit,
+        outs,
+        show_dtype=False,
+        show_length=None,
+    ):
         """Iterator which yields formatted string representation of column values.
 
         Parameters
         ----------
-        col : column-like
-            Column to format
-
         max_lines : int
             Maximum lines of output (header + data rows)
 
@@ -477,10 +448,7 @@ class TableFormatter:
             i_centers.append(n_header)
             n_header += 1
             if dtype is not None:
-                # For zero-length strings, np.dtype((dtype, ())) does not work;
-                # see https://github.com/numpy/numpy/issues/27301
-                # As a work-around, just omit the shape if there is none.
-                col_dtype = dtype_info_name((dtype, multidims) if multidims else dtype)
+                col_dtype = dtype_info_name((dtype, multidims))
             else:
                 col_dtype = col.__class__.__qualname__ or "object"
             yield col_dtype
@@ -491,13 +459,7 @@ class TableFormatter:
 
         max_lines -= n_header
         n_print2 = max_lines // 2
-        try:
-            n_rows = len(col)
-        except TypeError:
-            is_scalar = True
-            n_rows = 1
-        else:
-            is_scalar = False
+        n_rows = len(col)
 
         # This block of code is responsible for producing the function that
         # will format values for this column.  The ``format_func`` function
@@ -535,51 +497,34 @@ class TableFormatter:
         auto_format_func = get_auto_format_func(col, pssf)
         format_func = col.info._format_funcs.get(col_format, auto_format_func)
 
-        if n_rows > max_lines:
+        if len(col) > max_lines:
             if show_length is None:
                 show_length = True
             i0 = n_print2 - (1 if show_length else 0)
             i1 = n_rows - n_print2 - max_lines % 2
-            indices = np.concatenate([np.arange(0, i0 + 1), np.arange(i1 + 1, n_rows)])
+            indices = np.concatenate(
+                [np.arange(0, i0 + 1), np.arange(i1 + 1, len(col))]
+            )
         else:
             i0 = -1
-            indices = np.arange(n_rows)
+            indices = np.arange(len(col))
 
-        def format_col_str(idx: int) -> str:
-            if not multidims:
-                return format_func(col_format, col if is_scalar else col[idx])
-
-            # Prevents columns like Column(data=[[(1,)],[(2,)]], name='a')
-            # with shape (n,1,...,1) from being printed as if there was
-            # more than one element in a row
-            if multidims_all_ones:
-                return format_func(col_format, col[(idx,) + multidim0])
-
-            if multidims_has_zero:
-                # Any zero dimension means there is no data to print
-                return ""
-
-            size = np.prod(multidims)
-            # Uses astropy.table.conf.format_size_threshold for multidimensional column formatting
-            threshold = table.conf.format_size_threshold
-
-            # If size > threshold, revert to legacy "first .. last" format
-            if size > threshold:
-                left = format_func(col_format, col[(idx,) + multidim0])
-                right = format_func(col_format, col[(idx,) + multidim1])
-                result = f"{left} .. {right}"
+        def format_col_str(idx):
+            if multidims:
+                # Prevents columns like Column(data=[[(1,)],[(2,)]], name='a')
+                # with shape (n,1,...,1) from being printed as if there was
+                # more than one element in a row
+                if multidims_all_ones:
+                    return format_func(col_format, col[(idx,) + multidim0])
+                elif multidims_has_zero:
+                    # Any zero dimension means there is no data to print
+                    return ""
+                else:
+                    left = format_func(col_format, col[(idx,) + multidim0])
+                    right = format_func(col_format, col[(idx,) + multidim1])
+                    return f"{left} .. {right}"
             else:
-
-                def format_multidim(arr: npt.NDArray) -> str:
-                    """Recursively format multidimensional arrays."""
-                    if arr.ndim == 0:
-                        return format_func(col_format, arr)
-                    else:
-                        return "[" + " ".join(format_multidim(val) for val in arr) + "]"
-
-                result = format_multidim(col[idx])
-
-            return result
+                return format_func(col_format, col[idx])
 
         # Add formatted values if within bounds allowed by max_lines
         for idx in indices:
@@ -590,11 +535,8 @@ class TableFormatter:
                     yield format_col_str(idx)
                 except ValueError:
                     raise ValueError(
-                        f'Unable to parse format string "{col_format}" for '
-                        f'entry "{col[idx]}" in column "{col.info.name}" '
-                        f'with datatype "{col.info.dtype}".\n'
-                        "See https://docs.astropy.org/en/stable/table/construct_table.html#format-specifier "
-                        "for possible format specifications."
+                        'Unable to parse format string "{}" for entry "{}" '
+                        'in column "{}"'.format(col_format, col[idx], col.info.name)
                     )
 
         outs["show_length"] = show_length
@@ -602,36 +544,29 @@ class TableFormatter:
         outs["i_centers"] = i_centers
         outs["i_dashes"] = i_dashes
 
-    def _pformat_table(  # ruff: ignore[PLR0917]
+    def _pformat_table(
         self,
-        table: Table,
-        max_lines: int | None = -1,
-        max_width: int | None = -1,
-        show_name: bool = True,
-        show_unit: bool | None = None,
-        show_dtype: bool = False,
-        html: bool = False,
-        tableid: str | None = None,
-        tableclass: str | list[str] | None = None,
-        align: str | list[str] | tuple[str, ...] | None = None,
-    ) -> tuple[list[str], dict[str, Any]]:
+        table,
+        max_lines=None,
+        max_width=None,
+        show_name=True,
+        show_unit=None,
+        show_dtype=False,
+        html=False,
+        tableid=None,
+        tableclass=None,
+        align=None,
+    ):
         """Return a list of lines for the formatted string representation of
         the table.
 
         Parameters
         ----------
-        table : `~astropy.table.Table`
-            Table to format
-
         max_lines : int or None
             Maximum number of rows to output
-            -1 (default) implies no limit, ``None`` implies using the
-            height of the current terminal.
 
         max_width : int or None
             Maximum character width of output
-            -1 (default) implies no limit, ``None`` implies using the
-            width of the current terminal.
 
         show_name : bool
             Include a header row for column names. Default is True.
@@ -642,7 +577,7 @@ class TableFormatter:
             for the unit.
 
         show_dtype : bool
-            Include a header row for column dtypes. Default is False.
+            Include a header row for column dtypes. Default is to False.
 
         html : bool
             Format the output as an HTML table. Default is False.
@@ -687,8 +622,8 @@ class TableFormatter:
         elif isinstance(align, (list, tuple)):
             if len(align) != n_cols:
                 raise ValueError(
-                    f"got {len(align)} alignment values instead of "
-                    f"the number of columns ({n_cols})"
+                    "got {} alignment values instead of "
+                    "the number of columns ({})".format(len(align), n_cols)
                 )
         else:
             raise TypeError(
@@ -725,7 +660,7 @@ class TableFormatter:
 
         n_rows = len(cols[0])
 
-        def outwidth(cols: list[list[str]]) -> int:
+        def outwidth(cols):
             return sum(len(c[0]) for c in cols) + len(cols) - 1
 
         dots_col = ["..."] * n_rows
@@ -775,22 +710,19 @@ class TableFormatter:
 
         return rows, outs
 
-    def _more_tabcol(  # ruff: ignore[PLR0917]
+    def _more_tabcol(
         self,
-        tabcol: Table | ColumnLike,
-        max_lines: int | None = None,
-        max_width: int | None = None,
-        show_name: bool = True,
-        show_unit: bool | None = None,
-        show_dtype: bool = False,
-    ) -> None:
+        tabcol,
+        max_lines=None,
+        max_width=None,
+        show_name=True,
+        show_unit=None,
+        show_dtype=False,
+    ):
         """Interactive "more" of a table or column.
 
         Parameters
         ----------
-        tabcol : `~astropy.table.Table` or column-like
-            Table or column to browse
-
         max_lines : int or None
             Maximum number of rows to output
 
@@ -877,8 +809,7 @@ class TableFormatter:
 
             if key.lower() == "q":
                 break
-
-            if key == " " or key == "f":
+            elif key == " " or key == "f":
                 i0 += delta_lines
             elif key == "b":
                 i0 = i0 - delta_lines

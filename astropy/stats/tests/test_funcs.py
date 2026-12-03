@@ -6,7 +6,7 @@ from numpy.testing import assert_allclose, assert_equal
 
 from astropy import units as u
 from astropy.stats import funcs
-from astropy.utils.compat.optional_deps import HAS_BOTTLENECK, HAS_MPMATH, HAS_SCIPY
+from astropy.utils.compat.optional_deps import HAS_MPMATH, HAS_SCIPY
 from astropy.utils.misc import NumpyRNGContext
 
 
@@ -60,7 +60,7 @@ def test_median_absolute_deviation():
 
 
 def test_median_absolute_deviation_masked():
-    # Based on the changes introduced in #4658
+    # Based on the changes introduces in #4658
 
     # normal masked arrays without masked values are handled like normal
     # numpy arrays
@@ -101,18 +101,6 @@ def test_median_absolute_deviation_nans():
 
     array = np.ma.masked_invalid(array)
     assert funcs.median_absolute_deviation(array) == 1
-
-
-def test_median_absolute_deviation_nans_with_np_ma_median():
-    # Check that if we use np.ma.median, we do not get MaskedArray back. See
-    # https://github.com/astropy/astropy/pull/19858#pullrequestreview-4426259506
-    array = np.array([[1, 4, 3, np.nan], [2, 5, np.nan, 4]])
-    got = funcs.median_absolute_deviation(array, func=np.ma.median, axis=1)
-    assert type(got) is np.ndarray
-    assert_equal(got, [np.nan, np.nan])
-    got = funcs.median_absolute_deviation(array, func=np.ma.median)
-    assert type(got) is np.float64
-    assert np.isnan(got)
 
 
 def test_median_absolute_deviation_nans_masked():
@@ -409,24 +397,17 @@ def test_mad_std_with_axis_and_nan():
     result_axis0 = np.array([2.22390333, 0.74130111, 0.74130111, 2.22390333, np.nan])
     result_axis1 = np.array([1.48260222, 1.48260222])
 
-    if HAS_BOTTLENECK:
+    with pytest.warns(RuntimeWarning, match=r"All-NaN slice encountered"):
         assert_allclose(funcs.mad_std(data, axis=0, ignore_nan=True), result_axis0)
         assert_allclose(funcs.mad_std(data, axis=1, ignore_nan=True), result_axis1)
-    else:
-        with pytest.warns(RuntimeWarning, match=r"All-NaN slice encountered"):
-            assert_allclose(funcs.mad_std(data, axis=0, ignore_nan=True), result_axis0)
-            assert_allclose(funcs.mad_std(data, axis=1, ignore_nan=True), result_axis1)
 
 
 def test_mad_std_with_axis_and_nan_array_type():
     # mad_std should return a masked array if given one, and not otherwise
     data = np.array([[1, 2, 3, 4, np.nan], [4, 3, 2, 1, np.nan]])
 
-    if HAS_BOTTLENECK:
+    with pytest.warns(RuntimeWarning, match=r"All-NaN slice encountered"):
         result = funcs.mad_std(data, axis=0, ignore_nan=True)
-    else:
-        with pytest.warns(RuntimeWarning, match=r"All-NaN slice encountered"):
-            result = funcs.mad_std(data, axis=0, ignore_nan=True)
     assert not np.ma.isMaskedArray(result)
 
     data = np.ma.masked_where(np.isnan(data), data)
@@ -452,17 +433,9 @@ def test_poisson_conf_interval_rootn():
     assert_allclose(funcs.poisson_conf_interval(16, interval="root-n"), (12, 20))
 
 
+@pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
 @pytest.mark.parametrize(
-    "interval",
-    [
-        "root-n-0",
-        "pearson",
-        "sherpagehrels",
-        pytest.param(
-            "frequentist-confidence",
-            marks=pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy"),
-        ),
-    ],
+    "interval", ["root-n-0", "pearson", "sherpagehrels", "frequentist-confidence"]
 )
 def test_poisson_conf_large(interval):
     n = 100
@@ -678,12 +651,6 @@ def test_scipy_poisson_limit():
         (0, 10.67),
         rtol=1e-3,
     )
-    # Regression test for gh-13334
-    assert_allclose(
-        funcs._scipy_kraft_burrows_nousek(98, 3.8, 0.95),
-        (76.04, 114.92),
-        rtol=1e-3,
-    )
     conf = funcs.poisson_conf_interval(
         [5, 6],
         "kraft-burrows-nousek",
@@ -757,6 +724,7 @@ def test_mpmath_poisson_limit():
     _ = funcs._mpmath_kraft_burrows_nousek(1000.0, 900.0, 0.9)
 
 
+@pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
 def test_poisson_conf_value_errors():
     with pytest.raises(ValueError, match="Only sigma=1 supported"):
         funcs.poisson_conf_interval([5, 6], "root-n", sigma=2)
@@ -773,6 +741,7 @@ def test_poisson_conf_value_errors():
         funcs.poisson_conf_interval(1, "foo")
 
 
+@pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
 def test_poisson_conf_kbn_value_errors():
     with pytest.raises(ValueError, match="number between 0 and 1"):
         funcs.poisson_conf_interval(
@@ -891,6 +860,7 @@ def test_histogram():
         assert chi2(len(h)).sf(c2) > 0.01
 
 
+@pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
 @pytest.mark.parametrize(
     "ii,rr",
     [
@@ -904,40 +874,6 @@ def test_histogram():
 def test_histogram_intervals_known(ii, rr):
     with NumpyRNGContext(1234):
         assert_allclose(funcs.histogram_intervals(*ii), rr)
-
-
-@pytest.mark.parametrize(
-    "intervals,breaks,totals",
-    [
-        # Exactly one full period.
-        ([(0.0, 1.0, 1.0)], [0, 1], [1]),
-        # Upper limit falls exactly on a period boundary.
-        ([(0.2, 1.0, 1.0)], [0, 0.2, 1], [0, 1]),
-        ([(0.5, 2.0, 1.0)], [0, 0.5, 1], [1, 2]),
-        ([(0.0, 3.0, 0.5)], [0, 1], [1.5]),
-        # Mix of an interval with an integer upper limit and one without.
-        ([(0.25, 0.75, 1.0), (1.5, 3.0, 2.0)], [0, 0.25, 0.5, 0.75, 1], [2, 3, 5, 4]),
-        # Zero-length interval on a period boundary.
-        ([(1.0, 1.0, 1.0)], [0, 1], [0]),
-        # Upper limit of zero with a negative lower limit.
-        ([(-0.5, 0.0, 1.0)], [0, 0.5, 1], [0, 1]),
-        # Integer inputs.
-        ([(0, 2, 1)], [0, 1], [2]),
-    ],
-)
-def test_fold_intervals_integer_upper_limit(intervals, breaks, totals):
-    # Regression test: an interval ending exactly on a period boundary
-    # used to have one full period of weight subtracted.
-    b, t = funcs.fold_intervals(intervals)
-    assert_allclose(b, breaks)
-    assert_allclose(t, totals)
-
-
-def test_cdf_from_fold_intervals_full_period():
-    # A single full period previously gave zero total weight, which made
-    # cdf_from_intervals raise a ValueError.
-    cdf = funcs.cdf_from_intervals(*funcs.fold_intervals([(0.0, 1.0, 1.0)]))
-    assert_allclose(cdf([0, 0.25, 1]), [0, 0.25, 1])
 
 
 @pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")

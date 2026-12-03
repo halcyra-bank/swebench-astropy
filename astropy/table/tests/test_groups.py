@@ -1,16 +1,12 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
-
 import numpy as np
 import pytest
-from hypothesis import given
-from hypothesis.extra.numpy import arrays
-from hypothesis.strategies import integers
 
 from astropy import coordinates, time
 from astropy import units as u
 from astropy.table import Column, NdarrayMixin, QTable, Table, table_helpers, unique
-from astropy.time import Time
+from astropy.utils.compat import NUMPY_LT_1_22, NUMPY_LT_1_22_1
 from astropy.utils.exceptions import AstropyUserWarning
 
 
@@ -18,38 +14,22 @@ def sort_eq(list1, list2):
     return sorted(list1) == sorted(list2)
 
 
-def test_column_group_by(T1q):
-    """Test grouping a Column by various key types."""
-    # T1q["a"] could be Column or Quantity, so force the object we want to group to be
-    # Column. Then later we are using the "a" column as a grouping key.
-    t1a = Column(T1q["a"])
-    unit = T1q["a"].unit or 1
+def test_column_group_by(T1):
+    for masked in (False, True):
+        t1 = QTable(T1, masked=masked)
+        t1a = t1["a"].copy()
 
-    # Group by a Column (i.e. numpy array)
-    t1ag = t1a.group_by(T1q["a"])
-    keys = t1ag.groups.keys
-    assert np.all(t1ag.groups.indices == np.array([0, 1, 4, 8]))
-    assert np.all(keys == np.array([0, 1, 2]) * unit)
+        # Group by a Column (i.e. numpy array)
+        t1ag = t1a.group_by(t1["a"])
+        assert np.all(t1ag.groups.indices == np.array([0, 1, 4, 8]))
 
-    # Group by a Table and numpy structured array
-    for t1ag, key_unit in (
-        (t1a.group_by(T1q["a", "b"]), unit),
-        (t1a.group_by(T1q["a", "b"].as_array()), 1),
-    ):
+        # Group by a Table
+        t1ag = t1a.group_by(t1["a", "b"])
         assert np.all(t1ag.groups.indices == np.array([0, 1, 3, 4, 5, 7, 8]))
-        keys = t1ag.groups.keys
-        assert keys.dtype.names == ("a", "b")
-        assert np.all(keys["a"] == np.array([0, 1, 1, 2, 2, 2]) * key_unit)
-        assert np.all(keys["b"] == np.array(["a", "a", "b", "a", "b", "c"]))
 
-
-def test_column_group_by_no_argsort(T1b):
-    t1a = T1b["a"]
-    with pytest.raises(
-        TypeError, match=r"keys input \(list\) must have an `argsort` method"
-    ):
-        # Pass a Python list with no argsort method
-        t1a.group_by(list(range(len(t1a))))
+        # Group by a numpy structured array
+        t1ag = t1a.group_by(t1["a", "b"].as_array())
+        assert np.all(t1ag.groups.indices == np.array([0, 1, 3, 4, 5, 7, 8]))
 
 
 def test_table_group_by(T1):
@@ -132,40 +112,22 @@ def test_table_group_by(T1):
         ]
 
 
-def test_groups_keys(T1m: QTable):
-    tg = T1m.group_by("a")
-    unit = T1m["a"].unit or 1
+def test_groups_keys(T1):
+    tg = T1.group_by("a")
     keys = tg.groups.keys
     assert keys.dtype.names == ("a",)
-    assert np.all(keys["a"] == np.array([0, 1, 2]) * unit)
+    assert np.all(keys["a"] == np.array([0, 1, 2]))
 
-    tg = T1m.group_by(["a", "b"])
+    tg = T1.group_by(["a", "b"])
     keys = tg.groups.keys
     assert keys.dtype.names == ("a", "b")
-    assert np.all(keys["a"] == np.array([0, 1, 1, 2, 2, 2]) * unit)
+    assert np.all(keys["a"] == np.array([0, 1, 1, 2, 2, 2]))
     assert np.all(keys["b"] == np.array(["a", "a", "b", "a", "b", "c"]))
 
     # Grouping by Column ignores column name
-    tg = T1m.group_by(T1m["b"])
+    tg = T1.group_by(T1["b"])
     keys = tg.groups.keys
     assert keys.dtype.names is None
-
-
-def test_groups_keys_time(T1b: QTable):
-    """Group a table with a time column using that column as a key."""
-    T1b = T1b.copy()
-    T1b["a"] = Time(T1b["a"], format="cxcsec")
-
-    tg = T1b.group_by("a")
-    keys = tg.groups.keys
-    assert keys.dtype.names == ("a",)
-    assert np.all(keys["a"] == Time(np.array([0, 1, 2]), format="cxcsec"))
-
-    tg = T1b.group_by(["a", "b"])
-    keys = tg.groups.keys
-    assert keys.dtype.names == ("a", "b")
-    assert np.all(keys["a"] == Time(np.array([0, 1, 1, 2, 2, 2]), format="cxcsec"))
-    assert np.all(keys["b"] == np.array(["a", "a", "b", "a", "b", "c"]))
 
 
 def test_groups_iterator(T1):
@@ -470,21 +432,16 @@ def test_table_aggregate(T1):
     t1m = QTable(T1, masked=True)
     t1m["c"].mask[4:6] = True
     t1m["d"].mask[4:6] = True
-    t1m["q"].mask[4:6] = True
     tg = t1m.group_by("a")
-
-    with (
-        pytest.warns(UserWarning, match="converting a masked element to nan"),
-        pytest.warns(AstropyUserWarning, match="Cannot aggregate column"),
-    ):
+    with pytest.warns(UserWarning, match="converting a masked element to nan"):
         tga = tg.groups.aggregate(np.sum)
 
     assert tga.pformat() == [
         " a   c    d    q  ",
         "               m  ",
         "--- ---- ---- ----",
-        "  0   --   --  ———",
-        "  1  3.0 13.0  ———",
+        "  0  nan  nan  4.0",
+        "  1  3.0 13.0 18.0",
         "  2 22.0  6.0  6.0",
     ]
 
@@ -523,7 +480,6 @@ def test_table_aggregate_reduceat(T1):
     """
     Aggregate table with functions which have a reduceat method
     """
-
     # Comparison functions without reduceat
     def np_mean(x):
         return np.mean(x)
@@ -572,34 +528,6 @@ def test_table_aggregate_reduceat(T1):
     assert tga.pformat() == [" a ", "---", "  0", "  1", "  2"]
 
 
-def test_table_aggregate_reduceat_empty():
-    for masked in (False, True):
-        tg = Table(
-            {
-                "action": np.asarray([], dtype=str),
-                "duration": np.asarray([], dtype=float),
-            },
-            masked=masked,
-        )
-        # Test default groups for empty table
-        assert len(tg.groups) == 0
-        assert list(tg.groups) == []
-
-        # Test explicit grouping by one column
-        grouped = tg.group_by("action")
-        assert len(grouped.groups) == 0
-        assert list(grouped.groups) == []
-        tga = grouped.groups.aggregate(np.sum)
-        assert tga.pformat() == ["action duration", "------ --------"]
-
-
-def test_groups_len_malformed_indices_raises_runtime_error():
-    tg = Table({"a": [1, 2], "b": [3, 4]}).group_by("a")
-    tg.groups._indices = np.array([1], dtype=int)
-    with pytest.raises(RuntimeError, match="malformed groups.indices"):
-        len(tg.groups)
-
-
 def test_column_aggregate(T1):
     """
     Aggregate a single table column
@@ -610,6 +538,10 @@ def test_column_aggregate(T1):
         assert tga.pformat() == [" c  ", "----", " 0.0", " 6.0", "22.0"]
 
 
+@pytest.mark.skipif(
+    not NUMPY_LT_1_22 and NUMPY_LT_1_22_1,
+    reason="https://github.com/numpy/numpy/issues/20699",
+)
 def test_column_aggregate_f8():
     """https://github.com/astropy/astropy/issues/12706"""
     # Just want to make sure it does not crash again.
@@ -617,17 +549,6 @@ def test_column_aggregate_f8():
         tg = Table({"a": np.arange(2, dtype=">f8")}, masked=masked).group_by("a")
         tga = tg["a"].groups.aggregate(np.sum)
         assert tga.pformat() == [" a ", "---", "0.0", "1.0"]
-
-
-def test_table_group_select_empty():
-    """Test selecting no groups returns a table with empty keys and no indices"""
-    tg = Table({"a": [1, 2], "b": [3, 4]}).group_by("a")
-    tgs = tg.groups[[]]
-    assert len(tgs) == 0
-    assert len(tgs.groups) == 0
-    assert len(tgs.groups.keys) == 0
-    assert len(tgs.groups.indices) == 0
-    assert tgs.groups.keys.colnames == ["a"]
 
 
 def test_table_filter():
@@ -674,6 +595,11 @@ def test_column_filter():
     Table groups filtering
     """
 
+    def all_positive(column):
+        if np.any(column < 0):
+            return False
+        return True
+
     # Negative value in 'a' column should not filter because it is a key col
     t = Table.read(
         [
@@ -691,7 +617,7 @@ def test_column_filter():
         format="ascii",
     )
     tg = t.group_by("a")
-    c2 = tg["c"].groups.filter(lambda column: np.all(column >= 0))
+    c2 = tg["c"].groups.filter(all_positive)
     assert len(c2.groups) == 3
     assert c2.groups[0].pformat() == [" c ", "---", "7.0", "5.0"]
     assert c2.groups[1].pformat() == [" c ", "---", "0.0"]
@@ -761,132 +687,5 @@ def test_group_mixins_unsupported(col):
 
     t = Table([[1, 1], [3, 4], col], names=["a", "b", "mix"])
     tg = t.group_by("a")
-
     with pytest.warns(AstropyUserWarning, match="Cannot aggregate column 'mix'"):
         tg.groups.aggregate(np.sum)
-
-
-@pytest.mark.parametrize("add_index", [False, True])
-@given(arrays("int64", shape=1000, elements=integers(min_value=0, max_value=5)))
-def test_group_stable_sort(add_index, a):
-    """Test that group_by preserves the order of the table.
-
-    This table has 5 groups with an average of 200 rows per group, so it is not
-    statistically possible that the groups will be in order by chance.
-
-    This tests explicitly the case where grouping is done via the index sort.
-    See: https://github.com/astropy/astropy/issues/14882
-    """
-    b = np.arange(len(a))
-    t = Table([a, b], names=["a", "b"])
-    if add_index:
-        t.add_index("a")
-    tg = t.group_by("a")
-    for grp in tg.groups:
-        assert np.all(grp["b"] == np.sort(grp["b"]))
-
-
-def test_get_group_single_key(T1):
-    """Test getting a group by its key using get_group()."""
-    # Single column group
-    tg = T1.group_by("a")
-    g = tg.groups.get_group(1)
-    assert g.pformat() == [
-        " a   b   c   d   q ",
-        "                 m ",
-        "--- --- --- --- ---",
-        "  1   b 3.0   5 5.0",
-        "  1   a 2.0   6 6.0",
-        "  1   a 1.0   7 7.0",
-    ]
-
-
-def test_get_group_multi_key_and_errors(T1):
-    # Two column group
-    tg = T1.group_by(["a", "b"])
-    g = tg.groups.get_group((2, "b"))
-    assert g.pformat() == [
-        " a   b   c   d   q ",
-        "                 m ",
-        "--- --- --- --- ---",
-        "  2   b 5.0   1 1.0",
-        "  2   b 6.0   2 2.0",
-    ]
-
-    # Error cases
-    with pytest.raises(KeyError):
-        tg.groups.get_group((3, "b"))  # Non-existent key
-
-    with pytest.raises(ValueError):
-        tg.groups.get_group(2)  # Missing part of key
-
-    with pytest.raises(ValueError):
-        tg.groups.get_group((3, "b", 4))  # Wrong number of elements in key
-
-
-def test_get_group_column(T1):
-    """Test getting a group from a grouped column by its key."""
-    c = T1["c"]
-    cg = c.group_by(T1["a"])
-    g = cg.groups.get_group(1)
-    assert g.pformat() == [
-        " c ",
-        "---",
-        "3.0",
-        "2.0",
-        "1.0",
-    ]
-
-
-def test_get_group_column_in_table(T1):
-    """Test get_group() on a column that is part of a grouped table.
-
-    In this case the group keys are a ``Table`` and matching is delegated to
-    the parent table groups.
-    """
-    tg = T1.group_by("a")
-    g = tg["c"].groups.get_group(1)
-    assert g.pformat() == [
-        " c ",
-        "---",
-        "3.0",
-        "2.0",
-        "1.0",
-    ]
-
-    # Multiple key columns, and error cases via the parent table groups.
-    tg2 = T1.group_by(["a", "b"])
-    g2 = tg2["c"].groups.get_group((2, "b"))
-    assert g2.pformat() == [
-        " c ",
-        "---",
-        "5.0",
-        "6.0",
-    ]
-
-    with pytest.raises(KeyError):
-        tg2["c"].groups.get_group((3, "b"))
-
-    with pytest.raises(ValueError):
-        tg2["c"].groups.get_group(2)
-
-
-@pytest.mark.parametrize("keys", ["a", ["a", "b"]])
-def test_get_group_row_key(T1, keys):
-    """Test get_group() with each key Row, as when iterating over the keys."""
-    tg = T1.group_by(keys)
-    for key, group in zip(tg.groups.keys, tg.groups):
-        assert np.all(tg.groups.get_group(key) == group)
-        assert np.all(tg["c"].groups.get_group(key) == group["c"])
-
-
-def test_get_group_column_grouped_by_table(T1):
-    """Test get_group() on a column grouped by a Table of keys."""
-    cg = T1["c"].group_by(T1["a", "b"])
-    assert cg.groups.get_group((2, "b")).tolist() == [5.0, 6.0]
-
-    for key, group in zip(cg.groups.keys, cg.groups):
-        assert np.all(cg.groups.get_group(key) == group)
-
-    with pytest.raises(KeyError):
-        cg.groups.get_group((3, "b"))

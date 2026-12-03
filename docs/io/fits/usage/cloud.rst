@@ -8,7 +8,7 @@ Obtaining subsets from cloud-hosted FITS files
 Astropy offers support for extracting data from FITS files stored in the cloud.
 Specifically, the `astropy.io.fits.open` function accepts the ``use_fsspec``
 and ``fsspec_kwargs`` parameters, which allow remote files to be accessed in an
-efficient way using the |fsspec| package.
+efficient way using the `fsspec`_ package.
 
 ``fsspec`` is an optional dependency of Astropy which supports reading
 files from a range of remote and distributed storage backends, such as Amazon
@@ -70,10 +70,9 @@ two *lazy data loading* features available in Astropy:
    This parameter is set to ``True`` by default.  You do not need to pass it
    explicitly, unless you changed its default value in the
    :ref:`astropy:astropy_config`.
-2. The `ImageHDU.section` and `CompImageHDU.section` properties enables a
-   subset of a data array to be read into memory without downloading the entire
-   image or cube. See the :ref:`astropy:data-sections` part of the documentation
-   for more details.
+2. The `ImageHDU.section` property enables a subset of a data array to be
+   read into memory without downloading the entire image or cube. See the
+   :ref:`astropy:data-sections` part of the documentation for more details.
 
 Additional tips for achieving good performance when working with remote files
 are provided in the :ref:`astropy:optimizing_fsspec` section further down
@@ -81,11 +80,11 @@ this page.
 
 .. note::
 
-    The `ImageHDU.section` and `CompImageHDU.section` feature is only efficient
-    for files that are not externally compressed (such as ``.fits.gz`` files).
-    Files that are compressed using internal tile compression should work properly.
-    Use ``.section`` on an externally compressed image will cause the whole FITS
-    file to be downloaded.
+    The `ImageHDU.section` feature is only available for uncompressed FITS
+    image extensions.  This includes file-level compression like gzip as
+    well as compression internal to the FITS format, like tile compression.
+    Attempting to use ``.section`` on a compressed image will yield an
+    `AttributeError`.
 
 
 Subsetting FITS files hosted in Amazon S3 cloud storage
@@ -93,7 +92,7 @@ Subsetting FITS files hosted in Amazon S3 cloud storage
 
 The FITS file used in the example above also happens to be available via
 Amazon cloud storage, where it is stored in a `public S3 bucket
-<https://registry.opendata.aws/mast-hst/>`__ at the following location::
+<https://registry.opendata.aws/hst/>`__ at the following location::
 
     >>> s3_uri = "s3://stpubdata/hst/public/j8pu/j8pu0y010/j8pu0y010_drc.fits"
 
@@ -115,7 +114,7 @@ your code is running on a server in the same Amazon cloud region as the data.
 .. note::
 
     To open paths with prefix ``s3://``, fsspec requires an optional dependency
-    called |s3fs|.  A ``ModuleNotFoundError`` will be raised if this dependency
+    called `s3fs`_.  A ``ModuleNotFoundError`` will be raised if this dependency
     is missing. See :ref:`installing-astropy` for details on installing optional
     dependencies.
 
@@ -146,7 +145,7 @@ access keys, to the `fsspec.open` function as follows:
     Including secret access keys inside Python code is dangerous because you
     may accidentally end up revealing your keys when you share your code with
     others. A better practice is to store your access keys via a configuration
-    file or environment variables. See the |s3fs| documentation for guidance.
+    file or environment variables. See the `s3fs`_ documentation for guidance.
 
 
 Using :class:`~astropy.nddata.Cutout2D` with cloud-hosted FITS files
@@ -187,6 +186,17 @@ in combination with ``use_fsspec=True`` and ``.section`` as follows:
     ...                       position=position,
     ...                       size=size,
     ...                       wcs=wcs)
+
+As a final step, you can plot the cutout using Matplotlib as follows:
+
+.. doctest-requires:: fsspec
+
+    >>> import matplotlib.pyplot as plt
+    >>> from astropy.visualization import astropy_mpl_style
+    ...
+    >>> plt.style.use(astropy_mpl_style)  # doctest: +REMOTE_DATA
+    >>> plt.figure()  # doctest: +REMOTE_DATA +IGNORE_OUTPUT
+    >>> plt.imshow(cutout.data, cmap='gray')  # doctest: +REMOTE_DATA +IGNORE_OUTPUT
 
 See :ref:`cutout_images` for more details on this feature.
 
@@ -234,32 +244,24 @@ Configuring the ``fsspec`` block size and download strategy
 
 The ``fsspec`` package supports different data reading and caching strategies
 which aim to find a balance between the number of network requests on one hand
-and the total amount of data transferred on the other hand.  By default,
-``fsspec`` will attempt to download data in large contiguous blocks using a
-buffered *read ahead* strategy, similar to the strategy that is employed
-when operating systems load local files into memory.
+and the total amount of data transferred on the other hand.  By default, fsspec
+will attempt to download data in large contiguous blocks using a buffered
+*read ahead* strategy, similar to the strategy that is employed when operating
+systems load local files into memory.
 
-You can tune the performance of ``fsspec``'s buffering strategy by passing custom
-``block_size`` and ``cache_type`` parameters to `fsspec.filesystem`, and passing
-the filesystem into the ``fsspec_filesystem`` keyword argument in `astropy.io.fits.open`.
+You can tune the performance of fsspec's buffering strategy by passing custom
+``block_size`` and ``cache_type`` parameters to `fsspec.open`.  You can pass
+these parameters via the ``fsspec_kwargs`` argument of `astropy.io.fits.open`.
 For example, we can configure fsspec to make buffered reads with a minimum
 ``block_size`` of 1 MB as follows:
 
 .. doctest-requires:: fsspec
 
-    >>> import fsspec
-    >>> fsspec_fs = fsspec.filesystem(
-    ...     protocol="s3",
-    ...     anon=True,
-    ...     block_size=1_000_000,
-    ...     cache_type="bytes"
-    ... )
-    >>> with fits.open(
-    ...     s3_uri, fsspec_filesystem=fsspec_fs, fsspec_kwargs={"anon": True}
-    ... ) as hdul:  # doctest: +REMOTE_DATA
+    >>> fsspec_kwargs = {"block_size": 1_000_000, "cache_type": "bytes"}
+    >>> with fits.open(url, use_fsspec=True, fsspec_kwargs=fsspec_kwargs) as hdul:  # doctest: +REMOTE_DATA
     ...     cutout = hdul[1].section[10:20, 30:50]
 
 The ideal configuration will depend on the latency and throughput of the
 network, as well as the exact shape and volume of the data you seek to obtain.
 
-See the |fsspec| documentation for more information on its options.
+See the `fsspec documentation <fsspec_>`_ for more information on its options.

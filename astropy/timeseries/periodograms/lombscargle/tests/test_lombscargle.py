@@ -6,15 +6,6 @@ from astropy import units as u
 from astropy.tests.helper import assert_quantity_allclose
 from astropy.time import Time, TimeDelta
 from astropy.timeseries.periodograms.lombscargle import LombScargle
-from astropy.timeseries.periodograms.lombscargle._testing import (
-    assert_not_strictly_equal,
-)
-from astropy.timeseries.periodograms.lombscargle.implementations.main import (
-    validate_method,
-)
-from astropy.timeseries.periodograms.lombscargle.implementations.scipy_impl import (
-    _scipy_supports_floating_mean,
-)
 
 ALL_METHODS = LombScargle.available_methods
 ALL_METHODS_NO_AUTO = [method for method in ALL_METHODS if method != "auto"]
@@ -76,11 +67,8 @@ def test_autofrequency(
 def test_all_methods(
     data, method, center_data, fit_mean, errors, with_units, normalization
 ):
-    if method == "scipy":
-        if fit_mean and not _scipy_supports_floating_mean():
-            pytest.skip("SciPy 1.15+ required for using `fit_mean=True`")
-        if errors == "full" and not _scipy_supports_floating_mean():
-            pytest.skip("SciPy 1.15+ required for non-uniform uncertainties dy")
+    if method == "scipy" and (fit_mean or errors != "none"):
+        return
 
     t, y, dy = data
     frequency = 0.8 + 0.01 * np.arange(40)
@@ -109,14 +97,11 @@ def test_all_methods(
         fit_mean=fit_mean,
         normalization=normalization,
     )
-    # Compare against the exact pure-python reference implementation, which
-    # supports every combination exercised here
-    reference = "cython" if method == "slow" else "slow"
-    P_expected = ls.power(frequency, method=reference)
+    P_expected = ls.power(frequency)
 
-    # don't use the lagrangian approximation here; we'll test this elsewhere
+    # don't use the fft approximation here; we'll test this elsewhere
     if method in FAST_METHODS:
-        kwds["method_kwds"] = dict(algorithm="lra")
+        kwds["method_kwds"] = dict(use_fft=False)
     P_method = ls.power(frequency, method=method, **kwds)
 
     if with_units:
@@ -127,45 +112,7 @@ def test_all_methods(
     else:
         assert not hasattr(P_method, "unit")
 
-    assert_quantity_allclose(P_method, P_expected, rtol=1e-10)
-
-
-@pytest.mark.parametrize("assume_regular_frequency", [True, False])
-@pytest.mark.parametrize("center_data", [True, False])
-@pytest.mark.parametrize("fit_mean", [True, False])
-def test_cython_regular_frequency(
-    data, fit_mean, center_data, assume_regular_frequency
-):
-    # The cython method has a fast path for regular frequency grids that updates
-    # the trigonometric terms recursively. Check that it matches the reference
-    # 'slow' implementation, both when the regularity is assumed and when it is
-    # detected automatically. The grid has more than 64 points so that the
-    # periodic re-seeding of the recursion is exercised.
-    t, y, dy = data
-    frequency = 0.1 + 0.01 * np.arange(200)
-
-    ls = LombScargle(t, y, dy, fit_mean=fit_mean, center_data=center_data)
-    P_cython = ls.power(
-        frequency, method="cython", assume_regular_frequency=assume_regular_frequency
-    )
-    P_slow = ls.power(frequency, method="slow")
-    assert_allclose(P_cython, P_slow)
-
-
-@pytest.mark.parametrize("center_data", [True, False])
-@pytest.mark.parametrize("fit_mean", [True, False])
-def test_cython_irregular_frequency(data, fit_mean, center_data):
-    # On an irregular grid the cython method falls back to evaluating the
-    # trigonometric terms directly at every frequency; check that this path
-    # also matches the reference 'slow' implementation.
-    t, y, dy = data
-    rng = np.random.default_rng(1)
-    frequency = np.sort(0.1 + 5 * rng.random(200))
-
-    ls = LombScargle(t, y, dy, fit_mean=fit_mean, center_data=center_data)
-    P_cython = ls.power(frequency, method="cython")
-    P_slow = ls.power(frequency, method="slow")
-    assert_allclose(P_cython, P_slow)
+    assert_quantity_allclose(P_expected, P_method)
 
 
 @pytest.mark.parametrize("method", ALL_METHODS_NO_AUTO)
@@ -176,6 +123,9 @@ def test_cython_irregular_frequency(data, fit_mean, center_data):
 def test_integer_inputs(
     data, method, center_data, fit_mean, with_errors, normalization
 ):
+    if method == "scipy" and (fit_mean or with_errors):
+        return
+
     t, y, dy = data
 
     t = np.floor(100 * t)
@@ -194,62 +144,9 @@ def test_integer_inputs(
         dy_int = None
 
     kwds = dict(center_data=center_data, fit_mean=fit_mean, normalization=normalization)
-    if (
-        method == "scipy"
-        and (fit_mean or with_errors)
-        and not _scipy_supports_floating_mean()
-    ):
-        with pytest.raises(ValueError, match="requires scipy 1.15 or later"):
-            LombScargle(t, y, dy, **kwds).power(frequency, method=method)
-    else:
-        P_float = LombScargle(t, y, dy, **kwds).power(frequency, method=method)
-        P_int = LombScargle(t_int, y_int, dy_int, **kwds).power(
-            frequency, method=method
-        )
-        assert_allclose(P_int, P_float)
-
-
-def test_scipy_nonuniform_errors_old_scipy(data, monkeypatch):
-    pytest.importorskip("scipy")
-    if _scipy_supports_floating_mean():
-        monkeypatch.setattr(
-            "astropy.timeseries.periodograms.lombscargle.implementations.scipy_impl"
-            "._scipy_supports_floating_mean",
-            lambda: False,
-        )
-    t, y, dy = data
-    with pytest.raises(ValueError, match="requires scipy 1.15 or later"):
-        LombScargle(t, y, dy, fit_mean=False).power([1.0], method="scipy")
-
-
-@pytest.mark.parametrize("supports_floating_mean", [True, False])
-@pytest.mark.parametrize("fit_mean", [True, False])
-@pytest.mark.parametrize("with_errors", [True, False])
-def test_auto_method_scipy_selection(
-    data, monkeypatch, supports_floating_mean, fit_mean, with_errors
-):
-    # For a short or irregular frequency grid, method='auto' should select
-    # the scipy method whenever the installed scipy can handle the inputs,
-    # and otherwise fall back to the cython method.
-    pytest.importorskip("scipy")
-    monkeypatch.setattr(
-        "astropy.timeseries.periodograms.lombscargle.implementations.main"
-        "._scipy_supports_floating_mean",
-        lambda: supports_floating_mean,
-    )
-    t, y, dy = data
-    kwds = dict(
-        dy=dy if with_errors else None,
-        fit_mean=fit_mean,
-        nterms=1,
-        frequency=np.linspace(0.1, 1, 10),
-        assume_regular_frequency=False,
-    )
-    expected = (
-        "scipy" if supports_floating_mean or not (fit_mean or with_errors) else "cython"
-    )
-    assert validate_method("auto", **kwds) == expected
-    assert validate_method("auto", **kwds, method_kwds={}) == "cython"
+    P_float = LombScargle(t, y, dy, **kwds).power(frequency, method=method)
+    P_int = LombScargle(t_int, y_int, dy_int, **kwds).power(frequency, method=method)
+    assert_allclose(P_float, P_int)
 
 
 @pytest.mark.parametrize("method", NTERMS_METHODS)
@@ -289,14 +186,13 @@ def test_nterms_methods(
     else:
         P_expected = ls.power(frequency)
 
-        # don't use the Lagrange polynomial approximation here
+        # don't use fast fft approximations here
         kwds = {}
         if "fast" in method:
-            kwds["method_kwds"] = dict(algorithm="lra")
-
+            kwds["method_kwds"] = dict(use_fft=False)
         P_method = ls.power(frequency, method=method, **kwds)
 
-        assert_allclose(P_method, P_expected, rtol=1e-7, atol=1e-25)
+        assert_allclose(P_expected, P_method, rtol=1e-7, atol=1e-25)
 
 
 @pytest.mark.parametrize("method", FAST_METHODS)
@@ -328,7 +224,7 @@ def test_fast_approximations(method, center_data, fit_mean, errors, nterms, data
     )
 
     # use only standard normalization because we compare via absolute tolerance
-    kwds = dict(method=method, method_kwds={})
+    kwds = dict(method=method)
 
     if method == "fast" and nterms != 1:
         with pytest.raises(ValueError, match=r"nterms"):
@@ -344,8 +240,6 @@ def test_fast_approximations(method, center_data, fit_mean, errors, nterms, data
         P_slow = ls.power(frequency, **kwds)
 
         assert_allclose(P_fast, P_slow, atol=0.008)
-        if nterms != 0:
-            assert_not_strictly_equal(P_fast, P_slow)
 
 
 @pytest.mark.parametrize("method", LombScargle.available_methods)

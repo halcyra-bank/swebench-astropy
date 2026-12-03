@@ -1,7 +1,6 @@
 import abc
 
-from astropy.wcs.wcsapi.low_level_api import BaseLowLevelWCS
-from astropy.wcs.wcsapi.utils import wcs_info_str
+from astropy.wcs.wcsapi import BaseLowLevelWCS, wcs_info_str
 
 
 class BaseWCSWrapper(BaseLowLevelWCS, metaclass=abc.ABCMeta):
@@ -15,9 +14,7 @@ class BaseWCSWrapper(BaseLowLevelWCS, metaclass=abc.ABCMeta):
     Parameters
     ----------
     wcs : `astropy.wcs.wcsapi.BaseLowLevelWCS`
-        The WCS object to wrap.
-    *args, **kwargs
-        Additional arguments, which are ignored by this base class.
+        The WCS object to wrap
     """
 
     def __init__(self, wcs, *args, **kwargs):
