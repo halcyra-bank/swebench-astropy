@@ -5,50 +5,40 @@ associated units. `Quantity` objects support operations like ordinary numbers,
 but will deal with unit conversions internally.
 """
 
-import builtins
-import contextlib
+# STDLIB
 import numbers
 import operator
 import re
 import warnings
-from collections.abc import Collection
 from fractions import Fraction
-from typing import ClassVar, Final, Self
 
+# THIRD PARTY
 import numpy as np
 
+# LOCAL
 from astropy import config as _config
+from astropy.utils.compat import NUMPY_LT_1_20, NUMPY_LT_1_22
+from astropy.utils.compat.misc import override__dir__
 from astropy.utils.data_info import ParentDtypeInfo
-from astropy.utils.exceptions import AstropyWarning
+from astropy.utils.exceptions import AstropyDeprecationWarning, AstropyWarning
+from astropy.utils.misc import isiterable
 
-from .core import Unit, UnitBase, dimensionless_unscaled, get_current_unit_registry
-from .errors import UnitConversionError, UnitsError, UnitTypeError
-from .format import Base, Latex
+from .core import (
+    Unit, UnitBase, UnitConversionError, UnitsError, UnitTypeError, dimensionless_unscaled,
+    get_current_unit_registry)
+from .format.latex import Latex
 from .quantity_helper import can_have_arbitrary_unit, check_output, converters_and_unit
 from .quantity_helper.function_helpers import (
-    DISPATCHED_FUNCTIONS,
-    FUNCTION_HELPERS,
-    SUBCLASS_SAFE_FUNCTIONS,
-    UNIT_FROM_LIKE_ARG,
-    UNSUPPORTED_FUNCTIONS,
-)
-from .structured import StructuredUnit, _structured_unit_like_dtype
-from .typing import QuantityLike
+    DISPATCHED_FUNCTIONS, FUNCTION_HELPERS, SUBCLASS_SAFE_FUNCTIONS, UNSUPPORTED_FUNCTIONS)
+from .structured import StructuredUnit
 from .utils import is_effectively_unity
 
-__all__ = [
-    "Quantity",
-    "QuantityInfo",
-    "QuantityInfoBase",
-    "SpecificTypeQuantity",
-    "allclose",
-    "isclose",
-    "preserve_dtype_by_default",
-]
+__all__ = ["Quantity", "SpecificTypeQuantity",
+           "QuantityInfoBase", "QuantityInfo", "allclose", "isclose"]
 
 
 # We don't want to run doctests in the docstrings we inherit from Numpy
-__doctest_skip__ = ["Quantity.*"]
+__doctest_skip__ = ['Quantity.*']
 
 _UNIT_NOT_INITIALISED = "(Unit not initialised)"
 _UFUNCS_FILTER_WARNINGS = {np.arcsin, np.arccos, np.arccosh, np.arctanh}
@@ -56,85 +46,22 @@ _UFUNCS_FILTER_WARNINGS = {np.arcsin, np.arccos, np.arccosh, np.arctanh}
 
 class Conf(_config.ConfigNamespace):
     """
-    Configuration parameters for Quantity.
+    Configuration parameters for Quantity
     """
-
-    latex_array_threshold = _config.ConfigItem(
-        100,
-        "The maximum size an array Quantity can be before its LaTeX "
+    latex_array_threshold = _config.ConfigItem(100,
+        'The maximum size an array Quantity can be before its LaTeX '
         'representation for IPython gets "summarized" (meaning only the first '
         'and last few elements are shown with "..." between). Setting this to a '
-        "negative number means that the value will instead be whatever numpy "
-        "gets from get_printoptions.",
-    )
-    quantity_convert_int_to_float = _config.ConfigItem(
-        ["default", "always", "never"],
-        "Whether integer values are converted to float when a Quantity is "
-        "created without an explicit ``dtype``. With ``default`` the conversion "
-        "is done, but a particular context may override it, as when a column is "
-        "added to a QTable. With ``always`` the conversion is done and such "
-        "overrides are ignored. With ``never`` integer values keep their dtype.",
-    )
+        'negative number means that the value will instead be whatever numpy '
+        'gets from get_printoptions.')
 
 
 conf = Conf()
 
 
-@contextlib.contextmanager
-def preserve_dtype_by_default():
-    """Context in which integer input keeps its dtype when creating a Quantity.
-
-    Use this for an operation that should not change the dtype of what it is
-    given.  Inside astropy, adding a column to a `~astropy.table.QTable` and
-    reconstructing a serialized column both do so, which is why an integer
-    column with a unit keeps its dtype.
-
-    An explicit ``dtype`` argument is still honored inside the context, and
-    setting the ``quantity_convert_int_to_float`` configuration item to
-    ``always`` overrides the context, giving the conversion to float of astropy
-    7.x and earlier.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> import astropy.units as u
-    >>> data = np.array([1, 2], dtype="int64")
-    >>> with u.preserve_dtype_by_default():
-    ...     q = u.Quantity(data, u.ct)
-    >>> q.dtype
-    dtype('int64')
-    """
-    convert = conf.quantity_convert_int_to_float
-    with conf.set_temp(
-        "quantity_convert_int_to_float", "never" if convert == "default" else convert
-    ):
-        yield
-
-
-def _upcast_int_to_float(dtype_arg):
-    """Whether integer or object input should be upcast to float.
-
-    Parameters
-    ----------
-    dtype_arg : object
-        The ``dtype`` argument as passed to `Quantity`.  `numpy.inexact` is an
-        explicit request to upcast; ``np._NoValue`` means no dtype was given
-        and it is up to the ``quantity_convert_int_to_float`` configuration
-        item; anything else is a real dtype and settles the question itself.
-
-    Notes
-    -----
-    Call this only for input that is actually integer or object and might thus
-    be upcast, since reading a ``ConfigItem`` is far from free (~1 us).
-    """
-    return dtype_arg is np.inexact or (
-        dtype_arg is np._NoValue and conf.quantity_convert_int_to_float != "never"
-    )
-
-
 class QuantityIterator:
     """
-    Flat iterator object to iterate over Quantities.
+    Flat iterator object to iterate over Quantities
 
     A `QuantityIterator` iterator is returned by ``q.flat`` for any Quantity
     ``q``.  It allows iterating over the array as if it were a 1-D array,
@@ -162,8 +89,8 @@ class QuantityIterator:
     def __iter__(self):
         return self
 
-    def __getitem__(self, index):
-        out = self._dataiter.__getitem__(index)
+    def __getitem__(self, indx):
+        out = self._dataiter.__getitem__(indx)
         # For single elements, ndarray.flat.__getitem__ returns scalars; these
         # need a new view as a Quantity.
         if isinstance(out, type(self._quantity)):
@@ -175,6 +102,9 @@ class QuantityIterator:
         self._dataiter[index] = self._quantity._to_own_unit(value)
 
     def __next__(self):
+        """
+        Return the next value, or raise StopIteration.
+        """
         out = next(self._dataiter)
         # ndarray.flat._dataiter returns scalars, so need a view as a Quantity.
         return self._quantity._new_view(out)
@@ -184,7 +114,7 @@ class QuantityIterator:
     def __len__(self):
         return len(self._dataiter)
 
-    # Properties and methods to match `numpy.ndarray.flatiter`
+    #### properties and methods to match `numpy.ndarray.flatiter` ####
 
     @property
     def base(self):
@@ -210,12 +140,12 @@ class QuantityInfoBase(ParentDtypeInfo):
     # This is on a base class rather than QuantityInfo directly, so that
     # it can be used for EarthLocationInfo yet make clear that that class
     # should not be considered a typical Quantity subclass by Table.
-    attrs_from_parent = {"dtype", "unit"}  # dtype and unit taken from parent
+    attrs_from_parent = {'dtype', 'unit'}  # dtype and unit taken from parent
     _supports_indexing = True
 
     @staticmethod
     def default_format(val):
-        return f"{val.value}"
+        return f'{val.value}'
 
     @staticmethod
     def possible_string_format_functions(format_):
@@ -238,12 +168,11 @@ class QuantityInfo(QuantityInfoBase):
     required when the object is used as a mixin column within a table, but can
     be used as a general way to store meta information.
     """
+    _represent_as_dict_attrs = ('value', 'unit')
+    _construct_from_dict_args = ['value']
+    _represent_as_dict_primary_data = 'value'
 
-    _represent_as_dict_attrs: tuple[str, ...] = ("value", "unit")
-    _construct_from_dict_args = ["value"]
-    _represent_as_dict_primary_data = "value"
-
-    def new_like(self, cols, length, metadata_conflicts="warn", name=None):
+    def new_like(self, cols, length, metadata_conflicts='warn', name=None):
         """
         Return a new Quantity instance which is consistent with the
         input ``cols`` and has ``length`` rows.
@@ -259,7 +188,7 @@ class QuantityInfo(QuantityInfoBase):
             Length of the output column object
         metadata_conflicts : str ('warn'|'error'|'silent')
             How to handle metadata conflicts
-        name : str or None
+        name : str
             Output column name
 
         Returns
@@ -268,23 +197,21 @@ class QuantityInfo(QuantityInfoBase):
             Empty instance of this class consistent with ``cols``
 
         """
+
         # Get merged info attributes like shape, dtype, format, description, etc.
-        attrs = self.merge_cols_attributes(
-            cols, metadata_conflicts, name, ("meta", "format", "description")
-        )
+        attrs = self.merge_cols_attributes(cols, metadata_conflicts, name,
+                                           ('meta', 'format', 'description'))
 
         # Make an empty quantity using the unit of the last one.
-        shape = (length,) + attrs.pop("shape")
-        dtype = attrs.pop("dtype")
+        shape = (length,) + attrs.pop('shape')
+        dtype = attrs.pop('dtype')
         # Use zeros so we do not get problems for Quantity subclasses such
         # as Longitude and Latitude, which cannot take arbitrary values.
         data = np.zeros(shape=shape, dtype=dtype)
         # Get arguments needed to reconstruct class
-        map = {
-            key: (data if key == "value" else getattr(cols[-1], key))
-            for key in self._represent_as_dict_attrs
-        }
-        map["copy"] = None
+        map = {key: (data if key == 'value' else getattr(cols[-1], key))
+               for key in self._represent_as_dict_attrs}
+        map['copy'] = False
         out = self._construct_from_dict(map)
 
         # Set remaining info attributes
@@ -306,48 +233,6 @@ class QuantityInfo(QuantityInfoBase):
         arrays : list of ndarray
         """
         return [self._parent]
-
-
-# For parsing a string with a number or list of numbers and a unit.  The first
-# part of the regex string matches any integer/float; the second parts adds
-# possible trailing .+-, which will break the float function in
-# _parse_quantity_string and ensure things like 1.2.3deg won't work.
-NUM: Final = r"""
-    [+-]?
-    ((\d+\.?\d*)|(\.\d+)|([nN][aA][nN])|
-    ([iI][nN][fF]([iI][nN][iI][tT][yY]){0,1}))
-    ([eE][+-]?\d+)?
-    [.+-]?
-"""
-# List of numbers separated by "," or whitespace.
-VECTOR_COMMA: Final = rf"""
-    \[\s*
-    {NUM}
-    (?: (\s*,\s*){NUM})*
-    (\s*,\s*)?
-    \s*\]
-"""
-VECTOR_WSPACE: Final = rf"""
-    \[\s*
-    {NUM}
-    (?: (\s+){NUM})*
-    \s*\]
-"""
-VECTOR_1D: Final = rf"{VECTOR_COMMA} | {VECTOR_WSPACE}"
-NUMBER_PATTERN: Final = re.compile(rf"\s*(?:{NUM}|{VECTOR_1D})\s*", re.VERBOSE)
-
-
-def _parse_quantity_string(string: str) -> tuple[float | list[float], Unit]:
-    """Parse a string as a number or list of numbers.
-
-    Returns a tuple of value (float or array) and unit.
-    Raises if not possible.
-    """
-    v = re.match(NUMBER_PATTERN, string)
-    items = v.group().replace(",", " ").strip().strip("[]").split()
-    value = [float(a) for a in items] if "[" in string else float(items[0])
-    unit = Unit(unit_str) if (unit_str := v.string[v.end() :].strip()) else None
-    return value, unit
 
 
 class Quantity(np.ndarray):
@@ -373,11 +258,9 @@ class Quantity(np.ndarray):
         The dtype of the resulting Numpy array or scalar that will
         hold the value.  If not provided, it is determined from the input,
         except that any integer and (non-Quantity) object inputs are converted
-        to float by default, as set by the ``quantity_convert_int_to_float``
-        configuration item.
+        to float by default.
         If `None`, the normal `numpy.dtype` introspection is used, e.g.
-        preventing upcasting of integers.  If `numpy.inexact`, integer and
-        object inputs are converted to float whatever the configuration says.
+        preventing upcasting of integers.
 
     copy : bool, optional
         If `True` (default), then the value is copied.  Otherwise, a copy will
@@ -399,7 +282,7 @@ class Quantity(np.ndarray):
 
     ndmin : int, optional
         Specifies the minimum number of dimensions that the resulting array
-        should have.  Ones will be prepended to the shape as needed to meet
+        should have.  Ones will be pre-pended to the shape as needed to meet
         this requirement.  This parameter is ignored if the input is a
         `Quantity` and ``copy=False``.
 
@@ -419,7 +302,6 @@ class Quantity(np.ndarray):
     Unless the ``dtype`` argument is explicitly specified, integer
     or (non-Quantity) object inputs are converted to `float` by default.
     """
-
     # Need to set a class-level default for _equivalencies, or
     # Constants can not initialize properly
     _equivalencies = []
@@ -458,9 +340,10 @@ class Quantity(np.ndarray):
 
         Returns
         -------
-        `typing.Annotated`, `astropy.units.Unit`, or `astropy.units.PhysicalType`
+        `typing.Annotated`, `typing_extensions.Annotated`, `astropy.units.Unit`, or `astropy.units.PhysicalType`
             Return type in this preference order:
-            * `typing.Annotated`
+            * if python v3.9+ : `typing.Annotated`
+            * if :mod:`typing_extensions` is installed : `typing_extensions.Annotated`
             * `astropy.units.Unit` or `astropy.units.PhysicalType`
 
         Raises
@@ -483,9 +366,11 @@ class Quantity(np.ndarray):
 
         Notes
         -----
-        |Quantity| types are also static-type compatible.
+        With Python 3.9+ or :mod:`typing_extensions`, |Quantity| types are also
+        static-type compatible.
         """
-        from typing import Annotated
+        # LOCAL
+        from ._typing import HAS_ANNOTATED, Annotated
 
         # process whether [unit] or [unit, shape, ptype]
         if isinstance(unit_shape_dtype, tuple):  # unit, shape, dtype
@@ -504,87 +389,92 @@ class Quantity(np.ndarray):
             try:
                 unit = get_physical_type(target)
             except (TypeError, ValueError, KeyError):  # KeyError for Enum
-                raise TypeError(
-                    "unit annotation is not a Unit or PhysicalType"
-                ) from None
+                raise TypeError("unit annotation is not a Unit or PhysicalType") from None
+
+        # Allow to sort of work for python 3.8- / no typing_extensions
+        # instead of bailing out, return the unit for `quantity_input`
+        if not HAS_ANNOTATED:
+            warnings.warn("Quantity annotations are valid static type annotations only"
+                          " if Python is v3.9+ or `typing_extensions` is installed.")
+            return unit
 
         # Quantity does not (yet) properly extend the NumPy generics types,
         # introduced in numpy v1.22+, instead just including the unit info as
         # metadata using Annotated.
         # TODO: ensure we do interact with NDArray.__class_getitem__.
-        return Annotated[cls, unit]
+        return Annotated.__class_getitem__((cls, unit))
 
-    def __new__(  # ruff: ignore[PLR0917]
-        cls: type[Self],
-        value: QuantityLike,
-        unit=None,
-        dtype=np._NoValue,
-        copy=True,
-        order=None,
-        subok=False,
-        ndmin=0,
-    ) -> Self:
+    def __new__(cls, value, unit=None, dtype=np.inexact, copy=True, order=None,
+                subok=False, ndmin=0):
+
         if unit is not None:
             # convert unit first, to avoid multiple string->unit conversions
             unit = Unit(unit)
 
-        # np._NoValue means no dtype was given so final type depends on configuration.
-        # np.inexact is a sentinel for floating-point types meaning preserve the
-        # existing dtype with dtype=None.
-        dtype_arg = dtype
-        if dtype is np._NoValue or dtype is np.inexact:
+        # inexact -> upcast to float dtype
+        float_default = dtype is np.inexact
+        if float_default:
             dtype = None
 
-        # optimize speed for Quantity with no dtype given, copy=None
+        # optimize speed for Quantity with no dtype given, copy=False
         if isinstance(value, Quantity):
             if unit is not None and unit is not value.unit:
                 value = value.to(unit)
                 # the above already makes a copy (with float dtype)
-                copy = None
+                copy = False
 
-            if type(value) is not cls and not (subok and isinstance(value, cls)):
+            if type(value) is not cls and not (subok and
+                                               isinstance(value, cls)):
                 value = value.view(cls)
 
-            if value.dtype.kind in "iu" and _upcast_int_to_float(dtype_arg):
+            if float_default and value.dtype.kind in 'iu':
                 dtype = float
 
-            return np.array(
-                value, dtype=dtype, copy=copy, order=order, subok=True, ndmin=ndmin
-            )
+            return np.array(value, dtype=dtype, copy=copy, order=order,
+                            subok=True, ndmin=ndmin)
 
         # Maybe str, or list/tuple of Quantity? If so, this may set value_unit.
         # To ensure array remains fast, we short-circuit it.
         value_unit = None
         if not isinstance(value, np.ndarray):
             if isinstance(value, str):
-                # A string with a number or list of numbers and possible unit?
+                # The first part of the regex string matches any integer/float;
+                # the second parts adds possible trailing .+-, which will break
+                # the float function below and ensure things like 1.2.3deg
+                # will not work.
+                pattern = (r'\s*[+-]?'
+                           r'((\d+\.?\d*)|(\.\d+)|([nN][aA][nN])|'
+                           r'([iI][nN][fF]([iI][nN][iI][tT][yY]){0,1}))'
+                           r'([eE][+-]?\d+)?'
+                           r'[.+-]?')
+
+                v = re.match(pattern, value)
+                unit_string = None
                 try:
-                    value, value_unit = _parse_quantity_string(value)
-                except Exception as exc:
-                    # Parsing of values and units can lead to same class of
-                    # exception (e.g., ValueError). Pass on units related ones.
-                    if "unit" in str(exc).lower():
-                        raise
-                    msg = f'Cannot parse "{value}" as a {cls.__name__}.'
-                    if "[" not in value:
-                        msg += " It does not start with a number."
-                    raise TypeError(msg)
+                    value = float(v.group())
 
-                if unit is None:
-                    unit = value_unit  # signal no conversion needed below.
+                except Exception:
+                    raise TypeError('Cannot parse "{}" as a {}. It does not '
+                                    'start with a number.'
+                                    .format(value, cls.__name__))
 
-            elif isinstance(value, (list, tuple)) and len(value) > 0:
+                unit_string = v.string[v.end():].strip()
+                if unit_string:
+                    value_unit = Unit(unit_string)
+                    if unit is None:
+                        unit = value_unit  # signal no conversion needed below.
+
+            elif isiterable(value) and len(value) > 0:
+                # Iterables like lists and tuples.
                 if all(isinstance(v, Quantity) for v in value):
-                    # If a list/tuple contains only quantities, stack them,
-                    # which also converts them to the same unit.
-                    value = np.stack(value)
-                    copy = False
-
-                elif (
-                    dtype is None
-                    and not hasattr(value, "dtype")
-                    and isinstance(unit, StructuredUnit)
-                ):
+                    # If a list/tuple containing only quantities, convert all
+                    # to the same unit.
+                    if unit is None:
+                        unit = value[0].unit
+                    value = [q.to_value(unit) for q in value]
+                    value_unit = unit  # signal below that conversion has been done
+                elif (dtype is None and not hasattr(value, 'dtype')
+                      and isinstance(unit, StructuredUnit)):
                     # Special case for list/tuple of values and a structured unit:
                     # ``np.array(value, dtype=None)`` would treat tuples as lower
                     # levels of the array, rather than as elements of a structured
@@ -592,53 +482,46 @@ class Quantity(np.ndarray):
                     # structured dtype of the value.
                     dtype = unit._recursively_get_dtype(value)
 
-        using_default_unit = False
         if value_unit is None:
             # If the value has a `unit` attribute and if not None
             # (for Columns with uninitialized unit), treat it like a quantity.
-            value_unit = getattr(value, "unit", None)
+            value_unit = getattr(value, 'unit', None)
             if value_unit is None:
                 # Default to dimensionless for no (initialized) unit attribute.
                 if unit is None:
-                    using_default_unit = True
                     unit = cls._default_unit
                 value_unit = unit  # signal below that no conversion is needed
             else:
                 try:
                     value_unit = Unit(value_unit)
                 except Exception as exc:
-                    raise TypeError(
-                        f"The unit attribute {value.unit!r} of the input could "
-                        "not be parsed as an astropy Unit."
-                    ) from exc
+                    raise TypeError("The unit attribute {!r} of the input could "
+                                    "not be parsed as an astropy Unit, raising "
+                                    "the following exception:\n{}"
+                                    .format(value.unit, exc))
 
                 if unit is None:
                     unit = value_unit
                 elif unit is not value_unit:
-                    copy = None  # copy will be made in conversion at end
+                    copy = False  # copy will be made in conversion at end
 
-        value = np.array(
-            value, dtype=dtype, copy=copy, order=order, subok=True, ndmin=ndmin
-        )
-
-        # For no-user-input unit, make sure the constructed unit matches the
-        # structure of the data.
-        if using_default_unit and value.dtype.names is not None:
-            unit = value_unit = _structured_unit_like_dtype(value_unit, value.dtype)
+        value = np.array(value, dtype=dtype, copy=copy, order=order,
+                         subok=True, ndmin=ndmin)
 
         # check that array contains numbers or long int objects
-        if value.dtype.kind in "OSU" and not (
-            value.dtype.kind == "O" and isinstance(value.item(0), numbers.Number)
-        ):
-            raise TypeError("The value must be a valid Python or Numpy numeric type.")
+        if (value.dtype.kind in 'OSU' and
+            not (value.dtype.kind == 'O' and
+                 isinstance(value.item(0), numbers.Number))):
+            raise TypeError("The value must be a valid Python or "
+                            "Numpy numeric type.")
 
         # by default, cast any integer, boolean, etc., to float
-        if value.dtype.kind in "iuO" and _upcast_int_to_float(dtype_arg):
+        if float_default and value.dtype.kind in 'iuO':
             value = value.astype(float)
 
         # if we allow subclasses, allow a class from the unit.
         if subok:
-            qcls = getattr(unit, "_quantity_class", cls)
+            qcls = getattr(unit, '_quantity_class', cls)
             if issubclass(qcls, cls):
                 cls = qcls
 
@@ -652,38 +535,41 @@ class Quantity(np.ndarray):
             return value.to(unit)
 
     def __array_finalize__(self, obj):
-        super().__array_finalize__(obj)
+        # Check whether super().__array_finalize should be called
+        # (sadly, ndarray.__array_finalize__ is None; we cannot be sure
+        # what is above us).
+        super_array_finalize = super().__array_finalize__
+        if super_array_finalize is not None:
+            super_array_finalize(obj)
 
         # If we're a new object or viewing an ndarray, nothing has to be done.
         if obj is None or obj.__class__ is np.ndarray:
             return
 
-        # Copy over the unit and possibly info.  Note that the only way the
-        # unit can already be set is if one enters via _new_view(), where the
-        # unit is often different from that of self, and where propagation of
-        # info is not always desirable.
+        # If our unit is not set and obj has a valid one, use it.
         if self._unit is None:
-            unit = getattr(obj, "_unit", None)
+            unit = getattr(obj, '_unit', None)
             if unit is not None:
                 self._set_unit(unit)
 
-            # Copy info if the original had `info` defined.  Because of the way the
-            # DataInfo works, `'info' in obj.__dict__` is False until the
-            # `info` attribute is accessed or set.
-            if "info" in obj.__dict__:
-                self.info = obj.info
+        # Copy info if the original had `info` defined.  Because of the way the
+        # DataInfo works, `'info' in obj.__dict__` is False until the
+        # `info` attribute is accessed or set.
+        if 'info' in obj.__dict__:
+            self.info = obj.info
 
-    def __array_wrap__(self, obj, context=None, return_scalar=False):
+    def __array_wrap__(self, obj, context=None):
+
         if context is None:
             # Methods like .squeeze() created a new `ndarray` and then call
             # __array_wrap__ to turn the array into self's subclass.
             return self._new_view(obj)
 
-        raise NotImplementedError(
-            "__array_wrap__ should not be used with a context any more since all "
-            "use should go through array_function. Please raise an issue on "
-            "https://github.com/astropy/astropy"
-        )
+        raise NotImplementedError('__array_wrap__ should not be used '
+                                  'with a context any more since all use '
+                                  'should go through array_function. '
+                                  'Please raise an issue on '
+                                  'https://github.com/astropy/astropy')
 
     def __array_ufunc__(self, function, method, *inputs, **kwargs):
         """Wrap numpy ufuncs, taking care of units.
@@ -701,70 +587,52 @@ class Quantity(np.ndarray):
 
         Returns
         -------
-        result : `~astropy.units.Quantity` or `NotImplemented`
+        result : `~astropy.units.Quantity`
             Results of the ufunc, with the unit set properly.
         """
         # Determine required conversion functions -- to bring the unit of the
         # input to that expected (e.g., radian for np.sin), or to get
         # consistent units between two inputs (e.g., in np.add) --
         # and the unit of the result (or tuple of units for nout > 1).
-        try:
-            converters, unit = converters_and_unit(function, method, *inputs)
+        converters, unit = converters_and_unit(function, method, *inputs)
 
-            out = kwargs.get("out")
-            # Avoid loop back by turning any Quantity output into array views.
-            if out is not None:
-                # If pre-allocated output is used, check it is suitable.
-                # This also returns array view, to ensure we don't loop back.
-                if function.nout == 1:
-                    out = out[0]
-                out_array = check_output(out, unit, inputs, function=function)
-                # Ensure output argument remains a tuple.
-                kwargs["out"] = (out_array,) if function.nout == 1 else out_array
+        out = kwargs.get('out', None)
+        # Avoid loop back by turning any Quantity output into array views.
+        if out is not None:
+            # If pre-allocated output is used, check it is suitable.
+            # This also returns array view, to ensure we don't loop back.
+            if function.nout == 1:
+                out = out[0]
+            out_array = check_output(out, unit, inputs, function=function)
+            # Ensure output argument remains a tuple.
+            kwargs['out'] = (out_array,) if function.nout == 1 else out_array
 
-            if method == "reduce" and "initial" in kwargs and unit is not None:
-                # Special-case for initial argument for reductions like
-                # np.add.reduce.  This should be converted to the output unit as
-                # well, which is typically the same as the input unit (but can
-                # in principle be different: unitless for np.equal, radian
-                # for np.arctan2, though those are not necessarily useful!)
-                kwargs["initial"] = self._to_own_unit(
-                    kwargs["initial"], check_precision=False, unit=unit
-                )
+        if method == 'reduce' and 'initial' in kwargs and unit is not None:
+            # Special-case for initial argument for reductions like
+            # np.add.reduce.  This should be converted to the output unit as
+            # well, which is typically the same as the input unit (but can
+            # in principle be different: unitless for np.equal, radian
+            # for np.arctan2, though those are not necessarily useful!)
+            kwargs['initial'] = self._to_own_unit(kwargs['initial'],
+                                                  check_precision=False, unit=unit)
 
-            # Same for inputs, but here also convert if necessary.
-            arrays = []
-            for input_, converter in zip(inputs, converters):
-                input_ = getattr(input_, "value", input_)
-                arrays.append(converter(input_) if converter else input_)
+        # Same for inputs, but here also convert if necessary.
+        arrays = []
+        for input_, converter in zip(inputs, converters):
+            input_ = getattr(input_, 'value', input_)
+            arrays.append(converter(input_) if converter else input_)
 
-            # Call our superclass's __array_ufunc__
-            result = super().__array_ufunc__(function, method, *arrays, **kwargs)
-            # If unit is None, a plain array is expected (e.g., comparisons), which
-            # means we're done.
-            # We're also done if the result was None (for method 'at') or
-            # NotImplemented, which can happen if other inputs/outputs override
-            # __array_ufunc__; hopefully, they can then deal with us.
-            if unit is None or result is None or result is NotImplemented:
-                return result
+        # Call our superclass's __array_ufunc__
+        result = super().__array_ufunc__(function, method, *arrays, **kwargs)
+        # If unit is None, a plain array is expected (e.g., comparisons), which
+        # means we're done.
+        # We're also done if the result was None (for method 'at') or
+        # NotImplemented, which can happen if other inputs/outputs override
+        # __array_ufunc__; hopefully, they can then deal with us.
+        if unit is None or result is None or result is NotImplemented:
+            return result
 
-            return self._result_as_quantity(result, unit, out)
-
-        except (TypeError, ValueError, AttributeError) as e:
-            out_normalized = kwargs.get("out", ())
-            inputs_and_outputs = inputs + out_normalized
-            ignored_ufunc = (
-                None,
-                np.ndarray.__array_ufunc__,
-                type(self).__array_ufunc__,
-            )
-            if not all(
-                getattr(type(io), "__array_ufunc__", None) in ignored_ufunc
-                for io in inputs_and_outputs
-            ):
-                return NotImplemented
-            else:
-                raise e
+        return self._result_as_quantity(result, unit, out)
 
     def _result_as_quantity(self, result, unit, out):
         """Turn result into a quantity with the given unit.
@@ -792,30 +660,19 @@ class Quantity(np.ndarray):
         if isinstance(result, (tuple, list)):
             if out is None:
                 out = (None,) * len(result)
-            # Some np.linalg functions return namedtuple, which is handy to access
-            # elements by name, but cannot be directly initialized with an iterator.
-            result_cls = getattr(result, "_make", result.__class__)
-            return result_cls(
+            return result.__class__(
                 self._result_as_quantity(result_, unit_, out_)
-                for (result_, unit_, out_) in zip(result, unit, out)
-            )
+                for (result_, unit_, out_) in
+                zip(result, unit, out))
 
         if out is None:
             # View the result array as a Quantity with the proper unit.
-            return (
-                result
-                if unit is None
-                else self._new_view(result, unit, propagate_info=False)
-            )
+            return result if unit is None else self._new_view(result, unit)
 
-        elif isinstance(out, Quantity):
-            # For given Quantity output, just set the unit. We know the unit
-            # is not None and the output is of the correct Quantity subclass,
-            # as it was passed through check_output.
-            # (We cannot do this unconditionally, though, since it is possible
-            # for out to be ndarray and the unit to be dimensionless.)
-            out._set_unit(unit)
-
+        # For given output, just set the unit. We know the unit is not None and
+        # the output is of the correct Quantity subclass, as it was passed
+        # through check_output.
+        out._set_unit(unit)
         return out
 
     def __quantity_subclass__(self, unit):
@@ -836,8 +693,9 @@ class Quantity(np.ndarray):
         """
         return Quantity, True
 
-    def _new_view(self, obj=None, unit=None, propagate_info=True):
-        """Create a Quantity view of some array-like input, and set the unit.
+    def _new_view(self, obj=None, unit=None):
+        """
+        Create a Quantity view of some array-like input, and set the unit
 
         By default, return a view of ``obj`` of the same class as ``self`` and
         with the same unit.  Subclasses can override the type of class for a
@@ -859,15 +717,9 @@ class Quantity(np.ndarray):
             subclass, and explicitly assigned to the view if given.
             If not given, the subclass and unit will be that of ``self``.
 
-        propagate_info : bool, optional
-            Whether to transfer ``info`` if present.  Default: `True`, as
-            appropriate for, e.g., unit conversions or slicing, where the
-            nature of the object does not change.
-
         Returns
         -------
         view : `~astropy.units.Quantity` subclass
-
         """
         # Determine the unit and quantity subclass that we need for the view.
         if unit is None:
@@ -881,7 +733,7 @@ class Quantity(np.ndarray):
             quantity_subclass = Quantity
         else:
             unit = Unit(unit)
-            quantity_subclass = getattr(unit, "_quantity_class", Quantity)
+            quantity_subclass = getattr(unit, '_quantity_class', Quantity)
             if isinstance(self, quantity_subclass):
                 quantity_subclass, subok = self.__quantity_subclass__(unit)
                 if subok:
@@ -897,41 +749,37 @@ class Quantity(np.ndarray):
         if obj is None:
             obj = self.view(np.ndarray)
         else:
-            obj = np.asanyarray(obj)
+            obj = np.array(obj, copy=False, subok=True)
 
         # Take the view, set the unit, and update possible other properties
         # such as ``info``, ``wrap_angle`` in `Longitude`, etc.
         view = obj.view(quantity_subclass)
         view._set_unit(unit)
         view.__array_finalize__(self)
-        if propagate_info and "info" in self.__dict__:
-            view.info = self.info
         return view
 
     def _set_unit(self, unit):
         """Set the unit.
 
         This is used anywhere the unit is set or modified, i.e., in the
-        initializer, in ``__imul__`` and ``__itruediv__`` for in-place
+        initilizer, in ``__imul__`` and ``__itruediv__`` for in-place
         multiplication and division by another unit, as well as in
         ``__array_finalize__`` for wrapping up views.  For Quantity, it just
         sets the unit, but subclasses can override it to check that, e.g.,
         a unit is consistent.
         """
         if not isinstance(unit, UnitBase):
-            if isinstance(self._unit, StructuredUnit) or isinstance(
-                unit, StructuredUnit
-            ):
+            if (isinstance(self._unit, StructuredUnit)
+                    or isinstance(unit, StructuredUnit)):
                 unit = StructuredUnit(unit, self.dtype)
             else:
                 # Trying to go through a string ensures that, e.g., Magnitudes with
                 # dimensionless physical unit become Quantity with units of mag.
-                unit = Unit(str(unit), parse_strict="silent")
+                unit = Unit(str(unit), parse_strict='silent')
                 if not isinstance(unit, (UnitBase, StructuredUnit)):
                     raise UnitTypeError(
-                        f"{self.__class__.__name__} instances require normal units, "
-                        f"not {unit.__class__} instances."
-                    )
+                        "{} instances require normal units, not {} instances."
+                        .format(type(self).__name__, type(unit)))
 
         self._unit = unit
 
@@ -956,7 +804,7 @@ class Quantity(np.ndarray):
         super().__setstate__(nd_state)
         self.__dict__.update(own_state)
 
-    info: QuantityInfoBase = QuantityInfo()
+    info = QuantityInfo()
 
     def _to_value(self, unit, equivalencies=[]):
         """Helper method for to and to_value."""
@@ -964,9 +812,8 @@ class Quantity(np.ndarray):
             equivalencies = self._equivalencies
         if not self.dtype.names or isinstance(self.unit, StructuredUnit):
             # Standard path, let unit to do work.
-            return self.unit.to(
-                unit, self.view(np.ndarray), equivalencies=equivalencies
-            )
+            return self.unit.to(unit, self.view(np.ndarray),
+                                equivalencies=equivalencies)
 
         else:
             # The .to() method of a simple unit cannot convert a structured
@@ -1001,7 +848,7 @@ class Quantity(np.ndarray):
             If `True` (default), then the value is copied.  Otherwise, a copy
             will only be made if necessary.
 
-        See Also
+        See also
         --------
         to_value : get the numerical value in a given unit.
         """
@@ -1041,7 +888,7 @@ class Quantity(np.ndarray):
             The value in the units specified. For arrays, this will be a view
             of the data if no unit conversion was necessary.
 
-        See Also
+        See also
         --------
         to : Get a new instance in a different unit.
         """
@@ -1071,15 +918,13 @@ class Quantity(np.ndarray):
         # Index with empty tuple to decay array scalars in to numpy scalars.
         return value if value.shape else value[()]
 
-    value = property(
-        to_value,
-        doc="""The numerical value of this instance.
+    value = property(to_value,
+                     doc="""The numerical value of this instance.
 
     See also
     --------
     to_value : Get the numerical value in a given unit.
-    """,
-    )
+    """)
 
     @property
     def unit(self):
@@ -1087,6 +932,7 @@ class Quantity(np.ndarray):
         A `~astropy.units.UnitBase` object representing the unit of this
         quantity.
         """
+
         return self._unit
 
     @property
@@ -1095,6 +941,7 @@ class Quantity(np.ndarray):
         A list of equivalencies that will be applied by default during
         unit conversions.
         """
+
         return self._equivalencies
 
     def _recursively_apply(self, func):
@@ -1120,9 +967,10 @@ class Quantity(np.ndarray):
         value of the resulting object will be scaled.
         """
         if self.dtype.names:
-            return self._recursively_apply(operator.attrgetter("si"))
+            return self._recursively_apply(operator.attrgetter('si'))
         si_unit = self.unit.si
-        return self._new_view(self.value * si_unit.scale, si_unit / si_unit.scale)
+        return self._new_view(self.value * si_unit.scale,
+                              si_unit / si_unit.scale)
 
     @property
     def cgs(self):
@@ -1131,9 +979,10 @@ class Quantity(np.ndarray):
         value of the resulting object will be scaled.
         """
         if self.dtype.names:
-            return self._recursively_apply(operator.attrgetter("cgs"))
+            return self._recursively_apply(operator.attrgetter('cgs'))
         cgs_unit = self.unit.cgs
-        return self._new_view(self.value * cgs_unit.scale, cgs_unit / cgs_unit.scale)
+        return self._new_view(self.value * cgs_unit.scale,
+                              cgs_unit / cgs_unit.scale)
 
     @property
     def isscalar(self):
@@ -1155,6 +1004,7 @@ class Quantity(np.ndarray):
     # Quantity, such as `astropy.coordinates.Angle`.
     _include_easy_conversion_members = False
 
+    @override__dir__
     def __dir__(self):
         """
         Quantities are able to directly convert to other units that
@@ -1162,13 +1012,13 @@ class Quantity(np.ndarray):
         order to make autocompletion still work correctly in IPython.
         """
         if not self._include_easy_conversion_members:
-            return super().__dir__()
-
-        dir_values = set(super().__dir__())
+            return []
+        extra_members = set()
         equivalencies = Unit._normalize_equivalencies(self.equivalencies)
-        for equivalent in self.unit._get_units_with_same_physical_type(equivalencies):
-            dir_values.update(equivalent.names)
-        return sorted(dir_values)
+        for equivalent in self.unit._get_units_with_same_physical_type(
+                equivalencies):
+            extra_members.update(equivalent.names)
+        return extra_members
 
     def __getattr__(self, attr):
         """
@@ -1177,8 +1027,7 @@ class Quantity(np.ndarray):
         """
         if not self._include_easy_conversion_members:
             raise AttributeError(
-                f"'{self.__class__.__name__}' object has no '{attr}' member"
-            )
+                f"'{self.__class__.__name__}' object has no '{attr}' member")
 
         def get_virtual_unit_attribute():
             registry = get_current_unit_registry().registry
@@ -1188,8 +1037,7 @@ class Quantity(np.ndarray):
 
             try:
                 return self.unit.to(
-                    to_unit, self.value, equivalencies=self.equivalencies
-                )
+                    to_unit, self.value, equivalencies=self.equivalencies)
             except UnitsError:
                 return None
 
@@ -1197,8 +1045,7 @@ class Quantity(np.ndarray):
 
         if value is None:
             raise AttributeError(
-                f"{self.__class__.__name__} instance has no attribute '{attr}'"
-            )
+                f"{self.__class__.__name__} instance has no attribute '{attr}'")
         else:
             return value
 
@@ -1226,7 +1073,7 @@ class Quantity(np.ndarray):
     # Unit conversion operator (<<).
     def __lshift__(self, other):
         try:
-            other = Unit(other, parse_strict="silent")
+            other = Unit(other, parse_strict='silent')
         except UnitTypeError:
             return NotImplemented
 
@@ -1234,25 +1081,23 @@ class Quantity(np.ndarray):
 
     def __ilshift__(self, other):
         try:
-            other = Unit(other, parse_strict="silent")
+            other = Unit(other, parse_strict='silent')
         except UnitTypeError:
-            return NotImplemented  # try other.__rlshift__(self)
+            return NotImplemented
 
         try:
             factor = self.unit._to(other)
-        except UnitConversionError:  # incompatible, or requires an Equivalency
-            return NotImplemented
-        except AttributeError:  # StructuredUnit does not have `_to`
-            # In principle, in-place might be possible.
-            return NotImplemented
+        except Exception:
+            # Maybe via equivalencies?  Now we do make a temporary copy.
+            try:
+                value = self._to_value(other)
+            except UnitConversionError:
+                return NotImplemented
 
-        view = self.view(np.ndarray)
-        try:
-            view *= factor  # operates on view
-        except TypeError:
-            # The error is `numpy.core._exceptions._UFuncOutputCastingError`,
-            # which inherits from `TypeError`.
-            return NotImplemented
+            self.view(np.ndarray)[...] = value
+
+        else:
+            self.view(np.ndarray)[...] *= factor
 
         self._set_unit(other)
         return self
@@ -1264,11 +1109,9 @@ class Quantity(np.ndarray):
 
     # Give warning for other >> self, since probably other << self was meant.
     def __rrshift__(self, other):
-        warnings.warn(
-            ">> is not implemented. Did you mean to convert "
-            "something to this quantity as a unit using '<<'?",
-            AstropyWarning,
-        )
+        warnings.warn(">> is not implemented. Did you mean to convert "
+                      "something to this quantity as a unit using '<<'?",
+                      AstropyWarning)
         return NotImplemented
 
     # Also define __rshift__ and __irshift__ so we override default ndarray
@@ -1282,17 +1125,19 @@ class Quantity(np.ndarray):
 
     # Arithmetic operations
     def __mul__(self, other):
+        """ Multiplication between `Quantity` objects and other objects."""
+
         if isinstance(other, (UnitBase, str)):
             try:
-                return self._new_view(
-                    self.value.copy(), other * self.unit, propagate_info=False
-                )
+                return self._new_view(self.copy(), other * self.unit)
             except UnitsError:  # let other try to deal with it
                 return NotImplemented
 
         return super().__mul__(other)
 
     def __imul__(self, other):
+        """In-place multiplication between `Quantity` objects and others."""
+
         if isinstance(other, (UnitBase, str)):
             self._set_unit(other * self.unit)
             return self
@@ -1300,20 +1145,26 @@ class Quantity(np.ndarray):
         return super().__imul__(other)
 
     def __rmul__(self, other):
+        """ Right Multiplication between `Quantity` objects and other
+        objects.
+        """
+
         return self.__mul__(other)
 
     def __truediv__(self, other):
+        """ Division between `Quantity` objects and other objects."""
+
         if isinstance(other, (UnitBase, str)):
             try:
-                return self._new_view(
-                    self.value.copy(), self.unit / other, propagate_info=False
-                )
+                return self._new_view(self.copy(), self.unit / other)
             except UnitsError:  # let other try to deal with it
                 return NotImplemented
 
         return super().__truediv__(other)
 
     def __itruediv__(self, other):
+        """Inplace division between `Quantity` objects and other objects."""
+
         if isinstance(other, (UnitBase, str)):
             self._set_unit(self.unit / other)
             return self
@@ -1321,19 +1172,18 @@ class Quantity(np.ndarray):
         return super().__itruediv__(other)
 
     def __rtruediv__(self, other):
+        """ Right Division between `Quantity` objects and other objects."""
+
         if isinstance(other, (UnitBase, str)):
-            return self._new_view(
-                1.0 / self.value, other / self.unit, propagate_info=False
-            )
+            return self._new_view(1. / self.value, other / self.unit)
 
         return super().__rtruediv__(other)
 
     def __pow__(self, other):
         if isinstance(other, Fraction):
             # Avoid getting object arrays by raising the value to a Fraction.
-            return self._new_view(
-                self.value ** float(other), self.unit**other, propagate_info=False
-            )
+            return self._new_view(self.value ** float(other),
+                                  self.unit ** other)
 
         return super().__pow__(other)
 
@@ -1344,16 +1194,19 @@ class Quantity(np.ndarray):
     def __iter__(self):
         if self.isscalar:
             raise TypeError(
-                f"'{self.__class__.__name__}' object with a scalar value is not"
-                " iterable"
-            )
-        return map(self._new_view, self.value)
+                "'{cls}' object with a scalar value is not iterable"
+                .format(cls=self.__class__.__name__))
+
+        # Otherwise return a generator
+        def quantity_iter():
+            for val in self.value:
+                yield self._new_view(val)
+
+        return quantity_iter()
 
     def __getitem__(self, key):
         if isinstance(key, str) and isinstance(self.unit, StructuredUnit):
-            return self._new_view(
-                self.view(np.ndarray)[key], self.unit[key], propagate_info=False
-            )
+            return self._new_view(self.view(np.ndarray)[key], self.unit[key])
 
         try:
             out = super().__getitem__(key)
@@ -1362,9 +1215,8 @@ class Quantity(np.ndarray):
             # so they should raise a TypeError rather than an IndexError.
             if self.isscalar:
                 raise TypeError(
-                    f"'{self.__class__.__name__}' object with a scalar value "
-                    "does not support indexing"
-                )
+                    "'{cls}' object with a scalar value does not support "
+                    "indexing".format(cls=self.__class__.__name__))
             else:
                 raise
         # For single elements, ndarray.__getitem__ returns scalars; these
@@ -1383,26 +1235,25 @@ class Quantity(np.ndarray):
         # update indices in info if the info property has been accessed
         # (in which case 'info' in self.__dict__ is True; this is guaranteed
         # to be the case if we're part of a table).
-        if not self.isscalar and "info" in self.__dict__:
+        if not self.isscalar and 'info' in self.__dict__:
             self.info.adjust_indices(i, value, len(self))
         self.view(np.ndarray).__setitem__(i, self._to_own_unit(value))
 
     # __contains__ is OK
 
     def __bool__(self):
-        """This method raises ValueError, since truthiness of quantities is ambiguous,
-        especially for logarithmic units and temperatures. Use explicit comparisons.
+        """Quantities should always be treated as non-False; there is too much
+        potential for ambiguity otherwise.
         """
-        raise ValueError(
-            f"{type(self).__name__} truthiness is ambiguous, especially for logarithmic units"
-            " and temperatures. Use explicit comparisons."
-        )
+        warnings.warn('The truth value of a Quantity is ambiguous. '
+                      'In the future this will raise a ValueError.',
+                      AstropyDeprecationWarning)
+        return True
 
     def __len__(self):
         if self.isscalar:
-            raise TypeError(
-                f"'{self.__class__.__name__}' object with a scalar value has no len()"
-            )
+            raise TypeError("'{cls}' object with a scalar value has no "
+                            "len()".format(cls=self.__class__.__name__))
         else:
             return len(self.value)
 
@@ -1411,36 +1262,25 @@ class Quantity(np.ndarray):
         try:
             return float(self.to_value(dimensionless_unscaled))
         except (UnitsError, TypeError):
-            raise TypeError(
-                "only dimensionless scalar quantities can be "
-                "converted to Python scalars"
-            )
+            raise TypeError('only dimensionless scalar quantities can be '
+                            'converted to Python scalars')
 
     def __int__(self):
         try:
             return int(self.to_value(dimensionless_unscaled))
         except (UnitsError, TypeError):
-            raise TypeError(
-                "only dimensionless scalar quantities can be "
-                "converted to Python scalars"
-            )
-
-    def __round__(self, ndigits=0):
-        return self.round(decimals=ndigits)
+            raise TypeError('only dimensionless scalar quantities can be '
+                            'converted to Python scalars')
 
     def __index__(self):
         # for indices, we do not want to mess around with scaling at all,
         # so unlike for float, int, we insist here on unscaled dimensionless
-        if self.unit.is_unity():
-            try:
-                return self.value.__index__()
-            except AttributeError:
-                pass
-
-        raise TypeError(
-            "only integer dimensionless scalar quantities "
-            "can be converted to a Python index"
-        )
+        try:
+            assert self.unit.is_unity()
+            return self.value.__index__()
+        except Exception:
+            raise TypeError('only integer dimensionless scalar quantities '
+                            'can be converted to a Python index')
 
     # TODO: we may want to add a hook for dimensionless quantities?
     @property
@@ -1451,13 +1291,11 @@ class Quantity(np.ndarray):
             unitstr = str(self.unit)
 
         if unitstr:
-            unitstr = " " + unitstr
+            unitstr = ' ' + unitstr
 
         return unitstr
 
-    def to_string(
-        self, unit=None, precision=None, format=None, subfmt=None, *, formatter=None
-    ):
+    def to_string(self, unit=None, precision=None, format=None, subfmt=None):
         """
         Generate a string representation of the quantity and its unit.
 
@@ -1487,15 +1325,6 @@ class Quantity(np.ndarray):
             - 'latex_inline': Return a LaTeX-formatted string that uses
               negative exponents instead of fractions
 
-        formatter : str, callable, dict, optional
-            The formatter to use for the value. If a string, it should be a
-            valid format specifier using Python's mini-language. If a callable,
-            it will be treated as the default formatter for all values and will
-            overwrite default Latex formatting for exponential notation and complex
-            numbers. If a dict, it should map a specific type to a callable to be
-            directly passed into `numpy.array2string`. If not provided, the default
-            formatter will be used.
-
         subfmt : str, optional
             Subformat of the result. For the moment, only used for
             ``format='latex'`` and ``format='latex_inline'``. Supported
@@ -1512,16 +1341,7 @@ class Quantity(np.ndarray):
         """
         if unit is not None and unit != self.unit:
             return self.to(unit).to_string(
-                unit=None,
-                precision=precision,
-                format=format,
-                subfmt=subfmt,
-                formatter=formatter,
-            )
-
-        if format is None and formatter is None and precision is None:
-            # Use default formatting settings
-            return f"{self.value}{self._unitstr:s}"
+                unit=None, precision=precision, format=format, subfmt=subfmt)
 
         formats = {
             None: None,
@@ -1531,116 +1351,69 @@ class Quantity(np.ndarray):
                 "display": (r"$\displaystyle ", r"$"),
             },
         }
-        formats["latex_inline"] = formats["latex"]
+        formats['latex_inline'] = formats['latex']
 
         if format not in formats:
             raise ValueError(f"Unknown format '{format}'")
-
-        format_spec = formatter if isinstance(formatter, str) else None
-
-        if format is None:
-            if format_spec is not None:
-
-                def formatter(value):
-                    return builtins.format(value, format_spec)
-
-            if callable(formatter):
-                formatter = {"all": formatter}
-
-            return (
-                np.array2string(
-                    self.value,
-                    precision=precision,
-                    floatmode="fixed",
-                    formatter=formatter,
-                )
-                + self._unitstr
-            )
+        elif format is None:
+            if precision is None:
+                # Use default formatting settings
+                return f'{self.value}{self._unitstr:s}'
+            else:
+                # np.array2string properly formats arrays as well as scalars
+                return np.array2string(self.value, precision=precision,
+                                       floatmode="fixed") + self._unitstr
 
         # else, for the moment we assume format="latex" or "latex_inline".
 
         # Set the precision if set, otherwise use numpy default
         pops = np.get_printoptions()
-        if format_spec is None:
-            format_spec = (
-                f".{precision if precision is not None else pops['precision']}g"
-            )
+        format_spec = f".{precision if precision is not None else pops['precision']}g"
 
-        # Use default formatters
-        if formatter is None or isinstance(formatter, str):
-            # Filter width and alignment operations for latex
-            # [[fill]align][sign]["z"]["#"]["0"][width][grouping_option]["." precision][type]
-            format_spec = re.sub(
-                r"(.*?)([+\- ]?)(\d+)?(,)?(\.\d+)?([a-zA-Z%]+)?$",
-                r"\2\5\6",
-                format_spec,
-            )
+        def float_formatter(value):
+            return Latex.format_exponential_notation(value,
+                                                     format_spec=format_spec)
 
-            if self.dtype.kind == "c":  # Complex default latex formatter
-                # Disallow sign operations for the imaginary part
-                imag_format_spec = re.sub(r"[+\- ]", "", format_spec)
-
-                def formatter(value):
-                    return "({}{}i)".format(
-                        Latex.format_exponential_notation(
-                            value.real, format_spec=format_spec
-                        ),
-                        Latex.format_exponential_notation(
-                            value.imag, format_spec="+" + imag_format_spec
-                        ),
-                    )
-
-            else:  # Float default latex formatter
-
-                def formatter(value):
-                    return Latex.format_exponential_notation(
-                        value, format_spec=format_spec
-                    )
-
-        if callable(formatter):
-            formatter = {"all": formatter}
+        def complex_formatter(value):
+            return '({}{}i)'.format(
+                Latex.format_exponential_notation(value.real,
+                                                  format_spec=format_spec),
+                Latex.format_exponential_notation(value.imag,
+                                                  format_spec='+' + format_spec))
 
         # The view is needed for the scalar case - self.value might be float.
         latex_value = np.array2string(
             self.view(np.ndarray),
-            threshold=(
-                conf.latex_array_threshold
-                if conf.latex_array_threshold > -1
-                else pops["threshold"]
-            ),
-            formatter=formatter,
+            threshold=(conf.latex_array_threshold
+                       if conf.latex_array_threshold > -1 else pops['threshold']),
+            formatter={'float_kind': float_formatter,
+                       'complex_kind': complex_formatter},
             max_line_width=np.inf,
-            separator=",~",
-        )
+            separator=',~')
 
-        latex_value = latex_value.replace("...", r"\dots")
+        latex_value = latex_value.replace('...', r'\dots')
 
         # Format unit
         # [1:-1] strips the '$' on either side needed for math mode
         if self.unit is None:
             latex_unit = _UNIT_NOT_INITIALISED
-        elif format == "latex":
-            latex_unit = self.unit._repr_latex_()[1:-1]  # note this is unicode
-        elif format == "latex_inline":
-            latex_unit = self.unit.to_string(format="latex_inline")[1:-1]
+        elif format == 'latex':
+            latex_unit = self.unit._repr_latex_()[1:-1] # note this is unicode
+        elif format == 'latex_inline':
+            latex_unit = self.unit.to_string(format='latex_inline')[1:-1]
 
         delimiter_left, delimiter_right = formats[format][subfmt]
 
-        # Add a space in front except for super-script units like degrees.
-        if not latex_unit.removeprefix("\\mathrm{").startswith("{}^"):
-            latex_unit = rf" \; {latex_unit}"
-
-        return rf"{delimiter_left}{latex_value}{latex_unit}{delimiter_right}"
+        return rf'{delimiter_left}{latex_value} \; {latex_unit}{delimiter_right}'
 
     def __str__(self):
         return self.to_string()
 
     def __repr__(self):
-        prefixstr = "<" + self.__class__.__name__ + " "
-        arrstr = np.array2string(
-            self.view(np.ndarray), separator=", ", prefix=prefixstr
-        )
-        return f"{prefixstr}{arrstr}{self._unitstr:s}>"
+        prefixstr = '<' + self.__class__.__name__ + ' '
+        arrstr = np.array2string(self.view(np.ndarray), separator=', ',
+                                 prefix=prefixstr)
+        return f'{prefixstr}{arrstr}{self._unitstr:s}>'
 
     def _repr_latex_(self):
         """
@@ -1652,26 +1425,29 @@ class Quantity(np.ndarray):
             A LaTeX string with the contents of this Quantity
         """
         # NOTE: This should change to display format in a future release
-        return self.to_string(format="latex", subfmt="inline")
+        return self.to_string(format='latex', subfmt='inline')
 
     def __format__(self, format_spec):
-        try:
-            return self.to_string(format=format_spec)
-        except ValueError:
-            # We might have a unit format not implemented in `to_string()`.
-            if format_spec in Base.registry:
-                if self.unit is dimensionless_unscaled:
-                    return f"{self.value}"
-                else:
-                    return f"{self.value} {format(self.unit, format_spec)}"
-            # Can the value be formatted on its own?
-            try:
-                return f"{format(self.value, format_spec)}{self._unitstr:s}"
-            except ValueError:
-                # Format the whole thing as a single string.
-                return format(f"{self.value}{self._unitstr:s}", format_spec)
+        """
+        Format quantities using the new-style python formatting codes
+        as specifiers for the number.
 
-    def decompose(self, bases: Collection[UnitBase] = ()) -> Self:
+        If the format specifier correctly applies itself to the value,
+        then it is used to format only the value. If it cannot be
+        applied to the value, then it is applied to the whole string.
+
+        """
+        try:
+            value = format(self.value, format_spec)
+            full_format_spec = "s"
+        except ValueError:
+            value = self.value
+            full_format_spec = format_spec
+
+        return format(f"{value}{self._unitstr:s}",
+                      full_format_spec)
+
+    def decompose(self, bases=[]):
         """
         Generates a new `Quantity` with the units
         decomposed. Decomposed units have only irreducible units in
@@ -1693,9 +1469,7 @@ class Quantity(np.ndarray):
         """
         return self._decompose(False, bases=bases)
 
-    def _decompose(
-        self, allowscaledunits: bool = False, bases: Collection[UnitBase] = ()
-    ) -> Self:
+    def _decompose(self, allowscaledunits=False, bases=[]):
         """
         Generates a new `Quantity` with the units decomposed. Decomposed
         units have only irreducible units in them (see
@@ -1721,11 +1495,12 @@ class Quantity(np.ndarray):
             A new object equal to this quantity with units decomposed.
 
         """
+
         new_unit = self.unit.decompose(bases=bases)
 
         # Be careful here because self.value usually is a view of self;
         # be sure that the original value is not being modified.
-        if not allowscaledunits and hasattr(new_unit, "scale"):
+        if not allowscaledunits and hasattr(new_unit, 'scale'):
             new_value = self.value * new_unit.scale
             new_unit = new_unit / new_unit.scale
             return self._new_view(new_value, new_unit)
@@ -1746,10 +1521,8 @@ class Quantity(np.ndarray):
         return self._new_view(super().item(*args))
 
     def tolist(self):
-        raise NotImplementedError(
-            "cannot make a list of Quantities. Get list of values with"
-            " q.value.tolist()."
-        )
+        raise NotImplementedError("cannot make a list of Quantities.  Get "
+                                  "list of values with q.value.tolist()")
 
     def _to_own_unit(self, value, check_precision=True, *, unit=None):
         """Convert value to one's own unit (or that given).
@@ -1762,7 +1535,7 @@ class Quantity(np.ndarray):
         value : anything convertible to `~astropy.units.Quantity`
             The value to be converted to the requested unit.
         check_precision : bool
-            Whether to forbid conversion of float to integer if that changes
+            Whether to forbit conversion of float to integer if that changes
             the input number.  Default: `True`.
         unit : `~astropy.units.Unit` or None
             The unit to convert to.  By default, the unit of ``self``.
@@ -1783,9 +1556,9 @@ class Quantity(np.ndarray):
             # 1) Maybe masked printing? MaskedArray with quantities does not
             # work very well, but no reason to break even repr and str.
             # 2) np.ma.masked? useful if we're a MaskedQuantity.
-            if value is np.ma.masked or (
-                value is np.ma.masked_print_option and self.dtype.kind == "O"
-            ):
+            if (value is np.ma.masked
+                or (value is np.ma.masked_print_option
+                    and self.dtype.kind == 'O')):
                 return value
             # Now, let's try a more general conversion.
             # Plain arrays will be converted to dimensionless in the process,
@@ -1796,61 +1569,55 @@ class Quantity(np.ndarray):
             except UnitsError:
                 # last chance: if this was not something with a unit
                 # and is all 0, inf, or nan, we treat it as arbitrary unit.
-                if not hasattr(value, "unit") and can_have_arbitrary_unit(
-                    as_quantity.value
-                ):
+                if (not hasattr(value, 'unit') and
+                        can_have_arbitrary_unit(as_quantity.value)):
                     _value = as_quantity.value
                 else:
                     raise
 
-        if self.dtype.kind == "i" and check_precision:
+        if self.dtype.kind == 'i' and check_precision:
             # If, e.g., we are casting float to int, we want to fail if
             # precision is lost, but let things pass if it works.
-            _value = np.array(_value, copy=None, subok=True)
+            _value = np.array(_value, copy=False, subok=True)
             if not np.can_cast(_value.dtype, self.dtype):
                 self_dtype_array = np.array(_value, self.dtype, subok=True)
-                if not np.all((self_dtype_array == _value) | np.isnan(_value)):
-                    raise TypeError(
-                        "cannot convert value type to array type without precision loss"
-                    )
+                if not np.all(np.logical_or(self_dtype_array == _value,
+                                            np.isnan(_value))):
+                    raise TypeError("cannot convert value type to array type "
+                                    "without precision loss")
 
         # Setting names to ensure things like equality work (note that
         # above will have failed already if units did not match).
-        # TODO: is this the best place to do this?
-        if _value.dtype.names is not None:
-            _value = _value.astype(self.dtype, copy=False)
+        if self.dtype.names:
+            _value.dtype.names = self.dtype.names
         return _value
 
-    def tostring(self, order="C"):
-        """Not implemented, use ``.value.tostring()`` instead."""
-        raise NotImplementedError(
-            "cannot write Quantities to string.  Write array with"
-            " q.value.tostring(...)."
-        )
+    def itemset(self, *args):
+        if len(args) == 0:
+            raise ValueError("itemset must have at least one argument")
 
-    def tobytes(self, order="C"):
-        """Not implemented, use ``.value.tobytes()`` instead."""
-        raise NotImplementedError(
-            "cannot write Quantities to bytes.  Write array with q.value.tobytes(...)."
-        )
+        self.view(np.ndarray).itemset(*(args[:-1] +
+                                        (self._to_own_unit(args[-1]),)))
+
+    def tostring(self, order='C'):
+        raise NotImplementedError("cannot write Quantities to string.  Write "
+                                  "array with q.value.tostring(...).")
+
+    def tobytes(self, order='C'):
+        raise NotImplementedError("cannot write Quantities to string.  Write "
+                                  "array with q.value.tobytes(...).")
 
     def tofile(self, fid, sep="", format="%s"):
-        """Not implemented, use ``.value.tofile()`` instead."""
-        raise NotImplementedError(
-            "cannot write Quantities to file.  Write array with q.value.tofile(...)"
-        )
+        raise NotImplementedError("cannot write Quantities to file.  Write "
+                                  "array with q.value.tofile(...)")
 
     def dump(self, file):
-        """Not implemented, use ``.value.dump()`` instead."""
-        raise NotImplementedError(
-            "cannot dump Quantities to file.  Write array with q.value.dump()"
-        )
+        raise NotImplementedError("cannot dump Quantities to file.  Write "
+                                  "array with q.value.dump()")
 
     def dumps(self):
-        """Not implemented, use ``.value.dumps()`` instead."""
-        raise NotImplementedError(
-            "cannot dump Quantities to string.  Write array with q.value.dumps()"
-        )
+        raise NotImplementedError("cannot dump Quantities to string.  Write "
+                                  "array with q.value.dumps()")
 
     # astype, byteswap, copy, view, getfield, setflags OK as is
 
@@ -1879,7 +1646,7 @@ class Quantity(np.ndarray):
 
     # Item selection and manipulation
     # repeat, sort, compress, diagonal OK
-    def take(self, indices, axis=None, out=None, mode="raise"):
+    def take(self, indices, axis=None, out=None, mode='raise'):
         out = super().take(indices, axis=axis, out=out, mode=mode)
         # For single elements, ndarray.take returns scalars; these
         # need a new view as a Quantity.
@@ -1887,31 +1654,34 @@ class Quantity(np.ndarray):
             out = self._new_view(out)
         return out
 
-    def put(self, indices, values, mode="raise"):
+    def put(self, indices, values, mode='raise'):
         self.view(np.ndarray).put(indices, self._to_own_unit(values), mode)
 
-    def choose(self, choices, out=None, mode="raise"):
-        raise NotImplementedError(
-            "cannot choose based on quantity.  Choose using array with"
-            " q.value.choose(...)"
-        )
+    def choose(self, choices, out=None, mode='raise'):
+        raise NotImplementedError("cannot choose based on quantity.  Choose "
+                                  "using array with q.value.choose(...)")
 
     # ensure we do not return indices as quantities
-    def argsort(self, axis=-1, kind=None, order=None, *, stable=None):
-        return self.view(np.ndarray).argsort(
-            axis=axis, kind=kind, order=order, stable=stable
-        )
+    def argsort(self, axis=-1, kind='quicksort', order=None):
+        return self.view(np.ndarray).argsort(axis=axis, kind=kind, order=order)
 
     def searchsorted(self, v, *args, **kwargs):
-        return np.searchsorted(
-            np.array(self), self._to_own_unit(v, check_precision=False), *args, **kwargs
-        )  # avoid numpy 1.6 problem
+        return np.searchsorted(np.array(self),
+                               self._to_own_unit(v, check_precision=False),
+                               *args, **kwargs)  # avoid numpy 1.6 problem
 
-    def argmax(self, axis=None, out=None, *, keepdims=False):
-        return self.view(np.ndarray).argmax(axis=axis, out=out, keepdims=keepdims)
+    if NUMPY_LT_1_22:
+        def argmax(self, axis=None, out=None):
+            return self.view(np.ndarray).argmax(axis, out=out)
 
-    def argmin(self, axis=None, out=None, *, keepdims=False):
-        return self.view(np.ndarray).argmin(axis=axis, out=out, keepdims=keepdims)
+        def argmin(self, axis=None, out=None):
+            return self.view(np.ndarray).argmin(axis, out=out)
+    else:
+        def argmax(self, axis=None, out=None, *, keepdims=False):
+            return self.view(np.ndarray).argmax(axis=axis, out=out, keepdims=keepdims)
+
+        def argmin(self, axis=None, out=None, *, keepdims=False):
+            return self.view(np.ndarray).argmin(axis=axis, out=out, keepdims=keepdims)
 
     def __array_function__(self, function, types, args, kwargs):
         """Wrap numpy functions, taking care of units.
@@ -1964,15 +1734,7 @@ class Quantity(np.ndarray):
             except NotImplementedError:
                 return self._not_implemented_or_raise(function, types)
 
-            try:
-                result = super().__array_function__(function, types, args, kwargs)
-            except AttributeError as e:
-                # this exception handling becomes unneeded in numpy 2.2 (not NUMPY_LT_2_2)
-                # see https://github.com/numpy/numpy/issues/27500
-                if "_implementation" not in str(e):
-                    raise
-                result = function(*args, **kwargs)
-
+            result = super().__array_function__(function, types, args, kwargs)
             # Fall through to return section
 
         elif function in DISPATCHED_FUNCTIONS:
@@ -1988,20 +1750,13 @@ class Quantity(np.ndarray):
             return NotImplemented
 
         else:
-            warnings.warn(
-                f"function '{function.__name__}' is not known to astropy's Quantity."
-                " Will run it anyway, hoping it will treat ndarray subclasses"
-                " correctly. Please raise an issue at"
-                " https://github.com/astropy/astropy/issues.",
-                AstropyWarning,
-            )
-            return super().__array_function__(function, types, args, kwargs)
+            warnings.warn("function '{}' is not known to astropy's Quantity. "
+                          "Will run it anyway, hoping it will treat ndarray "
+                          "subclasses correctly. Please raise an issue at "
+                          "https://github.com/astropy/astropy/issues. "
+                          .format(function.__name__), AstropyWarning)
 
-        if unit is UNIT_FROM_LIKE_ARG:
-            # fallback mechanism for NEP 35 functions that dispatch on the 'like'
-            # argument (i.e. self, in this context), in cases where no other
-            # argument provides a unit
-            unit = self.unit
+            return super().__array_function__(function, types, args, kwargs)
 
         # If unit is None, a plain array is expected (e.g., boolean), which
         # means we're done.
@@ -2019,13 +1774,11 @@ class Quantity(np.ndarray):
         # knows what to do with us, for which we should return NotImplemented.
         # But if there is ndarray (or a non-Quantity subclass of it) around,
         # it quite likely coerces, so we should just break.
-        if any(
-            issubclass(t, np.ndarray) and not issubclass(t, Quantity) for t in types
-        ):
-            raise TypeError(
-                f"the Quantity implementation cannot handle {function} "
-                "with the given arguments."
-            ) from None
+        if any(issubclass(t, np.ndarray) and not issubclass(t, Quantity)
+               for t in types):
+            raise TypeError("the Quantity implementation cannot handle {} "
+                            "with the given arguments."
+                            .format(function)) from None
         else:
             return NotImplemented
 
@@ -2067,67 +1820,65 @@ class Quantity(np.ndarray):
         if unit is None:
             unit = self.unit
         # Ensure we don't loop back by turning any Quantity into array views.
-        args = (self.value,) + tuple(
-            (arg.value if isinstance(arg, Quantity) else arg) for arg in args
-        )
+        args = (self.value,) + tuple((arg.value if isinstance(arg, Quantity)
+                                      else arg) for arg in args)
         if out is not None:
             # If pre-allocated output is used, check it is suitable.
             # This also returns array view, to ensure we don't loop back.
             arrays = tuple(arg for arg in args if isinstance(arg, np.ndarray))
-            kwargs["out"] = check_output(out, unit, arrays, function=function)
+            kwargs['out'] = check_output(out, unit, arrays, function=function)
         # Apply the function and turn it back into a Quantity.
         result = function(*args, **kwargs)
         return self._result_as_quantity(result, unit, out)
 
     def trace(self, offset=0, axis1=0, axis2=1, dtype=None, out=None):
-        return self._wrap_function(np.trace, offset, axis1, axis2, dtype, out=out)
+        return self._wrap_function(np.trace, offset, axis1, axis2, dtype,
+                                   out=out)
+    if NUMPY_LT_1_20:
+        def var(self, axis=None, dtype=None, out=None, ddof=0, keepdims=False):
+            return self._wrap_function(np.var, axis, dtype,
+                                       out=out, ddof=ddof, keepdims=keepdims,
+                                       unit=self.unit**2)
+    else:
+        def var(self, axis=None, dtype=None, out=None, ddof=0, keepdims=False, *, where=True):
+            return self._wrap_function(np.var, axis, dtype,
+                                       out=out, ddof=ddof, keepdims=keepdims, where=where,
+                                       unit=self.unit**2)
 
-    def var(
-        self, axis=None, dtype=None, out=None, ddof=0, keepdims=False, *, where=True
-    ):
-        return self._wrap_function(
-            np.var,
-            axis,
-            dtype,
-            out=out,
-            ddof=ddof,
-            keepdims=keepdims,
-            where=where,
-            unit=self.unit**2,
-        )
+    if NUMPY_LT_1_20:
+        def std(self, axis=None, dtype=None, out=None, ddof=0, keepdims=False):
+            return self._wrap_function(np.std, axis, dtype, out=out, ddof=ddof,
+                                       keepdims=keepdims)
+    else:
+        def std(self, axis=None, dtype=None, out=None, ddof=0, keepdims=False, *, where=True):
+            return self._wrap_function(np.std, axis, dtype, out=out, ddof=ddof,
+                                       keepdims=keepdims, where=where)
 
-    def std(
-        self, axis=None, dtype=None, out=None, ddof=0, keepdims=False, *, where=True
-    ):
-        return self._wrap_function(
-            np.std, axis, dtype, out=out, ddof=ddof, keepdims=keepdims, where=where
-        )
-
-    def mean(self, axis=None, dtype=None, out=None, keepdims=False, *, where=True):
-        return self._wrap_function(
-            np.mean, axis, dtype, out=out, keepdims=keepdims, where=where
-        )
+    if NUMPY_LT_1_20:
+        def mean(self, axis=None, dtype=None, out=None, keepdims=False):
+            return self._wrap_function(np.mean, axis, dtype, out=out,
+                                       keepdims=keepdims)
+    else:
+        def mean(self, axis=None, dtype=None, out=None, keepdims=False, *, where=True):
+            return self._wrap_function(np.mean, axis, dtype, out=out,
+                                       keepdims=keepdims, where=where)
 
     def round(self, decimals=0, out=None):
         return self._wrap_function(np.round, decimals, out=out)
 
     def dot(self, b, out=None):
-        result_unit = self.unit * getattr(b, "unit", dimensionless_unscaled)
+        result_unit = self.unit * getattr(b, 'unit', dimensionless_unscaled)
         return self._wrap_function(np.dot, b, out=out, unit=result_unit)
 
     # Calculation: override methods that do not make sense.
 
     def all(self, axis=None, out=None):
-        raise TypeError(
-            "cannot evaluate truth value of quantities. "
-            "Evaluate array with q.value.all(...)"
-        )
+        raise TypeError("cannot evaluate truth value of quantities. "
+                        "Evaluate array with q.value.all(...)")
 
     def any(self, axis=None, out=None):
-        raise TypeError(
-            "cannot evaluate truth value of quantities. "
-            "Evaluate array with q.value.any(...)"
-        )
+        raise TypeError("cannot evaluate truth value of quantities. "
+                        "Evaluate array with q.value.any(...)")
 
     # Calculation: numpy functions that can be overridden with methods.
 
@@ -2136,6 +1887,19 @@ class Quantity(np.ndarray):
 
     def ediff1d(self, to_end=None, to_begin=None):
         return self._wrap_function(np.ediff1d, to_end, to_begin)
+
+    if NUMPY_LT_1_22:
+        def nansum(self, axis=None, out=None, keepdims=False):
+            return self._wrap_function(np.nansum, axis,
+                                       out=out, keepdims=keepdims)
+    else:
+        # TODO: deprecate this method? It is not on ndarray, and we do not
+        # support nanmean, etc., so why this one?
+        def nansum(self, axis=None, out=None, keepdims=False, *, initial=None, where=True):
+            if initial is not None:
+                initial = self._to_own_unit(initial)
+            return self._wrap_function(np.nansum, axis,
+                                       out=out, keepdims=keepdims, initial=initial, where=where)
 
     def insert(self, obj, values, axis=None):
         """
@@ -2198,10 +1962,9 @@ class SpecificTypeQuantity(Quantity):
     At a minimum, subclasses should set ``_equivalent_unit`` to the unit
     associated with the physical type.
     """
-
     # The unit for the specific physical type.  Instances can only be created
     # with units that are equivalent to this.
-    _equivalent_unit: ClassVar[UnitBase | tuple[UnitBase, ...] | None] = None
+    _equivalent_unit = None
 
     # The default unit used for views.  Even with `None`, views of arrays
     # without units are possible, but will have an uninitialized unit.
@@ -2222,21 +1985,15 @@ class SpecificTypeQuantity(Quantity):
     def _set_unit(self, unit):
         if unit is None or not unit.is_equivalent(self._equivalent_unit):
             raise UnitTypeError(
-                (
-                    f"{type(self).__name__} instances require units equivalent to "
-                    f"'{self._equivalent_unit}'"
-                )
-                + (
-                    ", but no unit was given."
-                    if unit is None
-                    else f", so cannot set it to '{unit}'."
-                )
-            )
+                "{} instances require units equivalent to '{}'"
+                .format(type(self).__name__, self._equivalent_unit) +
+                (", but no unit was given." if unit is None else
+                 f", so cannot set it to '{unit}'."))
 
         super()._set_unit(unit)
 
 
-def isclose(a, b, rtol=1.0e-5, atol=None, equal_nan=False):
+def isclose(a, b, rtol=1.e-5, atol=None, equal_nan=False, **kwargs):
     """
     Return a boolean array where two arrays are element-wise equal
     within a tolerance.
@@ -2273,14 +2030,15 @@ def isclose(a, b, rtol=1.0e-5, atol=None, equal_nan=False):
         If the dimensions of ``a``, ``b``, or ``atol`` are incompatible,
         or if ``rtol`` is not dimensionless.
 
-    See Also
+    See also
     --------
     allclose
     """
-    return np.isclose(*_unquantify_allclose_arguments(a, b, rtol, atol), equal_nan)
+    unquantified_args = _unquantify_allclose_arguments(a, b, rtol, atol)
+    return np.isclose(*unquantified_args, equal_nan=equal_nan, **kwargs)
 
 
-def allclose(a, b, rtol=1.0e-5, atol=None, equal_nan=False) -> bool:
+def allclose(a, b, rtol=1.e-5, atol=None, equal_nan=False, **kwargs) -> bool:
     """
     Whether two arrays are element-wise equal within a tolerance.
 
@@ -2316,17 +2074,18 @@ def allclose(a, b, rtol=1.0e-5, atol=None, equal_nan=False) -> bool:
         If the dimensions of ``a``, ``b``, or ``atol`` are incompatible,
         or if ``rtol`` is not dimensionless.
 
-    See Also
+    See also
     --------
     isclose
     """
-    return np.allclose(*_unquantify_allclose_arguments(a, b, rtol, atol), equal_nan)
+    unquantified_args = _unquantify_allclose_arguments(a, b, rtol, atol)
+    return np.allclose(*unquantified_args, equal_nan=equal_nan, **kwargs)
 
 
 def _unquantify_allclose_arguments(actual, desired, rtol, atol):
-    actual = Quantity(actual, subok=True, copy=None)
+    actual = Quantity(actual, subok=True, copy=False)
 
-    desired = Quantity(desired, subok=True, copy=None)
+    desired = Quantity(desired, subok=True, copy=False)
     try:
         desired = desired.to(actual.unit)
     except UnitsError:
@@ -2342,7 +2101,7 @@ def _unquantify_allclose_arguments(actual, desired, rtol, atol):
         # units for a and b.
         atol = Quantity(0)
     else:
-        atol = Quantity(atol, subok=True, copy=None)
+        atol = Quantity(atol, subok=True, copy=False)
         try:
             atol = atol.to(actual.unit)
         except UnitsError:
@@ -2351,7 +2110,7 @@ def _unquantify_allclose_arguments(actual, desired, rtol, atol):
                 f"({actual.unit}) are not convertible"
             )
 
-    rtol = Quantity(rtol, subok=True, copy=None)
+    rtol = Quantity(rtol, subok=True, copy=False)
     try:
         rtol = rtol.to(dimensionless_unscaled)
     except Exception:

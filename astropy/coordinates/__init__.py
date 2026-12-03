@@ -6,22 +6,21 @@ of astronomical objects. It also contains a framework for conversions
 between coordinate systems.
 """
 
+from .errors import *
 from .angles import *
-from .attributes import *
 from .baseframe import *
-from .builtin_frames import *
-from .calculation import *
+from .attributes import *
 from .distances import *
 from .earth import *
-from .errors import *
-from .funcs import *
-from .matching import *
-from .matrix_utilities import *
+from .transformations import *
+from .builtin_frames import *
 from .name_resolve import *
-from .polarization import *
+from .matching import *
 from .representation import *
 from .sky_coordinate import *
+from .funcs import *
+from .calculation import *
 from .solar_system import *
-from .spectral_coordinate import *
 from .spectral_quantity import *
-from .transformations import *
+from .spectral_coordinate import *
+from .angle_utilities import *

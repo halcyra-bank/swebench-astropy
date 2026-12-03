@@ -1,6 +1,8 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
-"""Implements rotations, including spherical rotations as defined in WCS Paper II [1]_.
+"""
+Implements rotations, including spherical rotations as defined in WCS Paper II
+[1]_
 
 `RotateNative2Celestial` and `RotateCelestial2Native` follow the convention in
 WCS Paper II to rotate to/from a native sphere and the celestial sphere.
@@ -19,25 +21,18 @@ References
 # pylint: disable=invalid-name, too-many-arguments, no-member
 
 import math
-from functools import reduce
 
 import numpy as np
 
 from astropy import units as u
-from astropy.coordinates import rotation_matrix
+from astropy.coordinates.matrix_utilities import matrix_product, rotation_matrix
 
 from .core import Model
 from .parameters import Parameter
 from .utils import _to_orig_unit, _to_radian
 
-__all__ = [
-    "EulerAngleRotation",
-    "RotateCelestial2Native",
-    "RotateNative2Celestial",
-    "Rotation2D",
-    "RotationSequence3D",
-    "SphericalRotationSequence",
-]
+__all__ = ['RotateCelestial2Native', 'RotateNative2Celestial', 'Rotation2D',
+           'EulerAngleRotation', 'RotationSequence3D', 'SphericalRotationSequence']
 
 
 def _create_matrix(angles, axes_order):
@@ -47,17 +42,17 @@ def _create_matrix(angles, axes_order):
             angle = angle.value
         angle = angle.item()
         matrices.append(rotation_matrix(angle, axis, unit=u.rad))
-    return reduce(np.matmul, matrices[::-1])
+    result = matrix_product(*matrices[::-1])
+    return result
 
 
 def spherical2cartesian(alpha, delta):
     alpha = np.deg2rad(alpha)
     delta = np.deg2rad(delta)
-    cosd = np.cos(delta)
-    x = np.cos(alpha) * cosd
-    y = cosd * np.sin(alpha)
+    x = np.cos(alpha) * np.cos(delta)
+    y = np.cos(delta) * np.sin(alpha)
     z = np.sin(delta)
-    return x, y, z
+    return np.array([x, y, z])
 
 
 def cartesian2spherical(x, y, z):
@@ -85,35 +80,27 @@ class RotationSequence3D(Model):
     >>> model = RotationSequence3D([1.1, 2.1, 3.1, 4.1], axes_order='xyzx')
 
     """
-
     standard_broadcasting = False
     _separable = False
     n_inputs = 3
     n_outputs = 3
 
-    angles = Parameter(
-        default=[],
-        getter=_to_orig_unit,
-        setter=_to_radian,
-        description="Angles of rotation in deg in the order of axes_order",
-    )
+    angles = Parameter(default=[], getter=_to_orig_unit, setter=_to_radian,
+                       description="Angles of rotation in deg in the order of axes_order")
 
     def __init__(self, angles, axes_order, name=None):
-        self.axes = ["x", "y", "z"]
+        self.axes = ['x', 'y', 'z']
         unrecognized = set(axes_order).difference(self.axes)
         if unrecognized:
-            raise ValueError(
-                f"Unrecognized axis label {unrecognized}; should be one of {self.axes} "
-            )
+            raise ValueError(f"Unrecognized axis label {unrecognized}; "
+                             f"should be one of {self.axes} ")
         self.axes_order = axes_order
         if len(angles) != len(axes_order):
-            raise ValueError(
-                f"The number of angles {len(angles)} should match "
-                f"the number of axes {len(axes_order)}."
-            )
+            raise ValueError(f"The number of angles {len(angles)} should match "
+                             f"the number of axes {len(axes_order)}.")
         super().__init__(angles, name=name)
-        self._inputs = ("x", "y", "z")
-        self._outputs = ("x", "y", "z")
+        self._inputs = ('x', 'y', 'z')
+        self._outputs = ('x', 'y', 'z')
 
     @property
     def inverse(self):
@@ -127,11 +114,14 @@ class RotationSequence3D(Model):
         """
         if x.shape != y.shape or x.shape != z.shape:
             raise ValueError("Expected input arrays to have the same shape")
-
-        xyz = np.stack([x, y, z], axis=-1)
-        rotmat = _create_matrix(angles[0], self.axes_order)
-        rxyz = np.einsum("ij,...j->...i", rotmat, xyz)
-        return rxyz[..., 0], rxyz[..., 1], rxyz[..., 2]
+        # Note: If the original shape was () (an array scalar) convert to a
+        # 1-element 1-D array on output for consistency with most other models
+        orig_shape = x.shape or (1,)
+        inarr = np.array([x.flatten(), y.flatten(), z.flatten()])
+        result = np.dot(_create_matrix(angles[0], self.axes_order), inarr)
+        x, y, z = result[0], result[1], result[2]
+        x.shape = y.shape = z.shape = orig_shape
+        return x, y, z
 
 
 class SphericalRotationSequence(RotationSequence3D):
@@ -148,7 +138,6 @@ class SphericalRotationSequence(RotationSequence3D):
         axis of rotation and matching the order in ``angles``.
 
     """
-
     def __init__(self, angles, axes_order, name=None, **kwargs):
         self._n_inputs = 2
         self._n_outputs = 2
@@ -178,11 +167,20 @@ class _EulerRotation:
 
     _separable = False
 
-    def evaluate(self, alpha, delta, phi, theta, psi, axes_order):  # ruff: ignore[PLR0917]
+    def evaluate(self, alpha, delta, phi, theta, psi, axes_order):
+        shape = None
+        if isinstance(alpha, np.ndarray):
+            alpha = alpha.flatten()
+            delta = delta.flatten()
+            shape = alpha.shape
+        inp = spherical2cartesian(alpha, delta)
         matrix = _create_matrix([phi, theta, psi], axes_order)
-        inp = np.stack(np.atleast_1d(spherical2cartesian(alpha, delta)), axis=-2)
-        result = np.matmul(matrix, inp)
-        return cartesian2spherical(*np.moveaxis(result, -2, 0))
+        result = np.dot(matrix, inp)
+        a, b = cartesian2spherical(*result)
+        if shape is not None:
+            a.shape = shape
+            b.shape = shape
+        return a, b
 
     _input_units_strict = True
 
@@ -190,13 +188,15 @@ class _EulerRotation:
 
     @property
     def input_units(self):
-        """Input units."""
-        return {self.inputs[0]: u.deg, self.inputs[1]: u.deg}
+        """ Input units. """
+        return {self.inputs[0]: u.deg,
+                self.inputs[1]: u.deg}
 
     @property
     def return_units(self):
-        """Output units."""
-        return {self.outputs[0]: u.deg, self.outputs[1]: u.deg}
+        """ Output units. """
+        return {self.outputs[0]: u.deg,
+                self.outputs[1]: u.deg}
 
 
 class EulerAngleRotation(_EulerRotation, Model):
@@ -220,56 +220,38 @@ class EulerAngleRotation(_EulerRotation, Model):
     n_inputs = 2
     n_outputs = 2
 
-    phi = Parameter(
-        default=0,
-        getter=_to_orig_unit,
-        setter=_to_radian,
-        description="1st Euler angle (Quantity or value in deg)",
-    )
-    theta = Parameter(
-        default=0,
-        getter=_to_orig_unit,
-        setter=_to_radian,
-        description="2nd Euler angle (Quantity or value in deg)",
-    )
-    psi = Parameter(
-        default=0,
-        getter=_to_orig_unit,
-        setter=_to_radian,
-        description="3rd Euler angle (Quantity or value in deg)",
-    )
+    phi = Parameter(default=0, getter=_to_orig_unit, setter=_to_radian,
+                    description="1st Euler angle (Quantity or value in deg)")
+    theta = Parameter(default=0, getter=_to_orig_unit, setter=_to_radian,
+                      description="2nd Euler angle (Quantity or value in deg)")
+    psi = Parameter(default=0, getter=_to_orig_unit, setter=_to_radian,
+                    description="3rd Euler angle (Quantity or value in deg)")
 
     def __init__(self, phi, theta, psi, axes_order, **kwargs):
-        self.axes = ["x", "y", "z"]
+        self.axes = ['x', 'y', 'z']
         if len(axes_order) != 3:
             raise TypeError(
                 "Expected axes_order to be a character sequence of length 3, "
-                f"got {axes_order}"
-            )
+                f"got {axes_order}")
         unrecognized = set(axes_order).difference(self.axes)
         if unrecognized:
-            raise ValueError(
-                f"Unrecognized axis label {unrecognized}; should be one of {self.axes}"
-            )
+            raise ValueError(f"Unrecognized axis label {unrecognized}; "
+                             f"should be one of {self.axes}")
         self.axes_order = axes_order
         qs = [isinstance(par, u.Quantity) for par in [phi, theta, psi]]
         if any(qs) and not all(qs):
-            raise TypeError(
-                "All parameters should be of the same type - float or Quantity."
-            )
+            raise TypeError("All parameters should be of the same type - float or Quantity.")
 
         super().__init__(phi=phi, theta=theta, psi=psi, **kwargs)
-        self._inputs = ("alpha", "delta")
-        self._outputs = ("alpha", "delta")
+        self._inputs = ('alpha', 'delta')
+        self._outputs = ('alpha', 'delta')
 
     @property
     def inverse(self):
-        return self.__class__(
-            phi=-self.psi,
-            theta=-self.theta,
-            psi=-self.phi,
-            axes_order=self.axes_order[::-1],
-        )
+        return self.__class__(phi=-self.psi,
+                              theta=-self.theta,
+                              psi=-self.phi,
+                              axes_order=self.axes_order[::-1])
 
     def evaluate(self, alpha, delta, phi, theta, psi):
         a, b = super().evaluate(alpha, delta, phi, theta, psi, self.axes_order)
@@ -281,30 +263,23 @@ class _SkyRotation(_EulerRotation, Model):
     Base class for RotateNative2Celestial and RotateCelestial2Native.
     """
 
-    lon = Parameter(
-        default=0, getter=_to_orig_unit, setter=_to_radian, description="Latitude"
-    )
-    lat = Parameter(
-        default=0, getter=_to_orig_unit, setter=_to_radian, description="Longtitude"
-    )
-    lon_pole = Parameter(
-        default=0,
-        getter=_to_orig_unit,
-        setter=_to_radian,
-        description="Longitude of a pole",
-    )
+    lon = Parameter(default=0, getter=_to_orig_unit, setter=_to_radian,
+                    description="Latitude")
+    lat = Parameter(default=0, getter=_to_orig_unit, setter=_to_radian,
+                    description="Longtitude")
+    lon_pole = Parameter(default=0, getter=_to_orig_unit, setter=_to_radian,
+                         description="Longitude of a pole")
 
     def __init__(self, lon, lat, lon_pole, **kwargs):
         qs = [isinstance(par, u.Quantity) for par in [lon, lat, lon_pole]]
         if any(qs) and not all(qs):
-            raise TypeError(
-                "All parameters should be of the same type - float or Quantity."
-            )
+            raise TypeError("All parameters should be of the same type - float or Quantity.")
         super().__init__(lon, lat, lon_pole, **kwargs)
-        self.axes_order = "zxz"
+        self.axes_order = 'zxz'
 
     def _evaluate(self, phi, theta, lon, lat, lon_pole):
-        alpha, delta = super().evaluate(phi, theta, lon, lat, lon_pole, self.axes_order)
+        alpha, delta = super().evaluate(phi, theta, lon, lat, lon_pole,
+                                        self.axes_order)
         mask = alpha < 0
         if isinstance(mask, np.ndarray):
             alpha[mask] += 360
@@ -338,18 +313,19 @@ class RotateNative2Celestial(_SkyRotation):
 
     @property
     def input_units(self):
-        """Input units."""
-        return {self.inputs[0]: u.deg, self.inputs[1]: u.deg}
+        """ Input units. """
+        return {self.inputs[0]: u.deg,
+                self.inputs[1]: u.deg}
 
     @property
     def return_units(self):
-        """Output units."""
+        """ Output units. """
         return {self.outputs[0]: u.deg, self.outputs[1]: u.deg}
 
     def __init__(self, lon, lat, lon_pole, **kwargs):
         super().__init__(lon, lat, lon_pole, **kwargs)
-        self.inputs = ("phi_N", "theta_N")
-        self.outputs = ("alpha_C", "delta_C")
+        self.inputs = ('phi_N', 'theta_N')
+        self.outputs = ('alpha_C', 'delta_C')
 
     def evaluate(self, phi_N, theta_N, lon, lat, lon_pole):
         """
@@ -376,7 +352,7 @@ class RotateNative2Celestial(_SkyRotation):
             lon_pole = lon_pole.value
         # Convert to Euler angles
         phi = lon_pole - np.pi / 2
-        theta = -(np.pi / 2 - lat)
+        theta = - (np.pi / 2 - lat)
         psi = -(np.pi / 2 + lon)
         alpha_C, delta_C = super()._evaluate(phi_N, theta_N, phi, theta, psi)
         return alpha_C, delta_C
@@ -406,27 +382,28 @@ class RotateCelestial2Native(_SkyRotation):
     in units of deg. Inputs are angles on the celestial sphere.
     Outputs are angles on the native sphere.
     """
-
     n_inputs = 2
     n_outputs = 2
 
     @property
     def input_units(self):
-        """Input units."""
-        return {self.inputs[0]: u.deg, self.inputs[1]: u.deg}
+        """ Input units. """
+        return {self.inputs[0]: u.deg,
+                self.inputs[1]: u.deg}
 
     @property
     def return_units(self):
-        """Output units."""
-        return {self.outputs[0]: u.deg, self.outputs[1]: u.deg}
+        """ Output units. """
+        return {self.outputs[0]: u.deg,
+                self.outputs[1]: u.deg}
 
     def __init__(self, lon, lat, lon_pole, **kwargs):
         super().__init__(lon, lat, lon_pole, **kwargs)
 
         # Inputs are angles on the celestial sphere
-        self.inputs = ("alpha_C", "delta_C")
+        self.inputs = ('alpha_C', 'delta_C')
         # Outputs are angles on the native sphere
-        self.outputs = ("phi_N", "theta_N")
+        self.outputs = ('phi_N', 'theta_N')
 
     def evaluate(self, alpha_C, delta_C, lon, lat, lon_pole):
         """
@@ -451,8 +428,8 @@ class RotateCelestial2Native(_SkyRotation):
             lat = lat.value
             lon_pole = lon_pole.value
         # Convert to Euler angles
-        phi = np.pi / 2 + lon
-        theta = np.pi / 2 - lat
+        phi = (np.pi / 2 + lon)
+        theta = (np.pi / 2 - lat)
         psi = -(lon_pole - np.pi / 2)
         phi_N, theta_N = super()._evaluate(alpha_C, delta_C, phi, theta, psi)
 
@@ -474,18 +451,13 @@ class Rotation2D(Model):
     angle : float or `~astropy.units.Quantity` ['angle']
         Angle of rotation (if float it should be in deg).
     """
-
     n_inputs = 2
     n_outputs = 2
 
     _separable = False
 
-    angle = Parameter(
-        default=0.0,
-        getter=_to_orig_unit,
-        setter=_to_radian,
-        description="Angle of rotation (Quantity or value in deg)",
-    )
+    angle = Parameter(default=0.0, getter=_to_orig_unit, setter=_to_radian,
+                      description="Angle of rotation (Quantity or value in deg)")
 
     def __init__(self, angle=angle, **kwargs):
         super().__init__(angle=angle, **kwargs)
@@ -495,6 +467,7 @@ class Rotation2D(Model):
     @property
     def inverse(self):
         """Inverse rotation."""
+
         return self.__class__(angle=-self.angle)
 
     @classmethod
@@ -511,17 +484,36 @@ class Rotation2D(Model):
             If float, assumed in degrees.
 
         """
-        inarr = np.stack(np.atleast_1d(x, y), axis=-2)
+
+        if x.shape != y.shape:
+            raise ValueError("Expected input arrays to have the same shape")
+
+        # If one argument has units, enforce they both have units and they are compatible.
+        x_unit = getattr(x, 'unit', None)
+        y_unit = getattr(y, 'unit', None)
+        has_units = x_unit is not None and y_unit is not None
+        if x_unit != y_unit:
+            if has_units and y_unit.is_equivalent(x_unit):
+                y = y.to(x_unit)
+                y_unit = x_unit
+            else:
+                raise u.UnitsError("x and y must have compatible units")
+
+        # Note: If the original shape was () (an array scalar) convert to a
+        # 1-element 1-D array on output for consistency with most other models
+        orig_shape = x.shape or (1,)
+        inarr = np.array([x.flatten(), y.flatten()])
         if isinstance(angle, u.Quantity):
             angle = angle.to_value(u.rad)
-        x, y = np.moveaxis(np.matmul(cls._compute_matrix(angle), inarr), -2, 0)
+        result = np.dot(cls._compute_matrix(angle), inarr)
+        x, y = result[0], result[1]
+        x.shape = y.shape = orig_shape
+        if has_units:
+            return u.Quantity(x, unit=x_unit), u.Quantity(y, unit=y_unit)
         return x, y
 
     @staticmethod
     def _compute_matrix(angle):
-        if not np.isscalar(angle):
-            angle = angle[0]
-        return np.array(
-            [[math.cos(angle), -math.sin(angle)], [math.sin(angle), math.cos(angle)]],
-            dtype=np.float64,
-        )
+        return np.array([[math.cos(angle), -math.sin(angle)],
+                         [math.sin(angle), math.cos(angle)]],
+                        dtype=np.float64)

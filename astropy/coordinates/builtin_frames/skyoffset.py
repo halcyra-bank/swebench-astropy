@@ -1,18 +1,16 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
-
-from functools import cache
-
 from astropy import units as u
+from astropy.coordinates.transformations import DynamicMatrixTransform, FunctionTransform
+from astropy.coordinates.baseframe import (frame_transform_graph,
+                                           BaseCoordinateFrame)
 from astropy.coordinates.attributes import CoordinateAttribute, QuantityAttribute
-from astropy.coordinates.baseframe import BaseCoordinateFrame, frame_transform_graph
-from astropy.coordinates.matrix_utilities import matrix_transpose, rotation_matrix
-from astropy.coordinates.transformations import (
-    DynamicMatrixTransform,
-    FunctionTransform,
-)
+from astropy.coordinates.matrix_utilities import (rotation_matrix,
+                                                  matrix_product,
+                                                  matrix_transpose)
+
+_skyoffset_cache = {}
 
 
-@cache
 def make_skyoffset_cls(framecls):
     """
     Create a new class that is the sky offset frame for a specific class of
@@ -40,58 +38,54 @@ def make_skyoffset_cls(framecls):
     just that class, as well as ensuring that only one example of such a class
     actually gets created in any given python session.
     """
-    # Create a new SkyOffsetFrame subclass for this frame class.
-    name = "SkyOffset" + framecls.__name__
-    _SkyOffsetFramecls = type(
-        name,
-        (SkyOffsetFrame, framecls),
-        {
-            "origin": CoordinateAttribute(
-                frame=framecls, default=None, doc="The origin of the offset frame"
-            ),
-            # The following two have to be done because otherwise we use the
-            # defaults of SkyOffsetFrame set by BaseCoordinateFrame.
-            "_default_representation": framecls._default_representation,
-            "_default_differential": framecls._default_differential,
-            "__doc__": SkyOffsetFrame.__doc__,
-        },
-    )
 
-    @frame_transform_graph.transform(
-        FunctionTransform, _SkyOffsetFramecls, _SkyOffsetFramecls
-    )
+    if framecls in _skyoffset_cache:
+        return _skyoffset_cache[framecls]
+
+    # Create a new SkyOffsetFrame subclass for this frame class.
+    name = 'SkyOffset' + framecls.__name__
+    _SkyOffsetFramecls = type(
+        name, (SkyOffsetFrame, framecls),
+        {'origin': CoordinateAttribute(frame=framecls, default=None),
+         # The following two have to be done because otherwise we use the
+         # defaults of SkyOffsetFrame set by BaseCoordinateFrame.
+         '_default_representation': framecls._default_representation,
+         '_default_differential': framecls._default_differential,
+         '__doc__': SkyOffsetFrame.__doc__,
+         })
+
+    @frame_transform_graph.transform(FunctionTransform, _SkyOffsetFramecls, _SkyOffsetFramecls)
     def skyoffset_to_skyoffset(from_skyoffset_coord, to_skyoffset_frame):
         """Transform between two skyoffset frames."""
+
         # This transform goes through the parent frames on each side.
         # from_frame -> from_frame.origin -> to_frame.origin -> to_frame
-        tmp_from = from_skyoffset_coord.transform_to(from_skyoffset_coord.origin)
-        tmp_to = tmp_from.transform_to(to_skyoffset_frame.origin)
-        return tmp_to.transform_to(to_skyoffset_frame)
+        intermediate_from = from_skyoffset_coord.transform_to(from_skyoffset_coord.origin)
+        intermediate_to = intermediate_from.transform_to(to_skyoffset_frame.origin)
+        return intermediate_to.transform_to(to_skyoffset_frame)
 
-    @frame_transform_graph.transform(
-        DynamicMatrixTransform, framecls, _SkyOffsetFramecls
-    )
+    @frame_transform_graph.transform(DynamicMatrixTransform, framecls, _SkyOffsetFramecls)
     def reference_to_skyoffset(reference_frame, skyoffset_frame):
-        """Convert a reference coordinate to a sky offset frame."""
+        """Convert a reference coordinate to an sky offset frame."""
+
         # Define rotation matrices along the position angle vector, and
         # relative to the origin.
         origin = skyoffset_frame.origin.spherical
-        return (
-            rotation_matrix(-skyoffset_frame.rotation, "x")
-            @ rotation_matrix(-origin.lat, "y")
-            @ rotation_matrix(origin.lon, "z")
-        )
+        mat1 = rotation_matrix(-skyoffset_frame.rotation, 'x')
+        mat2 = rotation_matrix(-origin.lat, 'y')
+        mat3 = rotation_matrix(origin.lon, 'z')
+        return matrix_product(mat1, mat2, mat3)
 
-    @frame_transform_graph.transform(
-        DynamicMatrixTransform, _SkyOffsetFramecls, framecls
-    )
+    @frame_transform_graph.transform(DynamicMatrixTransform, _SkyOffsetFramecls, framecls)
     def skyoffset_to_reference(skyoffset_coord, reference_frame):
-        """Convert a sky offset frame coordinate to the reference frame."""
+        """Convert an sky offset frame coordinate to the reference frame"""
+
         # use the forward transform, but just invert it
         R = reference_to_skyoffset(reference_frame, skyoffset_coord)
         # transpose is the inverse because R is a rotation matrix
         return matrix_transpose(R)
 
+    _skyoffset_cache[framecls] = _SkyOffsetFramecls
     return _SkyOffsetFramecls
 
 
@@ -135,12 +129,8 @@ class SkyOffsetFrame(BaseCoordinateFrame):
     of ``origin``.
     """
 
-    rotation = QuantityAttribute(
-        default=0, unit=u.deg, doc="The rotation angle for the frame orientation"
-    )
-    origin = CoordinateAttribute(
-        default=None, frame=None, doc="The origin of the offset frame"
-    )
+    rotation = QuantityAttribute(default=0, unit=u.deg)
+    origin = CoordinateAttribute(default=None, frame=None)
 
     def __new__(cls, *args, **kwargs):
         # We don't want to call this method if we've already set up
@@ -148,12 +138,10 @@ class SkyOffsetFrame(BaseCoordinateFrame):
         if not (issubclass(cls, SkyOffsetFrame) and cls is not SkyOffsetFrame):
             # We get the origin argument, and handle it here.
             try:
-                origin_frame = kwargs["origin"]
+                origin_frame = kwargs['origin']
             except KeyError:
-                raise TypeError(
-                    "Can't initialize a SkyOffsetFrame without origin= keyword."
-                )
-            if hasattr(origin_frame, "frame"):
+                raise TypeError("Can't initialize an SkyOffsetFrame without origin= keyword.")
+            if hasattr(origin_frame, 'frame'):
                 origin_frame = origin_frame.frame
             newcls = make_skyoffset_cls(origin_frame.__class__)
             return newcls.__new__(newcls, *args, **kwargs)
@@ -169,17 +157,18 @@ class SkyOffsetFrame(BaseCoordinateFrame):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.origin is not None and not self.origin.has_data:
-            raise ValueError("The origin supplied to SkyOffsetFrame has no data.")
+            raise ValueError('The origin supplied to SkyOffsetFrame has no '
+                             'data.')
         if self.has_data:
             self._set_skyoffset_data_lon_wrap_angle(self.data)
 
     @staticmethod
     def _set_skyoffset_data_lon_wrap_angle(data):
-        if hasattr(data, "lon"):
-            data.lon.wrap_angle = 180.0 * u.deg
+        if hasattr(data, 'lon'):
+            data.lon.wrap_angle = 180. * u.deg
         return data
 
-    def represent_as(self, base, s="base", in_frame_units=False):
+    def represent_as(self, base, s='base', in_frame_units=False):
         """
         Ensure the wrap angle for any spherical
         representations.

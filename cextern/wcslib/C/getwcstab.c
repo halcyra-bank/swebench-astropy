@@ -1,6 +1,6 @@
 /*============================================================================
-  WCSLIB 8.10 - an implementation of the FITS WCS standard.
-  Copyright (C) 1995-2026, Mark Calabretta
+  WCSLIB 7.11 - an implementation of the FITS WCS standard.
+  Copyright (C) 1995-2022, Mark Calabretta
 
   This file is part of WCSLIB.
 
@@ -18,8 +18,8 @@
   along with WCSLIB.  If not, see http://www.gnu.org/licenses.
 
   Author: Mark Calabretta, Australia Telescope National Facility, CSIRO.
-  http://www.atnf.csiro.au/computing/software/wcs
-  $Id: getwcstab.c,v 8.10 2026/09/27 05:44:33 mcalabre Exp $
+  http://www.atnf.csiro.au/people/Mark.Calabretta
+  $Id: getwcstab.c,v 7.11 2022/04/26 06:13:52 mcalabre Exp $
 *===========================================================================*/
 
 #include <stdlib.h>
@@ -38,6 +38,11 @@ int fits_read_wcstab(
   int  *status)
 
 {
+  int  anynul, colnum, hdunum, iwtb, m, naxis, nostat;
+  long *naxes = 0, nelem;
+  wtbarr *wtbp;
+
+
   if (*status) return *status;
 
   if (fptr == 0) {
@@ -47,18 +52,16 @@ int fits_read_wcstab(
   if (nwtb == 0) return 0;
 
   // Zero the array pointers.
-  wtbarr *wtbp = wtb;
-  for (int iwtb = 0; iwtb < nwtb; iwtb++, wtbp++) {
+  wtbp = wtb;
+  for (iwtb = 0; iwtb < nwtb; iwtb++, wtbp++) {
     *wtbp->arrayp = 0x0;
   }
 
   // Save HDU number so that we can move back to it later.
-  int hdunum;
   fits_get_hdu_num(fptr, &hdunum);
 
   wtbp = wtb;
-  long *naxes = 0x0;
-  for (int iwtb = 0; iwtb < nwtb; iwtb++, wtbp++) {
+  for (iwtb = 0; iwtb < nwtb; iwtb++, wtbp++) {
     // Move to the required binary table extension.
     if (fits_movnam_hdu(fptr, BINARY_TBL, (char *)(wtbp->extnam),
         wtbp->extver, status)) {
@@ -66,7 +69,6 @@ int fits_read_wcstab(
     }
 
     // Locate the table column.
-    int colnum;
     if (fits_get_colnum(fptr, CASEINSEN, (char *)(wtbp->ttype), &colnum,
         status)) {
       goto cleanup;
@@ -83,7 +85,6 @@ int fits_read_wcstab(
       goto cleanup;
     }
 
-    int naxis;
     if (fits_read_tdim(fptr, colnum, wtbp->ndim, &naxis, naxes, status)) {
       goto cleanup;
     }
@@ -100,12 +101,11 @@ int fits_read_wcstab(
       }
     }
 
-    long nelem;
     if (wtbp->kind == 'c') {
       // Coordinate array; calculate the array size.
       nelem = naxes[0];
-      for (int m = 0; m < naxis-1; m++) {
-        *(wtbp->dimlen + m) = (int)naxes[m+1];
+      for (m = 0; m < naxis-1; m++) {
+        *(wtbp->dimlen + m) = naxes[m+1];
         nelem *= naxes[m+1];
       }
     } else {
@@ -118,7 +118,7 @@ int fits_read_wcstab(
     }
 
     free(naxes);
-    naxes = 0x0;
+    naxes = 0;
 
     // Allocate memory for the array.
     if (!(*wtbp->arrayp = calloc((size_t)nelem, sizeof(double)))) {
@@ -127,7 +127,6 @@ int fits_read_wcstab(
     }
 
     // Read the array from the table.
-    int anynul;
     if (fits_read_col_dbl(fptr, colnum, wtbp->row, 1L, nelem, 0.0,
         *wtbp->arrayp, &anynul, status)) {
       goto cleanup;
@@ -136,14 +135,14 @@ int fits_read_wcstab(
 
 cleanup:
   // Move back to the starting HDU.
-  int nostat = 0;
+  nostat = 0;
   fits_movabs_hdu(fptr, hdunum, 0, &nostat);
 
   // Release allocated memory.
   if (naxes) free(naxes);
   if (*status) {
     wtbp = wtb;
-    for (int iwtb = 0; iwtb < nwtb; iwtb++, wtbp++) {
+    for (iwtb = 0; iwtb < nwtb; iwtb++, wtbp++) {
       if (*wtbp->arrayp) free(*wtbp->arrayp);
     }
   }

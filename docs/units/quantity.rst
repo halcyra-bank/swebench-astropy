@@ -56,14 +56,14 @@ configuration files, etc.):
     <Quantity 15. m / s>
 
 The current unit and value can be accessed via the
-:attr:`~astropy.units.Quantity.unit` and
-:attr:`~astropy.units.Quantity.value` attributes:
+`~astropy.units.quantity.Quantity.unit` and
+`~astropy.units.quantity.Quantity.value` attributes:
 
     >>> q = 2.5 * u.m / u.s
     >>> q.unit
     Unit("m / s")
     >>> q.value
-    np.float64(2.5)
+    2.5
 
 .. note:: |Quantity| objects are converted to float by default. Furthermore, any
           data passed in are copied, which for large arrays may not be optimal.
@@ -80,7 +80,7 @@ Converting to Different Units
 =============================
 
 |Quantity| objects can be converted to different units using the
-:meth:`~astropy.units.Quantity.to` method.
+:meth:`~astropy.units.quantity.Quantity.to` method.
 
 Examples
 --------
@@ -93,8 +93,8 @@ To convert |Quantity| objects to different units:
     >>> q.to(u.km / u.h)  # doctest: +FLOAT_CMP
     <Quantity 8.28 km / h>
 
-For convenience, the :attr:`~astropy.units.Quantity.si` and
-:attr:`~astropy.units.Quantity.cgs` attributes can be used to convert
+For convenience, the :attr:`~astropy.units.quantity.Quantity.si` and
+:attr:`~astropy.units.quantity.Quantity.cgs` attributes can be used to convert
 the |Quantity| to base `SI
 <https://www.bipm.org/documents/20126/41483022/SI-Brochure-9-EN.pdf>`_ or `CGS
 <https://en.wikipedia.org/wiki/Centimetre-gram-second_system_of_units>`_ units:
@@ -110,7 +110,7 @@ If you want the value of the quantity in a different unit, you can use
 
     >>> q = 2.5 * u.m
     >>> q.to_value(u.cm)
-    np.float64(250.0)
+    250.0
 
 .. note:: You could get the value in ``cm`` also by using ``q.to(u.cm).value``.
           The difference is that :meth:`~astropy.units.Quantity.to_value` does
@@ -140,12 +140,12 @@ The use of `Python comparison operators
 supported::
 
     >>> 1*u.m < 50*u.cm
-    np.False_
+    False
 
 Plotting Quantities
 ===================
 
-|Quantity| objects can be conveniently plotted using |Matplotlib| — see
+|Quantity| objects can be conveniently plotted using `Matplotlib`_ — see
 :ref:`plotting-quantities` for more details.
 
 .. _quantity_arithmetic:
@@ -220,7 +220,7 @@ To perform these operations on |Quantity| objects:
     <Quantity 20. cm / m>
 
 For multiplication, you can change how to represent the resulting object by
-using the :meth:`~astropy.units.Quantity.to` method:
+using the :meth:`~astropy.units.quantity.Quantity.to` method:
 
     >>> (1.1 * u.m * 140.3 * u.cm).to(u.m**2)  # doctest: +FLOAT_CMP
     <Quantity 1.5433 m2>
@@ -229,7 +229,7 @@ using the :meth:`~astropy.units.Quantity.to` method:
 
 For division, if the units are equivalent, you may want to make the resulting
 object dimensionless by reducing the units. To do this, use the
-:meth:`~astropy.units.Quantity.decompose` method:
+:meth:`~astropy.units.quantity.Quantity.decompose()` method:
 
     >>> (20. * u.cm / (1. * u.m)).decompose()  # doctest: +FLOAT_CMP
     <Quantity 0.2>
@@ -239,7 +239,7 @@ This method is also useful for more complicated arithmetic:
     >>> 15. * u.kg * 32. * u.cm * 15 * u.m / (11. * u.s * 1914.15 * u.ms)  # doctest: +FLOAT_CMP
     <Quantity 0.34195097 cm kg m / (ms s)>
     >>> (15. * u.kg * 32. * u.cm * 15 * u.m / (11. * u.s * 1914.15 * u.ms)).decompose()  # doctest: +FLOAT_CMP
-    <Quantity 3.41950973 m2 kg / s2>
+    <Quantity 3.41950973 kg m2 / s2>
 
 .. EXAMPLE END
 
@@ -272,7 +272,7 @@ Or `Dimensionless Quantities`_::
     >>> np.exp(-h * nu / (k_B * T))  # doctest: +FLOAT_CMP
     <Quantity 0.99521225>
 
-.. note:: Support for functions from other packages, such as |SciPy|, is more
+.. note:: Support for functions from other packages, such as `scipy`_, is more
           incomplete (contributions to improve this are welcomed!).
 
 Dimensionless Quantities
@@ -290,7 +290,7 @@ dimensionless and scale-free. For example:
 Which is different from:
 
     >>> 1. + (1. * u.m / u.km).value
-    np.float64(2.0)
+    2.0
 
 In the latter case, the result is ``2.0`` because the unit of ``(1. * u.m /
 u.km)`` is not scale-free by default:
@@ -403,8 +403,10 @@ Alternatively, you can use the `annotations syntax
 <https://docs.python.org/3/library/typing.html>`_ to provide the units.
 While the raw unit or string can be used, the preferred method is with the
 unit-aware Quantity-annotation syntax.
+This requires Python 3.9 or the package ``typing_extensions``.
 
 ``Quantity[unit or "string", metadata, ...]``
+.. doctest-skip::
 
     >>> @u.quantity_input
     ... def myfunction(myarg: u.Quantity[u.arcsec]):
@@ -414,6 +416,7 @@ unit-aware Quantity-annotation syntax.
     Unit("arcsec")
 
 You can also annotate for different types in non-unit expecting arguments:
+.. doctest-skip::
 
     >>> @u.quantity_input
     ... def myfunction(myarg: u.Quantity[u.arcsec], nice_string: str):
@@ -423,6 +426,7 @@ You can also annotate for different types in non-unit expecting arguments:
 
 The output can be specified to have a desired unit with a function annotation,
 for example
+.. doctest-skip::
 
     >>> @u.quantity_input
     ... def myfunction(myarg: u.Quantity[u.arcsec]) -> u.deg:
@@ -526,7 +530,7 @@ argument.
 
 Like for `numpy.ndarray`, ``dtype`` does not have to be specified, in which case
 the data is inspected to find the best ``dtype``. For `numpy` this means
-integers remain integers, while |Quantity| by default upcasts integers to floats.
+integers remain integers, while |Quantity| instead upcasts integers to floats.
 
     >>> v = np.array(1)
     >>> np.issubdtype(v.dtype, np.integer)
@@ -536,82 +540,13 @@ integers remain integers, while |Quantity| by default upcasts integers to floats
     >>> np.issubdtype(q.dtype, np.integer)
     False
 
-Only integer input is affected. Data that are already floating point or complex
-keep their ``dtype``.
-
-    >>> u.Quantity(np.float32(1.0)).dtype
-    dtype('float32')
-
-For |Quantity| to use the same ``dtype`` inspection as `numpy`, use
-``dtype=None``.
+|Quantity| promotes integer to floating types because it has a different default
+value for ``dtype`` than `numpy` -- `numpy.inexact` versus `None`. For |Quantity|
+to use the same ``dtype`` inspection as `numpy`, use ``dtype=None``.
 
     >>> q = u.Quantity(1, dtype=None)
     >>> np.issubdtype(q.dtype, np.integer)
     True
-
-.. _quantity-convert-int-to-float:
-
-Controlling the Conversion of Integers
---------------------------------------
-
-Whether integer input is upcast is set by the
-`astropy.units.quantity.conf.quantity_convert_int_to_float
-<astropy.units.quantity.Conf.quantity_convert_int_to_float>` configuration item
-in the :ref:`astropy_config`, which takes one of three values:
-
-``default``
-    Integer input is upcast to float, but an operation that should not change
-    the ``dtype`` of what it is given may override this. Adding a column to a
-    |QTable| does so, as does reading a serialized column back from a file, so
-    an integer column with a unit keeps its ``dtype``.
-
-``always``
-    Integer input is upcast to float and those overrides are ignored. This gives
-    the behavior of astropy 8.0 and earlier, in which an integer column with a
-    unit became a float |Quantity| in a |QTable|.
-
-``never``
-    Integer input keeps its ``dtype``.
-
-The value can be set for a block of code with
-:meth:`~astropy.config.ConfigNamespace.set_temp`:
-
-    >>> from astropy.units.quantity import conf
-    >>> with conf.set_temp("quantity_convert_int_to_float", "never"):
-    ...     q = u.Quantity([1, 2], u.ct)
-    >>> q.dtype
-    dtype('int64')
-
-An operation that should preserve the input ``dtype`` can use the
-:func:`~astropy.units.preserve_dtype_by_default` context manager, which is what adding a
-column to a |QTable| does internally:
-
-    >>> with u.preserve_dtype_by_default():
-    ...     q = u.Quantity([1, 2], u.ct)
-    >>> q.dtype
-    dtype('int64')
-
-Unlike setting the configuration item to ``never``, this defers to a user who has
-set it to ``always``:
-
-    >>> with conf.set_temp("quantity_convert_int_to_float", "always"):
-    ...     with u.preserve_dtype_by_default():
-    ...         q = u.Quantity([1, 2], u.ct)
-    >>> q.dtype
-    dtype('float64')
-
-An explicit ``dtype`` argument is always honored, whatever the configuration
-says. In particular `numpy.inexact` requests the upcast explicitly rather than
-relying on the default, so it is not affected:
-
-    >>> with conf.set_temp("quantity_convert_int_to_float", "never"):
-    ...     q = u.Quantity([1, 2], u.ct, dtype=np.inexact)
-    >>> q.dtype
-    dtype('float64')
-
-Classes representing quantities that are inherently floating point, such as
-|Angle| and `~astropy.coordinates.Distance`, declare ``dtype=numpy.inexact`` for
-that reason and so are never affected by the configuration.
 
 Note that `numpy.inexact` is a deprecated ``dtype`` argument for
 `numpy.ndarray`. |Quantity| changes `numpy.inexact` to `numpy.float64`, but does

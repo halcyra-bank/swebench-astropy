@@ -39,10 +39,7 @@ pipeline_init(
   pipeline->cpdis[0] = cpdis[0];
   pipeline->cpdis[1] = cpdis[1];
   pipeline->wcs = wcs;
-  /* Allocated eagerly: a lazy calloc in the error paths would race
-   * between threads.  Wcs_new does the same for pipelines set up
-   * without pipeline_init.  Freed by pipeline_free. */
-  pipeline->err = calloc(1, sizeof(struct wcserr));
+  pipeline->err = NULL;
 }
 
 void
@@ -96,8 +93,7 @@ pipeline_all_pixel2world(
     if (nelem != 2) {
       status = wcserr_set(
         PIP_ERRMSG(WCSERR_BAD_COORD_TRANS),
-        "Data must be 2-dimensional when a lookup table described in the "
-        "draft FITS WCS distortion paper or a SIP transform is present.");
+        "Data must be 2-dimensional when Paper IV lookup table or SIP transform is present.");
       goto exit;
     }
   }
@@ -154,8 +150,9 @@ pipeline_all_pixel2world(
 
     if ((status = wcsp2s(pipeline->wcs, (int)ncoord, (int)nelem, wcs_input, imgcrd,
                          phi, theta, wcs_output, stat))) {
-      /* err is allocated eagerly in Wcs_new / pipeline_init; a lazy
-       * calloc here would race. */
+      if (pipeline->err == NULL) {
+        pipeline->err = calloc(1, sizeof(struct wcserr));
+      }
       wcserr_copy(pipeline->wcs->err, pipeline->err);
     }
 
@@ -249,8 +246,9 @@ int pipeline_pix2foc(
   if (has_sip) {
     status = sip_pix2deltas(pipeline->sip, 2, ncoord, input, foc);
     if (status) {
-      /* err is allocated eagerly in Wcs_new / pipeline_init; a lazy
-       * calloc here would race. */
+      if (pipeline->err == NULL) {
+        pipeline->err = calloc(1, sizeof(struct wcserr));
+      }
       wcserr_copy(pipeline->sip->err, pipeline->err);
       goto exit;
     }

@@ -1,24 +1,26 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
+import abc
 import contextlib
 import re
-import sys
 import warnings
+from collections import OrderedDict
 from operator import itemgetter
 
 import numpy as np
 
-__all__ = ["IORegistryError"]
+__all__ = ['IORegistryError']
 
 
 class IORegistryError(Exception):
-    """Custom error for registry clashes."""
+    """Custom error for registry clashes.
+    """
+    pass
 
 
 # -----------------------------------------------------------------------------
 
-
-class _UnifiedIORegistryBase:
+class _UnifiedIORegistryBase(metaclass=abc.ABCMeta):
     """Base class for registries in Astropy's Unified IO.
 
     This base class provides identification functions and miscellaneous
@@ -37,18 +39,15 @@ class _UnifiedIORegistryBase:
 
     def __init__(self):
         # registry of identifier functions
-        self._identifiers = {}
+        self._identifiers = OrderedDict()
 
         # what this class can do: e.g. 'read' &/or 'write'
-        self._registries = {}
-        self._registries["identify"] = {
-            "attr": "_identifiers",
-            "column": "Auto-identify",
-        }
-        self._registries_order = ("identify",)  # match keys in `_registries`
+        self._registries = dict()
+        self._registries["identify"] = dict(attr="_identifiers", column="Auto-identify")
+        self._registries_order = ("identify", )  # match keys in `_registries`
 
         # If multiple formats are added to one class the update of the docs is quite
-        # expensive. Classes for which the doc update is temporarily delayed are added
+        # expensive. Classes for which the doc update is temporarly delayed are added
         # to this set.
         self._delayed_docs_classes = set()
 
@@ -88,16 +87,12 @@ class _UnifiedIORegistryBase:
 
         # set up the column names
         colnames = (
-            "Data class",
-            "Format",
+            "Data class", "Format",
             *[self._registries[k]["column"] for k in self._registries_order],
-            "Deprecated",
-        )
+            "Deprecated")
         i_dataclass = colnames.index("Data class")
         i_format = colnames.index("Format")
-        i_regstart = colnames.index(
-            self._registries[self._registries_order[0]]["column"]
-        )
+        i_regstart = colnames.index(self._registries[self._registries_order[0]]["column"])
         i_deprecated = colnames.index("Deprecated")
 
         # registries
@@ -108,52 +103,40 @@ class _UnifiedIORegistryBase:
         # the format classes from all registries except "identify"
 
         rows = []
-        for fmt, cls in format_classes:
+        for (fmt, cls) in format_classes:
             # see if can skip, else need to document in row
-            if data_class is not None and not self._is_best_match(
-                data_class, cls, format_classes
-            ):
+            if (data_class is not None and not self._is_best_match(
+                data_class, cls, format_classes)):
                 continue
 
             # flags for each registry
-            has_ = {
-                k: "Yes" if (fmt, cls) in getattr(self, v["attr"]) else "No"
-                for k, v in self._registries.items()
-            }
+            has_ = {k: "Yes" if (fmt, cls) in getattr(self, v["attr"]) else "No"
+                    for k, v in self._registries.items()}
 
             # Check if this is a short name (e.g. 'rdb') which is deprecated in
             # favor of the full 'ascii.rdb'.
-            ascii_format_class = ("ascii." + fmt, cls)
+            ascii_format_class = ('ascii.' + fmt, cls)
             # deprecation flag
             deprecated = "Yes" if ascii_format_class in format_classes else ""
 
             # add to rows
-            rows.append(
-                (
-                    cls.__name__,
-                    fmt,
-                    *[has_[n] for n in self._registries_order],
-                    deprecated,
-                )
-            )
+            rows.append((cls.__name__, fmt,
+                         *[has_[n] for n in self._registries_order], deprecated))
 
         # filter_on can be in self_registries_order or None
         if str(filter_on).lower() in self._registries_order:
             index = self._registries_order.index(str(filter_on).lower())
-            rows = [row for row in rows if row[i_regstart + index] == "Yes"]
+            rows = [row for row in rows if row[i_regstart + index] == 'Yes']
         elif filter_on is not None:
-            raise ValueError(
-                'unrecognized value for "filter_on": {0}.\n'
-                f"Allowed are {self._registries_order} and None."
-            )
+            raise ValueError('unrecognized value for "filter_on": {0}.\n'
+                             f'Allowed are {self._registries_order} and None.')
 
         # Sorting the list of tuples is much faster than sorting it after the
         # table is created. (#5262)
         if rows:
             # Indices represent "Data Class", "Deprecated" and "Format".
-            data = list(
-                zip(*sorted(rows, key=itemgetter(i_dataclass, i_deprecated, i_format)))
-            )
+            data = list(zip(*sorted(
+                rows, key=itemgetter(i_dataclass, i_deprecated, i_format))))
         else:
             data = None
 
@@ -161,11 +144,11 @@ class _UnifiedIORegistryBase:
         # need to filter elementwise comparison failure issue
         # https://github.com/numpy/numpy/issues/6784
         with warnings.catch_warnings():
-            warnings.simplefilter(action="ignore", category=FutureWarning)
+            warnings.simplefilter(action='ignore', category=FutureWarning)
 
             format_table = Table(data, names=colnames)
-            if not np.any(format_table["Deprecated"].data == "Yes"):
-                format_table.remove_column("Deprecated")
+            if not np.any(format_table['Deprecated'].data == 'Yes'):
+                format_table.remove_column('Deprecated')
 
         return format_table
 
@@ -188,17 +171,10 @@ class _UnifiedIORegistryBase:
         because the documentation of the corresponding ``read`` and ``write``
         methods are build every time.
 
-        This context manager has no effect when running Python in optimized mode
-        (-OO CLI flag).
-
         Examples
         --------
         see for example the source code of ``astropy.table.__init__``.
         """
-        if sys.flags.optimize >= 2:
-            yield
-            return
-
         self._delayed_docs_classes.add(cls)
 
         yield
@@ -259,17 +235,16 @@ class _UnifiedIORegistryBase:
             register_identifier('ipac', Table, my_identifier)
             unregister_identifier('ipac', Table)
         """
-        if not (data_format, data_class) in self._identifiers or force:  # noqa: E713
+        if not (data_format, data_class) in self._identifiers or force:
             self._identifiers[(data_format, data_class)] = identifier
         else:
-            raise IORegistryError(
-                f"Identifier for format {data_format!r} and class"
-                f" {data_class.__name__!r} is already defined"
-            )
+            raise IORegistryError("Identifier for format '{}' and class '{}' is "
+                                  'already defined'.format(data_format,
+                                                           data_class.__name__))
 
     def unregister_identifier(self, data_format, data_class):
         """
-        Unregister an identifier function.
+        Unregister an identifier function
 
         Parameters
         ----------
@@ -281,12 +256,10 @@ class _UnifiedIORegistryBase:
         if (data_format, data_class) in self._identifiers:
             self._identifiers.pop((data_format, data_class))
         else:
-            raise IORegistryError(
-                f"No identifier defined for format {data_format!r} and class"
-                f" {data_class.__name__!r}"
-            )
+            raise IORegistryError("No identifier defined for format '{}' and class"
+                                  " '{}'".format(data_format, data_class.__name__))
 
-    def identify_format(self, origin, data_class_required, path, fileobj, args, kwargs):  # ruff: ignore[PLR0917]
+    def identify_format(self, origin, data_class_required, path, fileobj, args, kwargs):
         """Loop through identifiers to see which formats match.
 
         Parameters
@@ -313,29 +286,13 @@ class _UnifiedIORegistryBase:
         -------
         valid_formats : list
             List of matching formats.
-
-        Raises
-        ------
-        RuntimeError
-            If an identifier function raises an exception, which is chained as
-            the ``__cause__``. Identification stops at the first such exception,
-            even if another format has already matched.
         """
         valid_formats = []
         for data_format, data_class in self._identifiers:
             if self._is_best_match(data_class_required, data_class, self._identifiers):
-                identify_func = self._identifiers[(data_format, data_class)]
-                try:
-                    if identify_func(origin, path, fileobj, *args, **kwargs):
-                        valid_formats.append(data_format)
-                except Exception as e:
-                    # A functools.partial or callable object has no __name__.
-                    func_name = getattr(identify_func, "__name__", identify_func)
-                    raise RuntimeError(
-                        f"Unexpected exception identifying format {data_format!r} "
-                        f"in function {func_name!r}.\n\n"
-                        "Try specifying the file format using the 'format' argument to avoid this error."
-                    ) from e
+                if self._identifiers[(data_format, data_class)](
+                        origin, path, fileobj, *args, **kwargs):
+                    valid_formats.append(data_format)
 
         return valid_formats
 
@@ -345,15 +302,15 @@ class _UnifiedIORegistryBase:
     def _get_format_table_str(self, data_class, filter_on):
         """``get_formats()``, without column "Data class", as a str."""
         format_table = self.get_formats(data_class, filter_on)
-        format_table.remove_column("Data class")
-
-        return "\n".join(format_table.pformat(max_lines=-1))
+        format_table.remove_column('Data class')
+        format_table_str = '\n'.join(format_table.pformat(max_lines=-1))
+        return format_table_str
 
     def _is_best_match(self, class1, class2, format_classes):
-        """Determine if class2 is the "best" match for class1 in the list of classes.
-
-        It is assumed that (class2 in classes) is True.
-        class2 is the best match if:
+        """
+        Determine if class2 is the "best" match for class1 in the list
+        of classes.  It is assumed that (class2 in classes) is True.
+        class2 is the the best match if:
 
         - ``class1`` is a subclass of ``class2`` AND
         - ``class2`` is the nearest ancestor of ``class1`` that is in classes
@@ -364,11 +321,11 @@ class _UnifiedIORegistryBase:
             for parent in class1.__mro__:
                 if parent is class2:  # class2 is closest registered ancestor
                     return True
-                if parent in classes:  # class2 was superseded
+                if parent in classes:  # class2 was superceded
                     return False
         return False
 
-    def _get_valid_format(self, mode, cls, path, fileobj, args, kwargs):  # ruff: ignore[PLR0917]
+    def _get_valid_format(self, mode, cls, path, fileobj, args, kwargs):
         """
         Returns the first valid format that can be used to read/write the data in
         question.  Mode can be either 'read' or 'write'.
@@ -377,12 +334,11 @@ class _UnifiedIORegistryBase:
 
         if len(valid_formats) == 0:
             format_table_str = self._get_format_table_str(cls, mode.capitalize())
-            raise IORegistryError(
-                "Format could not be identified based on the"
-                " file name or contents, please provide a"
-                " 'format' argument.\n"
-                f"The available formats are:\n{format_table_str}"
-            )
+            raise IORegistryError("Format could not be identified based on the"
+                                  " file name or contents, please provide a"
+                                  " 'format' argument.\n"
+                                  "The available formats are:\n"
+                                  "{}".format(format_table_str))
         elif len(valid_formats) > 1:
             return self._get_highest_priority_format(mode, cls, valid_formats)
 
@@ -401,14 +357,14 @@ class _UnifiedIORegistryBase:
             mode_loader = "writer"
 
         best_formats = []
-        current_priority = -np.inf
+        current_priority = - np.inf
         for format in valid_formats:
             try:
                 _, priority = format_dict[(format, cls)]
             except KeyError:
                 # We could throw an exception here, but get_reader/get_writer handle
                 # this case better, instead maximally deprioritise the format.
-                priority = -np.inf
+                priority = - np.inf
 
             if priority == current_priority:
                 best_formats.append(format)
@@ -417,10 +373,9 @@ class _UnifiedIORegistryBase:
                 current_priority = priority
 
         if len(best_formats) > 1:
-            raise IORegistryError(
-                "Format is ambiguous - options are:"
-                f" {', '.join(sorted(valid_formats, key=itemgetter(0)))}"
-            )
+            raise IORegistryError("Format is ambiguous - options are: {}".format(
+                ', '.join(sorted(valid_formats, key=itemgetter(0)))
+            ))
         return best_formats[0]
 
     def _update__doc__(self, data_class, readwrite):
@@ -435,7 +390,7 @@ class _UnifiedIORegistryBase:
 
         from .interface import UnifiedReadWrite
 
-        FORMATS_TEXT = "The available built-in formats are:"
+        FORMATS_TEXT = 'The available built-in formats are:'
 
         # Get the existing read or write method and its docstring
         class_readwrite_func = getattr(data_class, readwrite)
@@ -455,41 +410,38 @@ class _UnifiedIORegistryBase:
             lines = lines[:chop_index]
 
         # Find the minimum indent, skipping the first line because it might be odd
-        matches = [re.search(r"(\S)", line) for line in lines[1:]]
-        left_indent = " " * min(match.start() for match in matches if match)
+        matches = [re.search(r'(\S)', line) for line in lines[1:]]
+        left_indent = ' ' * min(match.start() for match in matches if match)
 
         # Get the available unified I/O formats for this class
         # Include only formats that have a reader, and drop the 'Data class' column
         format_table = self.get_formats(data_class, readwrite.capitalize())
-        format_table.remove_column("Data class")
+        format_table.remove_column('Data class')
 
         # Get the available formats as a table, then munge the output of pformat()
         # a bit and put it into the docstring.
         new_lines = format_table.pformat(max_lines=-1, max_width=80)
-        table_rst_sep = re.sub("-", "=", new_lines[1])
+        table_rst_sep = re.sub('-', '=', new_lines[1])
         new_lines[1] = table_rst_sep
         new_lines.insert(0, table_rst_sep)
         new_lines.append(table_rst_sep)
 
         # Check for deprecated names and include a warning at the end.
-        if "Deprecated" in format_table.colnames:
-            new_lines.extend(
-                [
-                    "",
-                    "Deprecated format names like ``aastex`` will be removed in a future version.",
-                    "Use the full name (e.g. ``ascii.aastex``) instead.",
-                ]
-            )
+        if 'Deprecated' in format_table.colnames:
+            new_lines.extend(['',
+                              'Deprecated format names like ``aastex`` will be '
+                              'removed in a future version. Use the full ',
+                              'name (e.g. ``ascii.aastex``) instead.'])
 
-        new_lines = [FORMATS_TEXT, ""] + new_lines
+        new_lines = [FORMATS_TEXT, ''] + new_lines
         lines.extend([left_indent + line for line in new_lines])
 
         # Depending on Python version and whether class_readwrite_func is
         # an instancemethod or classmethod, one of the following will work.
         if isinstance(class_readwrite_func, UnifiedReadWrite):
-            class_readwrite_func.__class__.__doc__ = "\n".join(lines)
+            class_readwrite_func.__class__.__doc__ = '\n'.join(lines)
         else:
             try:
-                class_readwrite_func.__doc__ = "\n".join(lines)
+                class_readwrite_func.__doc__ = '\n'.join(lines)
             except AttributeError:
-                class_readwrite_func.__func__.__doc__ = "\n".join(lines)
+                class_readwrite_func.__func__.__doc__ = '\n'.join(lines)

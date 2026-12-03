@@ -11,17 +11,17 @@ reference for that measurement and input the coordinates manually.
 # Standard library
 import os
 import re
-import urllib.error
-import urllib.parse
+import socket
 import urllib.request
+import urllib.parse
+import urllib.error
 
 # Astropy
 from astropy import units as u
+from .sky_coordinate import SkyCoord
 from astropy.utils import data
 from astropy.utils.data import download_file, get_file_contents
 from astropy.utils.state import ScienceState
-
-from .sky_coordinate import SkyCoord
 
 __all__ = ["get_icrs_coordinates"]
 
@@ -30,11 +30,8 @@ class sesame_url(ScienceState):
     """
     The URL(s) to Sesame's web-queryable database.
     """
-
-    _value = [
-        "https://cds.unistra.fr/cgi-bin/nph-sesame/",
-        "http://vizier.cfa.harvard.edu/viz-bin/nph-sesame/",
-    ]
+    _value = ["http://cdsweb.u-strasbg.fr/cgi-bin/nph-sesame/",
+              "http://vizier.cfa.harvard.edu/viz-bin/nph-sesame/"]
 
     @classmethod
     def validate(cls, value):
@@ -48,17 +45,12 @@ class sesame_database(ScienceState):
     using the name resolve mechanism in the coordinates
     subpackage. Default is to search all databases, but this can be
     'all', 'simbad', 'ned', or 'vizier'.
-
-    If 'all' is selected, the answer is first requested from SIMBAD,
-    then NED, and then VizieR. The first positive answer stops the
-    requests.
     """
-
-    _value = "all"
+    _value = 'all'
 
     @classmethod
     def validate(cls, value):
-        if value not in ["all", "simbad", "ned", "vizier"]:
+        if value not in ['all', 'simbad', 'ned', 'vizier']:
             raise ValueError(f"Unknown database '{value}'")
         return value
 
@@ -84,6 +76,7 @@ def _parse_response(resp_data):
     dec : str
         The string Declination parsed from the HTTP response.
     """
+
     pattr = re.compile(r"%J\s*([0-9\.]+)\s*([\+\-\.0-9]+)")
     matched = pattr.search(resp_data)
 
@@ -96,10 +89,10 @@ def _parse_response(resp_data):
 
 def get_icrs_coordinates(name, parse=False, cache=False):
     """
-    Retrieve an ICRS object by using `Sesame <https://cds.unistra.fr/cgi-bin/Sesame>`_
-    to retrieve coordinates for the specified name. By default, this will
-    search all available databases (SIMBAD, NED and VizieR) until a match is found.
-    If you would like to specify the database, use the science state
+    Retrieve an ICRS object by using an online name resolving service to
+    retrieve coordinates for the specified name. By default, this will
+    search all available databases until a match is found. If you would like
+    to specify the database, use the science state
     ``astropy.coordinates.name_resolve.sesame_database``. You can also
     specify a list of servers to use for querying Sesame using the science
     state ``astropy.coordinates.name_resolve.sesame_url``. This will try
@@ -133,11 +126,11 @@ def get_icrs_coordinates(name, parse=False, cache=False):
         The object's coordinates in the ICRS frame.
 
     """
+
     # if requested, first try extract coordinates embedded in the object name.
     # Do this first since it may be much faster than doing the sesame query
     if parse:
         from . import jparser
-
         if jparser.search(name):
             return jparser.to_skycoord(name)
         else:
@@ -148,11 +141,6 @@ def get_icrs_coordinates(name, parse=False, cache=False):
     database = sesame_database.get()
     # The web API just takes the first letter of the database name
     db = database.upper()[0]
-
-    # the A option does not set a preferred order for the database
-    if db == "A":
-        # we look into SIMBAD, NED, and then VizieR. This is the default Sesame behavior.
-        db = "SNV"
 
     # Make sure we don't have duplicates in the url list
     urls = []
@@ -173,43 +161,38 @@ def get_icrs_coordinates(name, parse=False, cache=False):
     for url in urls:
         try:
             resp_data = get_file_contents(
-                download_file(url, cache=cache, show_progress=False)
-            )
+                download_file(url, cache=cache, show_progress=False))
             break
         except urllib.error.URLError as e:
             exceptions.append(e)
             continue
-        except TimeoutError as e:
+        except socket.timeout as e:
             # There are some cases where urllib2 does not catch socket.timeout
             # especially while receiving response data on an already previously
             # working request
-            e.reason = (
-                "Request took longer than the allowed "
-                f"{data.conf.remote_timeout:.1f} seconds"
-            )
+            e.reason = ("Request took longer than the allowed "
+                        f"{data.conf.remote_timeout:.1f} seconds")
             exceptions.append(e)
             continue
 
     # All Sesame URL's failed...
     else:
-        messages = [f"{url}: {e.reason}" for url, e in zip(urls, exceptions)]
-        raise NameResolveError(
-            "All Sesame queries failed. Unable to retrieve coordinates. See errors per"
-            f" URL below: \n {os.linesep.join(messages)}"
-        )
+        messages = [f"{url}: {e.reason}"
+                    for url, e in zip(urls, exceptions)]
+        raise NameResolveError("All Sesame queries failed. Unable to "
+                               "retrieve coordinates. See errors per URL "
+                               f"below: \n {os.linesep.join(messages)}")
 
     ra, dec = _parse_response(resp_data)
 
     if ra is None or dec is None:
-        if db == "SNV":
+        if db == "A":
             err = f"Unable to find coordinates for name '{name}' using {url}"
         else:
-            err = (
-                f"Unable to find coordinates for name '{name}' in database"
-                f" {database} using {url}"
-            )
+            err = f"Unable to find coordinates for name '{name}' in database {database} using {url}"
 
         raise NameResolveError(err)
 
     # Return SkyCoord object
-    return SkyCoord(ra=ra, dec=dec, unit=(u.degree, u.degree), frame="icrs")
+    sc = SkyCoord(ra=ra, dec=dec, unit=(u.degree, u.degree), frame='icrs')
+    return sc
