@@ -4,7 +4,6 @@
 import copy
 import decimal
 import numbers
-import operator
 import pickle
 from fractions import Fraction
 
@@ -13,10 +12,9 @@ import pytest
 from numpy.testing import assert_allclose, assert_array_almost_equal, assert_array_equal
 
 from astropy import units as u
-from astropy.coordinates import Angle, Distance
-from astropy.units.quantity import _UNIT_NOT_INITIALISED, conf
-from astropy.utils.exceptions import AstropyDeprecationWarning, AstropyWarning
-from astropy.utils.masked import Masked
+from astropy.units.quantity import _UNIT_NOT_INITIALISED
+from astropy.utils import isiterable, minversion
+from astropy.utils.exceptions import AstropyWarning
 
 """ The Quantity class will represent a number + unit + uncertainty """
 
@@ -325,29 +323,25 @@ class TestQuantityCreation:
         assert np.all(q6.to_value(u.cm) == 30.0 * a6)
 
     def test_rshift_warns(self):
-        with (
-            pytest.raises(TypeError),
-            pytest.warns(AstropyWarning, match="is not implemented") as warning_lines,
-        ):
+        with pytest.raises(TypeError), pytest.warns(
+            AstropyWarning, match="is not implemented"
+        ) as warning_lines:
             1 >> u.m
         assert len(warning_lines) == 1
         q = 1.0 * u.km
-        with (
-            pytest.raises(TypeError),
-            pytest.warns(AstropyWarning, match="is not implemented") as warning_lines,
-        ):
+        with pytest.raises(TypeError), pytest.warns(
+            AstropyWarning, match="is not implemented"
+        ) as warning_lines:
             q >> u.m
         assert len(warning_lines) == 1
-        with (
-            pytest.raises(TypeError),
-            pytest.warns(AstropyWarning, match="is not implemented") as warning_lines,
-        ):
+        with pytest.raises(TypeError), pytest.warns(
+            AstropyWarning, match="is not implemented"
+        ) as warning_lines:
             q >>= u.m
         assert len(warning_lines) == 1
-        with (
-            pytest.raises(TypeError),
-            pytest.warns(AstropyWarning, match="is not implemented") as warning_lines,
-        ):
+        with pytest.raises(TypeError), pytest.warns(
+            AstropyWarning, match="is not implemented"
+        ) as warning_lines:
             1.0 >> q
         assert len(warning_lines) == 1
 
@@ -469,16 +463,6 @@ class TestQuantityOperations:
         assert_array_almost_equal(new_quantity.value, 1489.355288, decimal=7)
         assert new_quantity.unit == u.Unit("m^3")
 
-    @pytest.mark.parametrize(
-        "exponent_type",
-        [int, float, np.uint64, np.int32, np.float32, u.Quantity, Masked],
-    )
-    def test_quantity_as_power(self, exponent_type):
-        # raise unit to a dimensionless Quantity power
-        # regression test for https://github.com/astropy/astropy/issues/16260
-        q = u.m ** exponent_type(2)
-        assert q == u.m**2
-
     def test_matrix_multiplication(self):
         a = np.eye(3)
         q = a * u.m
@@ -509,7 +493,7 @@ class TestQuantityOperations:
         assert new_quantity.value == -self.q1.value
         assert new_quantity.unit == self.q1.unit
 
-        new_quantity = -(-self.q1)  # noqa: B002
+        new_quantity = -(-self.q1)
         assert new_quantity.value == self.q1.value
         assert new_quantity.unit == self.q1.unit
 
@@ -701,6 +685,14 @@ class TestQuantityOperations:
             q5.__index__()
         assert exc.value.args[0] == index_err_msg
 
+    # See https://github.com/numpy/numpy/issues/5074
+    # It seems unlikely this will be resolved, so xfail'ing it.
+    @pytest.mark.xfail(reason="list multiplication only works for numpy <=1.10")
+    def test_numeric_converter_to_index_in_practice(self):
+        """Test that use of __index__ actually works."""
+        q4 = u.Quantity(2, u.dimensionless_unscaled, dtype=int)
+        assert q4 * ["a", "b", "c"] == ["a", "b", "c", "a", "b", "c"]
+
     def test_array_converters(self):
         # Scalar quantity
         q = u.Quantity(1.23, u.m)
@@ -709,21 +701,6 @@ class TestQuantityOperations:
         # Array quantity
         q = u.Quantity([1.0, 2.0, 3.0], u.m)
         assert np.all(np.array(q) == np.array([1.0, 2.0, 3.0]))
-
-    def test_index(self):
-        val = 123
-        out = operator.index(u.Quantity(val, u.one, dtype=int))
-        assert out == val
-
-        with pytest.raises(TypeError):
-            operator.index(u.Quantity(val, u.m, dtype=int))
-
-    def test__index_fails_for_list_multiplication(self):
-        # This used to work for numpy <= 1.10, but that's not coming back.
-        # See https://github.com/numpy/numpy/issues/5074
-        q4 = u.Quantity(2, u.dimensionless_unscaled, dtype=int)
-        with pytest.raises(TypeError):
-            q4 * ["a", "b", "c"]
 
 
 def test_quantity_conversion():
@@ -754,12 +731,6 @@ def test_quantity_ilshift():  # in-place conversion
         q <<= u.rad
 
     assert np.isclose(q, 10 * u.rad)
-
-
-def test_quantity_round():
-    q = u.Quantity(10.1289, unit=u.s)
-    assert np.isclose(round(q), 10 * u.s)
-    assert np.isclose(round(q, 2), 10.13 * u.s)
 
 
 def test_regression_12964():
@@ -837,7 +808,11 @@ def test_quantity_conversion_equivalency_passed_on():
     assert_allclose(q4.value, q5.value)
 
 
+# Regression test for issue #2315, divide-by-zero error when examining 0*unit
+
+
 def test_self_equivalency():
+    assert u.deg.is_equivalent(0 * u.radian)
     assert u.deg.is_equivalent(1 * u.radian)
 
 
@@ -1013,16 +988,6 @@ class TestQuantityDisplay:
             f"Quantity as KMS: {qscalar.to_string(precision=3, unit=u.km / u.s)}" == res
         )
 
-        # Precision set + formatter (precision should be overwritten)
-        res = "2e+11 km / s"
-        assert (
-            f"{qscalar.to_string(precision=3, formatter='.0e', unit=u.km / u.s)}" == res
-        )
-
-        # Invalid format
-        with pytest.raises(ValueError):
-            qscalar.to_string(format="test")
-
         res = r"$1.5 \times 10^{14} \; \mathrm{\frac{m}{s}}$"
         assert qscalar.to_string(format="latex") == res
         assert qscalar.to_string(format="latex", subfmt="inline") == res
@@ -1037,312 +1002,6 @@ class TestQuantityDisplay:
 
         res = "[0 1 2] (Unit not initialised)"
         assert np.arange(3).view(u.Quantity).to_string() == res
-
-    @pytest.mark.parametrize(
-        "quant, input_unit, format_spec, expected_result",
-        [
-            pytest.param(
-                u.Quantity(1.5e14, "m/s"),
-                None,
-                ".2e",
-                "1.50e+14 m / s",
-                id="scientific_notation",
-            ),
-            pytest.param(
-                u.Quantity(0.123, "m/s"),
-                None,
-                "0.3f",
-                "0.123 m / s",
-                id="float_format",
-            ),
-            pytest.param(
-                u.Quantity(0.000123, "km/s"),
-                "m/s",
-                ".2e",
-                "1.23e-01 m / s",
-                id="scientific_notation_with_zero",
-            ),
-            pytest.param(
-                u.Quantity(1.23456789e15, "m/s"),
-                None,
-                ".2e",
-                "1.23e+15 m / s",
-                id="scientific_notation_large_number",
-            ),
-            pytest.param(
-                u.Quantity(123, "m"),
-                None,
-                ">10",
-                "     123.0 m",
-                id="right_aligned",
-            ),
-            pytest.param(
-                u.Quantity(123, "m"),
-                "km",
-                "=+10",
-                "+    0.123 km",
-                id="sign_alignment_positive",
-            ),
-            pytest.param(
-                u.Quantity(-123, "m"),
-                "cm",
-                "=+10",
-                "-  12300.0 cm",
-                id="sign_alignment_negative",
-            ),
-            pytest.param(
-                u.Quantity(123, "m"),
-                None,
-                "^10",
-                "  123.0    m",
-                id="center_alignment",
-            ),
-            pytest.param(
-                u.Quantity(123, "m"),
-                None,
-                "<10",
-                "123.0      m",
-                id="left_aligned",
-            ),
-            pytest.param(
-                u.Quantity(123, "m"),
-                None,
-                "010",
-                "00000123.0 m",
-                id="zero_padding",
-            ),
-            pytest.param(
-                u.Quantity(1234567, "m"),
-                None,
-                ",",
-                "1,234,567.0 m",
-                id="thousands_separator",
-            ),
-            pytest.param(
-                u.Quantity(137000000, "lyr"),
-                None,
-                ">+30,.2e",
-                "                     +1.37e+08 lyr",
-                id="large_number_complex_format",
-            ),
-            pytest.param(
-                u.Quantity(1234567, "m"),
-                None,
-                "_",
-                "1_234_567.0 m",
-                id="custom_separator",
-            ),
-            pytest.param(
-                u.Quantity(2.5 - 1.2j),
-                None,
-                ".2f",
-                "2.50-1.20j",
-                id="complex_number_float_format",
-            ),
-            pytest.param(
-                u.Quantity(2.5 - 1.2j),
-                None,
-                ".2e",
-                "2.50e+00-1.20e+00j",
-                id="complex_number_scientific_notation",
-            ),
-            pytest.param(
-                u.Quantity(2012, "m/s"),
-                None,
-                None,
-                "2012.0 m / s",
-                id="default_format",
-            ),
-        ],
-    )
-    def test_format_spec(self, quant, input_unit, format_spec, expected_result):
-        assert (
-            quant.to_string(formatter=format_spec, unit=input_unit) == expected_result
-        )
-
-    @pytest.mark.parametrize(
-        "quant, input_unit, format_spec, format, expected_result",
-        [
-            pytest.param(
-                u.Quantity(2.5 - 1.2j),
-                None,
-                None,
-                "latex",
-                r"$(2.5-1.2i) \; \mathrm{}$",
-                id="complex_number_latex_default",
-            ),
-            pytest.param(
-                u.Quantity(1.2e3, "m"),
-                None,
-                None,
-                "latex",
-                r"$1200 \; \mathrm{m}$",
-                id="complex_number_latex_default",
-            ),
-            pytest.param(
-                u.Quantity(2.5 - 1.2j),
-                None,
-                "+.2f",
-                "latex",
-                r"$(+2.50-1.20i) \; \mathrm{}$",
-                id="complex_number_latex_positive_format",
-            ),
-            pytest.param(
-                u.Quantity(2.5 - 1.2j),
-                None,
-                "-.2f",
-                "latex",
-                r"$(2.50-1.20i) \; \mathrm{}$",
-                id="complex_number_latex_negative_format",
-            ),
-            pytest.param(
-                u.Quantity(2.5 - 1.2j),
-                None,
-                ">+20.5f",
-                "latex",
-                r"$(+2.50000-1.20000i) \; \mathrm{}$",
-                id="complex_number_latex_positive_alignment",
-            ),
-            pytest.param(
-                u.Quantity(137000000, "lyr"),
-                None,
-                ">+30,.2e",
-                "latex",
-                r"$+1.37 \times 10^{8} \; \mathrm{lyr}$",
-                id="large_number_latex_complex_format",
-            ),
-            pytest.param(
-                u.Quantity(2.5 - 1.2j),
-                None,
-                " .2f",
-                "latex",
-                r"$( 2.50-1.20i) \; \mathrm{}$",
-                id="complex_number_latex_space_format",
-            ),
-            pytest.param(
-                u.Quantity(1.23456789e15, "m/s"),
-                None,
-                ".3e",
-                "latex",
-                r"$1.235 \times 10^{15} \; \mathrm{\frac{m}{s}}$",
-                id="scientific_notation_latex_format",
-            ),
-            pytest.param(
-                u.Quantity(123.456, "km/s"),
-                None,
-                ".2f",
-                "latex",
-                r"$123.46 \; \mathrm{\frac{km}{s}}$",
-                id="float_latex_format",
-            ),
-            pytest.param(
-                u.Quantity(123.456, "m/s"),
-                None,
-                ".2f",
-                "latex_inline",
-                r"$123.46 \; \mathrm{m\,s^{-1}}$",
-                id="inline_latex_format",
-            ),
-            pytest.param(
-                u.Quantity(123.456, "m/s"),
-                None,
-                ".3e",
-                "latex_inline",
-                r"$1.235 \times 10^{2} \; \mathrm{m\,s^{-1}}$",
-                id="scientific_notation_inline_latex_format",
-            ),
-            pytest.param(
-                u.Quantity(1239999123, "m/s"),
-                None,
-                None,
-                "latex",
-                r"$1.2399991 \times 10^{9} \; \mathrm{\frac{m}{s}}$",
-                id="default_exponential_latex_format",
-            ),
-            pytest.param(
-                u.Quantity(2.5 - 1.2j),
-                None,
-                None,
-                "latex",
-                r"$(2.5-1.2i) \; \mathrm{}$",
-                id="default_complex_latex_format",
-            ),
-        ],
-    )
-    def test_format_spec_latex(
-        self, quant, input_unit, format_spec, format, expected_result
-    ):
-        assert (
-            quant.to_string(formatter=format_spec, format=format, unit=input_unit)
-            == expected_result
-        )
-
-    @pytest.mark.parametrize(
-        "quant, formatter, expected_result",
-        [
-            pytest.param(
-                1.2345 * u.kg,
-                lambda x: f"{float(x):.2f}",
-                r"1.23 kg",
-                id="explicit_formatting",
-            ),
-            pytest.param(
-                35.0 * u.lyr,
-                {
-                    "float": lambda x: f"{float(x):.1f}",
-                    "int": lambda x: f"{float(x):.3f}",
-                },
-                r"35.0 lyr",
-                id="dictionary_formatters",
-            ),
-        ],
-    )
-    def test_formatter(self, quant, formatter, expected_result):
-        result = quant.to_string(formatter=formatter)
-        assert result == expected_result
-
-    @pytest.mark.parametrize(
-        "quant, formatter, format, expected_result",
-        [
-            pytest.param(
-                35.0 * u.lyr,
-                {"all": lambda x: f"{float(x):.3f}"},
-                "latex",
-                r"$35.000 \; \mathrm{lyr}$",
-                id="dictionary_formatters_latex",
-            ),
-            pytest.param(
-                1.2345 * u.kg,
-                lambda x: f"{float(x):.2f}",
-                "latex",
-                r"$1.23 \; \mathrm{kg}$",
-                id="numerical_formatting_latex",
-            ),
-            pytest.param(
-                35 * u.km / u.s,
-                lambda x: f"\\approx {float(x):.1f}",
-                "latex",
-                r"$\approx 35.0 \; \mathrm{\frac{km}{s}}$",
-                id="complex_formatting_latex",
-            ),
-            pytest.param(
-                u.Quantity(2.5 - 1.2j),
-                lambda x: f"({x.real:.2f}{x.imag:+.1f}j)",
-                "latex",
-                r"$(2.50-1.2j) \; \mathrm{}$",
-                id="complex_custom_formatting_latex",
-            ),
-        ],
-    )
-    def test_formatter_latex(self, quant, formatter, format, expected_result):
-        result = quant.to_string(formatter=formatter, format=format)
-        assert result == expected_result
-
-    @pytest.mark.parametrize("format_spec", ["b", "o", "x", "c", "s"])
-    def test_format_spec_prohibition(self, format_spec):
-        qscalar = u.Quantity(123, "m")
-        with pytest.raises(ValueError):
-            qscalar.to_string(formatter=format_spec)
 
     def test_repr_latex(self):
         from astropy.units.quantity import conf
@@ -1427,23 +1086,6 @@ class TestQuantityDisplay:
         qinfnan = [np.inf, -np.inf, np.nan] * u.m
         assert qinfnan._repr_latex_() == r"$[\infty,~-\infty,~{\rm NaN}] \; \mathrm{m}$"
 
-    @pytest.mark.parametrize(
-        "q, expected",
-        [
-            pytest.param(0 * u.imperial.deg_R, r"$0\mathrm{{}^{\circ}R}$", id="deg_R"),
-            pytest.param(5 * u.imperial.deg_F, r"$5\mathrm{{}^{\circ}F}$", id="deg_F"),
-            pytest.param(10 * u.deg_C, r"$10\mathrm{{}^{\circ}C}$", id="deg_C"),
-            pytest.param(20 * u.deg, r"$20\mathrm{{}^{\circ}}$", id="deg"),
-            pytest.param(30 * u.arcmin, r"$30\mathrm{{}^{\prime}}$", id="arcmin"),
-            pytest.param(40 * u.arcsec, r"$40\mathrm{{}^{\prime\prime}}$", id="arcsec"),
-            pytest.param(50 * u.hourangle, r"$50\mathrm{{}^{h}}$", id="hourangle"),
-        ],
-    )
-    def test_repr_latex_superscript_units(self, q, expected):
-        # see https://github.com/astropy/astropy/issues/14385
-        assert q._repr_latex_() == expected
-        assert q.to_string(format="latex") == expected
-
 
 def test_decompose():
     q1 = 5 * u.N
@@ -1467,7 +1109,7 @@ def test_decompose_regression():
 
 def test_arrays():
     """
-    Test using quantities with array values
+    Test using quantites with array values
     """
 
     qsec = u.Quantity(np.arange(10), u.second)
@@ -1608,33 +1250,16 @@ def test_quantity_initialized_with_quantity():
 
 
 def test_quantity_string_unit():
-    with pytest.warns(
-        AstropyDeprecationWarning,
-        match=(
-            "^divisions involving a unit and a 'str' instance are deprecated since "
-            r"v7\.1\. Convert 's' to a unit explicitly\.$"
-        ),
-    ):
-        q1 = 1.0 * u.m / "s"
+    q1 = 1.0 * u.m / "s"
     assert q1.value == 1
     assert q1.unit == (u.m / u.s)
 
-    with pytest.warns(
-        AstropyDeprecationWarning,
-        match=(
-            "^products involving a unit and a 'str' instance are deprecated since "
-            r"v7\.1\. Convert 'm' to a unit explicitly\.$"
-        ),
-    ):
-        q2 = q1 * "m"
+    q2 = q1 * "m"
     assert q2.unit == ((u.m * u.m) / u.s)
 
 
 def test_quantity_invalid_unit_string():
-    with (
-        pytest.raises(ValueError),
-        pytest.warns(AstropyDeprecationWarning, match="^products involving .* a 'str'"),
-    ):
+    with pytest.raises(ValueError):
         "foo" * u.m
 
 
@@ -1675,13 +1300,12 @@ def test_quantity_iterability():
     """
 
     q1 = [15.0, 17.0] * u.m
-    assert np.iterable(q1)
+    assert isiterable(q1)
 
     q2 = next(iter(q1))
     assert q2 == 15.0 * u.m
-    assert not np.iterable(q2)
-    with pytest.raises(TypeError):
-        iter(q2)
+    assert not isiterable(q2)
+    pytest.raises(TypeError, iter, q2)
 
 
 def test_copy():
@@ -1786,37 +1410,10 @@ def test_quantity_initialisation_from_string():
         u.Quantity(["5"])
     with pytest.raises(TypeError):
         u.Quantity(np.array(["5"]))
-    with pytest.raises(TypeError):
-        u.Quantity("['1' '5' '8']")
-    with pytest.raises(TypeError):
-        u.Quantity("[1, 'two', 9]")
-    with pytest.raises(TypeError):
-        u.Quantity("[1, 4 9]")
     with pytest.raises(ValueError):
         u.Quantity("5E")
     with pytest.raises(ValueError):
         u.Quantity("5 foo")
-
-
-@pytest.mark.parametrize("unit_str", ["", "eV", "  cm"])
-@pytest.mark.parametrize(
-    "array_str",
-    (
-        "[7,  8,  9]",
-        "[7,8,9]",
-        "[7,8,9,]",
-        "[7,  8,  9,]",
-        "[7. 8. 9.]",
-        "[7.  8.   9.]",
-        "[7 8 9]",
-        "[7  8  9]",
-        "[7   8     9]",
-    ),
-)
-def test_quantity_initialisation_string_array(array_str, unit_str):
-    q = u.Quantity(array_str + unit_str)
-    assert q.unit == unit_str
-    assert_array_equal(q.value, np.array([7.0, 8.0, 9.0]))
 
 
 def test_unsupported():
@@ -1932,9 +1529,10 @@ def test_insert():
     assert q2.unit is u.m
     assert q2.dtype.kind == "f"
 
-    q2 = q.insert(1, [1, 2] * u.km)
-    assert np.all(q2.value == [1, 1000, 2000, 2])
-    assert q2.unit is u.m
+    if minversion(np, "1.8.0"):
+        q2 = q.insert(1, [1, 2] * u.km)
+        assert np.all(q2.value == [1, 1000, 2000, 2])
+        assert q2.unit is u.m
 
     # Cannot convert 1.5 * u.s to m
     with pytest.raises(u.UnitsError):
@@ -2042,8 +1640,8 @@ class QuantityMimic:
         self.value = value
         self.unit = unit
 
-    def __array__(self, dtype=None, copy=None):
-        return np.array(self.value, dtype=dtype, copy=copy)
+    def __array__(self):
+        return np.array(self.value)
 
 
 class QuantityMimic2(QuantityMimic):
@@ -2101,16 +1699,18 @@ def test_masked_quantity_str_repr():
 
 class TestQuantitySubclassAboveAndBelow:
     @classmethod
-    def setup_class(cls):
+    def setup_class(self):
         class MyArray(np.ndarray):
             def __array_finalize__(self, obj):
-                super().__array_finalize__(obj)
+                super_array_finalize = super().__array_finalize__
+                if super_array_finalize is not None:
+                    super_array_finalize(obj)
                 if hasattr(obj, "my_attr"):
                     self.my_attr = obj.my_attr
 
-        cls.MyArray = MyArray
-        cls.MyQuantity1 = type("MyQuantity1", (u.Quantity, MyArray), dict(my_attr="1"))
-        cls.MyQuantity2 = type("MyQuantity2", (MyArray, u.Quantity), dict(my_attr="2"))
+        self.MyArray = MyArray
+        self.MyQuantity1 = type("MyQuantity1", (u.Quantity, MyArray), dict(my_attr="1"))
+        self.MyQuantity2 = type("MyQuantity2", (MyArray, u.Quantity), dict(my_attr="2"))
 
     def test_setup(self):
         mq1 = self.MyQuantity1(10, u.m)
@@ -2136,79 +1736,3 @@ class TestQuantitySubclassAboveAndBelow:
         assert not isinstance(mq21, self.MyQuantity2)
         assert mq21.my_attr == "2"
         assert mq21.unit is u.m
-
-
-class TestQuantityConvertIntToFloat:
-    """Test the ``quantity_convert_int_to_float`` configuration item."""
-
-    # Integers that are not exactly representable as float64.
-    VALS = [2741100559643251862, 2733456478647137226]
-
-    @pytest.mark.parametrize("value", ["default", "always"])
-    def test_int_is_converted_to_float(self, value):
-        with conf.set_temp("quantity_convert_int_to_float", value):
-            q = u.Quantity(self.VALS, u.ct)
-        assert q.dtype.kind == "f"
-
-    def test_never_keeps_int(self):
-        with conf.set_temp("quantity_convert_int_to_float", "never"):
-            q = u.Quantity(self.VALS, u.ct)
-        assert q.dtype == np.int64
-        assert np.all(q.value == self.VALS)
-
-    def test_never_applies_to_multiplication(self):
-        """The ``value * unit`` idiom goes through the same code path."""
-        with conf.set_temp("quantity_convert_int_to_float", "never"):
-            assert (np.array(self.VALS) * u.ct).dtype == np.int64
-
-    def test_never_keeps_int_from_quantity(self):
-        """The fast path for Quantity input is also covered."""
-        with conf.set_temp("quantity_convert_int_to_float", "never"):
-            q = u.Quantity(np.array(self.VALS, dtype=np.int64), u.ct)
-            assert u.Quantity(q).dtype == np.int64
-            assert u.Quantity(q, u.ct).dtype == np.int64
-
-    @pytest.mark.parametrize("value", ["default", "always", "never"])
-    def test_explicit_dtype_wins(self, value):
-        """An explicit ``dtype`` is honored whatever the configuration says."""
-        with conf.set_temp("quantity_convert_int_to_float", value):
-            assert u.Quantity(self.VALS, u.ct, dtype=float).dtype.kind == "f"
-            assert u.Quantity([1.5, 2.5], u.ct, dtype=int).dtype.kind == "i"
-            assert u.Quantity(self.VALS, u.ct, dtype=None).dtype == np.int64
-            # ``np.inexact`` is an explicit request to upcast, distinct from
-            # not giving a dtype at all.
-            assert u.Quantity(self.VALS, u.ct, dtype=np.inexact).dtype.kind == "f"
-
-    @pytest.mark.parametrize("value", ["default", "always", "never"])
-    @pytest.mark.parametrize(("cls", "unit"), [(Angle, u.deg), (Distance, u.kpc)])
-    def test_inherently_float_subclasses(self, cls, unit, value):
-        """Subclasses that declare ``dtype=np.inexact`` stay floating point.
-
-        An angle or a distance is inherently a floating point quantity, so these
-        request the conversion explicitly and are unaffected by the setting.
-        """
-        with conf.set_temp("quantity_convert_int_to_float", value):
-            assert cls([1, 2], unit).dtype.kind == "f"
-
-    @pytest.mark.parametrize("value", ["default", "always", "never"])
-    @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, bool])
-    def test_non_integer_input_unaffected(self, value, dtype):
-        """Only integer input is affected, since the default is ``np.inexact``."""
-        arr = np.ones(2, dtype=dtype)
-        with conf.set_temp("quantity_convert_int_to_float", value):
-            assert u.Quantity(arr, u.ct).dtype == arr.dtype
-
-    def test_invalid_value(self):
-        with pytest.raises(TypeError, match="Provided value for configuration item"):
-            conf.quantity_convert_int_to_float = "sometimes"
-
-    @pytest.mark.parametrize(
-        ("value", "kind"), [("default", "i"), ("always", "f"), ("never", "i")]
-    )
-    def test_preserve_dtype_by_default_context(self, value, kind):
-        """``always`` overrides a context that would otherwise keep integers."""
-        with conf.set_temp("quantity_convert_int_to_float", value):
-            with u.preserve_dtype_by_default():
-                assert u.Quantity(self.VALS, u.ct).dtype.kind == kind
-            # The configuration is restored on exit.
-            assert conf.quantity_convert_int_to_float == value

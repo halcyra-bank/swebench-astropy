@@ -5,17 +5,15 @@ The ``lombscargle`` function here is essentially a sophisticated switch
 statement for the various implementations available in this submodule
 """
 
-__all__ = ["available_methods", "lombscargle"]
+__all__ = ["lombscargle", "available_methods"]
 
 import numpy as np
-
-from astropy.utils.compat.optional_deps import HAS_SCIPY
 
 from .chi2_impl import lombscargle_chi2
 from .cython_impl import lombscargle_cython
 from .fast_impl import lombscargle_fast
 from .fastchi2_impl import lombscargle_fastchi2
-from .scipy_impl import _scipy_supports_floating_mean, lombscargle_scipy
+from .scipy_impl import lombscargle_scipy
 from .slow_impl import lombscargle_slow
 
 METHODS = {
@@ -32,7 +30,11 @@ def available_methods():
     methods = ["auto", "slow", "chi2", "cython", "fast", "fastchi2"]
 
     # Scipy required for scipy algorithm (obviously)
-    if HAS_SCIPY:
+    try:
+        import scipy  # noqa: F401
+    except ImportError:
+        pass
+    else:
         methods.append("scipy")
     return methods
 
@@ -55,9 +57,9 @@ def _get_frequency_grid(frequency, assume_regular_frequency=False):
     Parameters
     ----------
     frequency : array-like or `~astropy.units.Quantity` ['frequency']
-        Input frequency grid.
+        input frequency grid
     assume_regular_frequency : bool (default = False)
-        If True, then do not check whether frequency is a regular grid.
+        if True, then do not check whether frequency is a regular grid
 
     Returns
     -------
@@ -75,56 +77,16 @@ def _get_frequency_grid(frequency, assume_regular_frequency=False):
     return frequency[0], frequency[1] - frequency[0], len(frequency)
 
 
-def validate_method(  # ruff: ignore[PLR0917]
-    method,
-    dy,
-    fit_mean,
-    nterms,
-    frequency,
-    assume_regular_frequency,
-    *,
-    method_kwds=None,
-):
+def validate_method(method, dy, fit_mean, nterms, frequency, assume_regular_frequency):
     """
     Validate the method argument, and if method='auto'
     choose the appropriate method.
-
-    Parameters
-    ----------
-    method : str
-        The requested Lomb-Scargle implementation, or ``'auto'``.
-    dy : float, array-like, or None
-        The errors on the data, or None if no errors were specified.
-    fit_mean : bool
-        Whether a constant offset is included as part of the model.
-    nterms : int
-        Number of Fourier terms to use in the periodogram.
-    frequency : array-like
-        The frequencies at which the periodogram will be computed.
-    assume_regular_frequency : bool
-        If True, assume that the frequencies are regularly spaced rather than
-        checking.
-    method_kwds : dict, optional, keyword-only
-        Additional keywords to pass to the implementation, or None if none
-        were specified. The scipy method accepts no additional keywords, so
-        it is never chosen automatically when this is not None.
-
-    Returns
-    -------
-    method : str
-        The name of the implementation to use.
     """
     methods = available_methods()
     prefer_fast = len(frequency) > 200 and (
         assume_regular_frequency or _is_regular(frequency)
     )
-    # the scipy method accepts no additional keywords, so never select it
-    # automatically when method_kwds are passed
-    can_use_scipy = (
-        "scipy" in methods
-        and method_kwds is None
-        and ((dy is None and not fit_mean) or _scipy_supports_floating_mean())
-    )
+    prefer_scipy = "scipy" in methods and dy is None and not fit_mean
 
     # automatically choose the appropriate method
     if method == "auto":
@@ -135,7 +97,7 @@ def validate_method(  # ruff: ignore[PLR0917]
                 method = "chi2"
         elif prefer_fast:
             method = "fast"
-        elif can_use_scipy:
+        elif prefer_scipy:
             method = "scipy"
         else:
             method = "cython"
@@ -146,7 +108,7 @@ def validate_method(  # ruff: ignore[PLR0917]
     return method
 
 
-def lombscargle(  # ruff: ignore[PLR0917]
+def lombscargle(
     t,
     y,
     dy=None,
@@ -165,55 +127,51 @@ def lombscargle(  # ruff: ignore[PLR0917]
     Parameters
     ----------
     t : array-like
-        Sequence of observation times.
+        sequence of observation times
     y : array-like
-        Sequence of observations associated with times t.
+        sequence of observations associated with times t
     dy : float or array-like, optional
-        Error or sequence of observational errors associated with times t.
+        error or sequence of observational errors associated with times t
     frequency : array-like
-        Frequencies (not angular frequencies) at which to evaluate the
+        frequencies (not angular frequencies) at which to evaluate the
         periodogram. If not specified, optimal frequencies will be chosen using
         a heuristic which will attempt to provide sufficient frequency range
         and sampling so that peaks will not be missed. Note that in order to
         use method='fast', frequencies must be regularly spaced.
     method : str, optional
-        Specify the lomb scargle implementation to use. Options are:
+        specify the lomb scargle implementation to use. Options are:
 
         - 'auto': choose the best method based on the input
         - 'fast': use the O[N log N] fast method. Note that this requires
           evenly-spaced frequencies: by default this will be checked unless
           ``assume_regular_frequency`` is set to True.
-        - 'cython': use the O[N^2] method written in cython. Note that this
-          method conditionally enables a recursive update of the trigonometric
-          terms across the frequency grid, typically leading to a significant
-          performance boost if ``assume_regular_frequency`` is set to True.
         - `slow`: use the O[N^2] pure-python implementation
         - `chi2`: use the O[N^2] chi2/linear-fitting implementation
         - `fastchi2`: use the O[N log N] chi2 implementation. Note that this
           requires evenly-spaced frequencies: by default this will be checked
           unless `assume_regular_frequency` is set to True.
         - `scipy`: use ``scipy.signal.lombscargle``, which is an O[N^2]
-          implementation. Note that this requires Scipy 1.15 or later
-          for heteroskedastic errors.
+          implementation written in C. Note that this does not support
+          heteroskedastic errors.
 
     assume_regular_frequency : bool, optional
-        If True, assume that the input frequency is of the form
-        freq = f0 + df * np.arange(N). Only referenced if method is 'auto',
-        'fast' or 'cython'.
+        if True, assume that the input frequency is of the form
+        freq = f0 + df * np.arange(N). Only referenced if method is 'auto'
+        or 'fast'.
     normalization : str, optional
         Normalization to use for the periodogram.
         Options are 'standard' or 'psd'.
     fit_mean : bool, optional
-        If True, include a constant offset as part of the model at each
+        if True, include a constant offset as part of the model at each
         frequency. This can lead to more accurate results, especially in the
         case of incomplete phase coverage.
     center_data : bool, optional
-        If True, pre-center the data by subtracting the weighted mean
-        of the input data. This is especially important if `fit_mean = False`.
+        if True, pre-center the data by subtracting the weighted mean
+        of the input data. This is especially important if `fit_mean = False`
     method_kwds : dict, optional
-        Additional keywords to pass to the lomb-scargle method.
+        additional keywords to pass to the lomb-scargle method
     nterms : int, optional
-        Number of Fourier terms to use in the periodogram.
+        number of Fourier terms to use in the periodogram.
         Not supported with every method.
 
     Returns
@@ -243,14 +201,17 @@ def lombscargle(  # ruff: ignore[PLR0917]
         nterms=nterms,
         frequency=frequency,
         assume_regular_frequency=assume_regular_frequency,
-        method_kwds=method_kwds,
     )
 
-    # lombscargle_scipy takes dy as a keyword argument, and itself checks the
-    # scipy version requirements for fit_mean=True and for non-uniform dy
+    # scipy doesn't support dy or fit_mean=True
     if method == "scipy":
+        if kwds.pop("fit_mean"):
+            raise ValueError("scipy method does not support fit_mean=True")
+        if dy is not None:
+            dy = np.ravel(np.asarray(dy))
+            if not np.allclose(dy[0], dy):
+                raise ValueError("scipy method only supports uniform uncertainties dy")
         args = (t, y)
-        kwds["dy"] = dy
 
     # fast methods require frequency expressed as a grid
     if method.startswith("fast"):
@@ -258,13 +219,6 @@ def lombscargle(  # ruff: ignore[PLR0917]
             kwds.pop("frequency"), assume_regular_frequency
         )
         kwds.update(f0=f0, df=df, Nf=Nf)
-
-    # if the grid is regular enable additional optimizations for the cython method
-    if method == "cython":
-        if assume_regular_frequency or _is_regular(frequency):
-            kwds.update(assume_regular_frequency=True)
-        else:
-            kwds.update(assume_regular_frequency=False)
 
     # only chi2 methods support nterms
     if not method.endswith("chi2"):

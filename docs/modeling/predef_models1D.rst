@@ -31,13 +31,13 @@ Shapes
 These models provide shapes, often used to model general x, y data.
 
 - :class:`~astropy.modeling.functional_models.Linear1D` model provides a
-  line parameterized by the slope and y-intercept
+  line parameterizied by the slope and y-intercept
 
 - :class:`~astropy.modeling.functional_models.Sine1D` model provides a sine
-  parameterized by an amplitude, frequency, and phase shift.
+  parameterized by an amplitude, frequency, and phase.
 
 - :class:`~astropy.modeling.functional_models.Cosine1D` model provides a
-  cosine parameterized by an amplitude, frequency, and phase shift.
+  cosine parameterized by an amplitude, frequency, and phase.
 
 .. plot::
 
@@ -48,7 +48,7 @@ These models provide shapes, often used to model general x, y data.
 
     x = np.linspace(-4.0, 6.0, num=100)
 
-    fig, sax = plt.subplots(ncols=3, figsize=(10, 5), layout="tight")
+    fig, sax = plt.subplots(ncols=3, figsize=(10, 5))
     ax = sax.flatten()
 
     linemod = Linear1D(slope=2., intercept=1.)
@@ -67,6 +67,7 @@ These models provide shapes, often used to model general x, y data.
         ax[k].set_ylabel("y")
         ax[k].legend()
 
+    plt.tight_layout()
     plt.show()
 
 Profiles
@@ -81,7 +82,7 @@ These models provide profiles, often used for lines in spectra.
   a Gaussian with an amplitude centered at x_0 with the specified width.
 
 - :class:`~astropy.modeling.functional_models.KingProjectedAnalytic1D` model
-  computes the analytic form of a King model with an amplitude and
+  computes the analytic form of the a King model with an amplitude and
   core and tidal radii.
 
 - :class:`~astropy.modeling.functional_models.Lorentz1D` model computes
@@ -125,7 +126,7 @@ These models provide profiles, often used for lines in spectra.
     x = np.linspace(-4.0, 6.0, num=100)
     r = np.logspace(-1.0, 2.0, num=100)
 
-    fig, sax = plt.subplots(nrows=3, ncols=3, figsize=(10, 10), layout="tight")
+    fig, sax = plt.subplots(nrows=3, ncols=3, figsize=(10, 10))
     ax = sax.flatten()
 
     mods = [
@@ -158,4 +159,5 @@ These models provide profiles, often used for lines in spectra.
     for k in range(len(mods), len(ax)):
         ax[k].axis("off")
 
+    plt.tight_layout()
     plt.show()

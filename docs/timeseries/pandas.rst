@@ -36,7 +36,7 @@ Consider a concise example starting from a :class:`~pandas.DataFrame`:
     >>> df = pandas.DataFrame()
     >>> df['a'] = [1, 2, 3]
     >>> times = np.array(['2015-07-04', '2015-07-05', '2015-07-06'], dtype=np.datetime64)
-    >>> df = df.set_index(pandas.DatetimeIndex(times))
+    >>> df.set_index(pandas.DatetimeIndex(times), inplace=True)
     >>> df
         a
     2015-07-04  1
@@ -86,7 +86,7 @@ pandas' NaT object:
     ----------------------------- ----- -------
     2015-07-04T00:00:00.000000000     1     1.2
     2015-07-05T00:00:00.000000000     2     3.4
-                              ———     3     5.4
+                               --     3     5.4
     >>> df_missing = ts.to_pandas()
     >>> df_missing
                a    b

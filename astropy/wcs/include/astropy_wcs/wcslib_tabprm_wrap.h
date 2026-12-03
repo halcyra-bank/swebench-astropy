@@ -9,18 +9,16 @@
 #include "pyutil.h"
 #include "wcs.h"
 
-extern PyObject* TabprmType;
+extern PyTypeObject PyTabprmType;
 
 typedef struct {
-#ifndef _Py_OPAQUE_PYOBJECT
   PyObject_HEAD
-#endif
   struct tabprm* x;
   PyObject* owner;
-} Tabprm;
+} PyTabprm;
 
-Tabprm*
-Tabprm_cnew(PyObject* wcsprm, struct tabprm* x);
+PyTabprm*
+PyTabprm_cnew(PyObject* wcsprm, struct tabprm* x);
 
 int _setup_tabprm_type(PyObject* m);
 

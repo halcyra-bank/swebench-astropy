@@ -1,19 +1,13 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
-from __future__ import annotations
-
-import itertools
 from collections import OrderedDict
-from collections.abc import ValuesView
 from copy import deepcopy
 from importlib import import_module
-from typing import Any
 
 import numpy as np
 
-from astropy.units.quantity import QuantityInfo, preserve_dtype_by_default
+from astropy.units.quantity import QuantityInfo
 from astropy.utils.data_info import MixinInfo
 
-from ._typing import ColumnLike
 from .column import Column, MaskedColumn
 from .table import QTable, Table, has_info_class
 
@@ -35,36 +29,16 @@ __construct_mixin_classes = (
     "astropy.units.function.logarithmic.Magnitude",
     "astropy.units.function.logarithmic.Decibel",
     "astropy.units.function.logarithmic.Dex",
+    "astropy.coordinates.angles.Latitude",
+    "astropy.coordinates.angles.Longitude",
+    "astropy.coordinates.angles.Angle",
     "astropy.coordinates.distances.Distance",
     "astropy.coordinates.earth.EarthLocation",
     "astropy.coordinates.sky_coordinate.SkyCoord",
-    "astropy.coordinates.polarization.StokesCoord",
     "astropy.table.ndarray_mixin.NdarrayMixin",
     "astropy.table.table_helpers.ArrayWrapper",
     "astropy.table.column.Column",
     "astropy.table.column.MaskedColumn",
-    "astropy.utils.masked.core.MaskedNDArray",
-    "astropy.utils.masked.core.MaskedRecarray",
-    # Angles
-    "astropy.coordinates.angles.core.Latitude",
-    "astropy.coordinates.angles.core.Longitude",
-    "astropy.coordinates.angles.core.Angle",
-    # Representations
-    "astropy.coordinates.representation.cartesian.CartesianRepresentation",
-    "astropy.coordinates.representation.spherical.UnitSphericalRepresentation",
-    "astropy.coordinates.representation.spherical.RadialRepresentation",
-    "astropy.coordinates.representation.spherical.SphericalRepresentation",
-    "astropy.coordinates.representation.spherical.PhysicsSphericalRepresentation",
-    "astropy.coordinates.representation.cylindrical.CylindricalRepresentation",
-    "astropy.coordinates.representation.cartesian.CartesianDifferential",
-    "astropy.coordinates.representation.spherical.UnitSphericalDifferential",
-    "astropy.coordinates.representation.spherical.SphericalDifferential",
-    "astropy.coordinates.representation.spherical.UnitSphericalCosLatDifferential",
-    "astropy.coordinates.representation.spherical.SphericalCosLatDifferential",
-    "astropy.coordinates.representation.spherical.RadialDifferential",
-    "astropy.coordinates.representation.spherical.PhysicsSphericalDifferential",
-    "astropy.coordinates.representation.cylindrical.CylindricalDifferential",
-    # Deprecated paths
     "astropy.coordinates.representation.CartesianRepresentation",
     "astropy.coordinates.representation.UnitSphericalRepresentation",
     "astropy.coordinates.representation.RadialRepresentation",
@@ -79,9 +53,7 @@ __construct_mixin_classes = (
     "astropy.coordinates.representation.RadialDifferential",
     "astropy.coordinates.representation.PhysicsSphericalDifferential",
     "astropy.coordinates.representation.CylindricalDifferential",
-    "astropy.coordinates.angles.Latitude",
-    "astropy.coordinates.angles.Longitude",
-    "astropy.coordinates.angles.Angle",
+    "astropy.utils.masked.core.MaskedNDArray",
 )
 
 
@@ -92,7 +64,7 @@ class SerializedColumnInfo(MixinInfo):
     Used to help create a dict of columns in ColumnInfo for structured data.
     """
 
-    def _represent_as_dict(self) -> SerializedColumn:
+    def _represent_as_dict(self):
         # SerializedColumn is already a `dict`, so we can return it directly.
         return self._parent
 
@@ -109,7 +81,7 @@ class SerializedColumn(dict):
     info = SerializedColumnInfo()
 
     @property
-    def shape(self) -> tuple[int, ...]:
+    def shape(self):
         """Minimal shape implementation to allow use as a mixin column.
 
         Returns the shape of the first item that has a shape at all,
@@ -119,25 +91,8 @@ class SerializedColumn(dict):
             (value.shape for value in self.values() if hasattr(value, "shape")), ()
         )
 
-    def __repr__(self) -> str:
-        """Representation of SerializedColumn
 
-        Examples
-        --------
-        >>> from astropy.table.serialize import SerializedColumn
-        >>> SerializedColumn({"a": 1})
-        SerializedColumn({'a': 1})
-        """
-        return f"{self.__class__.__name__}({super().__repr__()})"
-
-
-def _represent_mixin_as_column(
-    col: ColumnLike,
-    name: str,
-    new_cols: list[ColumnLike],
-    mixin_cols: dict[str, Any],
-    exclude_classes: tuple[type, ...] = (),
-) -> None:
+def _represent_mixin_as_column(col, name, new_cols, mixin_cols, exclude_classes=()):
     """Carry out processing needed to serialize ``col`` in an output table
     consisting purely of plain ``Column`` or ``MaskedColumn`` columns.  This
     relies on the object determine if any transformation is required and may
@@ -217,10 +172,7 @@ def _represent_mixin_as_column(
         if not has_info_class(data, MixinInfo):
             col_cls = (
                 MaskedColumn
-                if (
-                    hasattr(data, "mask")
-                    and np.any(data.mask != np.zeros((), data.mask.dtype))
-                )
+                if (hasattr(data, "mask") and np.any(data.mask))
                 else Column
             )
             data = col_cls(data, name=new_name, **new_info)
@@ -253,9 +205,7 @@ def _represent_mixin_as_column(
     mixin_cols[name] = obj_attrs
 
 
-def represent_mixins_as_columns(
-    tbl: Table, exclude_classes: tuple[type, ...] = ()
-) -> Table:
+def represent_mixins_as_columns(tbl, exclude_classes=()):
     """Represent input Table ``tbl`` using only `~astropy.table.Column`
     or  `~astropy.table.MaskedColumn` objects.
 
@@ -283,7 +233,7 @@ def represent_mixins_as_columns(
     tbl : `~astropy.table.Table` or subclass
         Table to represent mixins as Columns
     exclude_classes : tuple of class
-        Exclude any mixin columns which are instances of any classes in the tuple
+        Exclude any mixin columns which are instannces of any classes in the tuple
 
     Returns
     -------
@@ -349,9 +299,7 @@ def represent_mixins_as_columns(
     return out
 
 
-def _construct_mixin_from_obj_attrs_and_info(
-    obj_attrs: dict[str, Any], info: dict[str, Any]
-) -> ColumnLike:
+def _construct_mixin_from_obj_attrs_and_info(obj_attrs, info):
     # If this is a supported class then import the class and run
     # the _construct_from_col method.  Prevent accidentally running
     # untrusted code by only importing known astropy classes.
@@ -363,14 +311,7 @@ def _construct_mixin_from_obj_attrs_and_info(
         mixin.info.name = info["name"]
         return mixin
 
-    # We translate locally created skyoffset frames and treat all
-    # built-in frames as known.
-    if cls_full_name.startswith("abc.SkyOffset"):
-        cls_full_name = "astropy.coordinates.SkyOffsetFrame"
-    elif (
-        cls_full_name not in __construct_mixin_classes
-        and not cls_full_name.startswith("astropy.coordinates.builtin_frames")
-    ):
+    if cls_full_name not in __construct_mixin_classes:
         raise ValueError(f"unsupported class for construct {cls_full_name}")
 
     mod_name, _, cls_name = cls_full_name.rpartition(".")
@@ -378,10 +319,7 @@ def _construct_mixin_from_obj_attrs_and_info(
     cls = getattr(module, cls_name)
     for attr, value in info.items():
         if attr in cls.info.attrs_from_parent:
-            # PERF403 only fires here now that obj_attrs is annotated as a dict, but
-            # its suggested comprehension does not apply: obj_attrs already exists and
-            # is only updated for a subset of keys.
-            obj_attrs[attr] = value  # noqa: PERF403
+            obj_attrs[attr] = value
     mixin = cls.info._construct_from_dict(obj_attrs)
     for attr, value in info.items():
         if attr not in obj_attrs:
@@ -401,7 +339,7 @@ class _TableLite(OrderedDict):
     Masked and a warning is issued. This is not desirable.
     """
 
-    def add_column(self, col: ColumnLike, index: int = 0) -> None:
+    def add_column(self, col, index=0):
         colnames = self.colnames
         self[col.info.name] = col
         for ii, name in enumerate(colnames):
@@ -409,16 +347,14 @@ class _TableLite(OrderedDict):
                 self.move_to_end(name)
 
     @property
-    def colnames(self) -> list[str]:
+    def colnames(self):
         return list(self.keys())
 
-    def itercols(self) -> ValuesView[ColumnLike]:
+    def itercols(self):
         return self.values()
 
 
-def _construct_mixin_from_columns(
-    new_name: str, obj_attrs: dict[str, Any], out: _TableLite
-) -> None:
+def _construct_mixin_from_columns(new_name, obj_attrs, out):
     data_attrs_map = {}
     for name, val in obj_attrs.items():
         if isinstance(val, SerializedColumn):
@@ -473,7 +409,7 @@ def _construct_mixin_from_columns(
     out.add_column(col, index=idx)
 
 
-def _construct_mixins_from_columns(tbl: Table) -> Table:
+def _construct_mixins_from_columns(tbl):
     if "__serialized_columns__" not in tbl.meta:
         return tbl
 
@@ -482,13 +418,8 @@ def _construct_mixins_from_columns(tbl: Table) -> Table:
 
     out = _TableLite(tbl.columns)
 
-    # Reconstructing a serialized column reproduces what was written, so an integer
-    # column keeps its dtype even where creating the object from scratch would convert
-    # it to float. However this can be modified by the
-    # ``units.quantity.conf.quantity_convert_int_to_float`` configuration item.
-    with preserve_dtype_by_default():
-        for new_name, obj_attrs in mixin_cols.items():
-            _construct_mixin_from_columns(new_name, obj_attrs, out)
+    for new_name, obj_attrs in mixin_cols.items():
+        _construct_mixin_from_columns(new_name, obj_attrs, out)
 
     # If no quantity subclasses are in the output then output as Table.
     # For instance ascii.read(file, format='ecsv') doesn't specify an
@@ -498,66 +429,3 @@ def _construct_mixins_from_columns(tbl: Table) -> Table:
     out_cls = QTable if has_quantities else Table
 
     return out_cls(list(out.values()), names=out.colnames, copy=False, meta=meta)
-
-
-def represent_nd_columns_as_1d_columns(tbl: Table, copy: bool = False) -> Table:
-    """
-    Represent any N-D columns in a table as multiple 1-D columns.
-
-    This function represents (or "flattens") any N-D columns in ``tbl`` as multiple 1-D
-    `~astropy.table.Column` objects and returns a new Table.
-
-    The schema for transforming N-D to multiple 1-D is to create new column names by
-    appending the indices of the N-D column to the original column name, separated by a
-    dot. For example, a 2-D column named ``data`` with shape (3, 4) would be represented
-    as 12 1-D columns named ``data.0_0``, ``data.0_1``, ..., ``data.2_3``.
-
-    If any of these new column  names conflict with existing column names, underscores
-    are appended to the base name until the conflict is resolved. For example, if a
-    column named ``data.0_0`` already exists, the new column would be named
-    ``data_.0_0``. If that also exists, the new column would be named ``data__.0_0``,
-    and so on.
-
-    Parameters
-    ----------
-    tbl : `~astropy.table.Table`
-        Table to flatten.
-    copy : bool, optional
-        If True, always return a copy of the table.  If False, return a copy only if the
-        table has N-D columns.  Default is False.
-
-    Returns
-    -------
-    out : `~astropy.table.Table`
-        Flattened table.
-    """
-    # Note: astropy mixin protocol only requires a `shape` attribute so `ndim` might not
-    # be available.
-    if all(len(col.shape) == 1 for col in tbl.itercols()):
-        return tbl.copy() if copy else tbl
-
-    # Pre-seed the reserved name set with all existing column names collision checks.
-    reserved = set(tbl.colnames)
-
-    cols_out = {}
-    for col in tbl.itercols():
-        if len(col.shape) == 1:
-            cols_out[col.info.name] = col
-        else:
-            ranges = [range(ii) for ii in col.shape[1:]]
-            dims_list = list(itertools.product(*ranges))
-            # Find a base name whose flattened sub-column names don't collide
-            # with any reserved name.  Start with the column's own name and
-            # append underscores until the whole set is conflict-free.
-            base = col.info.name
-            while any(
-                base + "." + "_".join(str(ii) for ii in dims) in reserved
-                for dims in dims_list
-            ):
-                base += "_"
-            for dims in dims_list:
-                name = base + "." + "_".join(str(ii) for ii in dims)
-                cols_out[name] = col[(...,) + dims]
-                reserved.add(name)
-
-    return tbl.__class__(cols_out, copy=copy)

@@ -1,7 +1,6 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
 import warnings
-from itertools import pairwise
 
 import numpy as np
 
@@ -10,89 +9,28 @@ from astropy.time import Time, TimeDelta
 from astropy.timeseries.binned import BinnedTimeSeries
 from astropy.timeseries.sampled import TimeSeries
 from astropy.utils.exceptions import AstropyUserWarning
-from astropy.utils.masked import Masked, get_data_and_mask
 
 __all__ = ["aggregate_downsample"]
-
-
-def nanmean_reduceat(data, indices):
-    """Calculate nanmean on pieces of data given by the reduceat-like indices.
-
-    Will skip both masked elements and those equal to nan.
-
-    The output for any fully-masked pieces is set to nan (and will be masked
-    if the input was masked).
-
-    Parameters
-    ----------
-    data : `~numpy.ndarray` or `~astropy.utils.masked.Masked`
-        The data to average, possibly masked.
-    indices : array-like
-        The indices at which each piece starts, as for `numpy.ufunc.reduceat`.
-
-    Returns
-    -------
-    result : `~numpy.ndarray` or `~astropy.utils.masked.Masked`
-        The mean of each piece, ignoring NaN and masked values.
-    """
-    unmasked, data_mask = get_data_and_mask(data)
-    mask = np.isnan(unmasked)
-    if data_mask is not None:
-        mask |= data_mask
-
-    if mask.any():  # If there are NaNs or masked elements
-        # Create a writeable copy and set masked/NaN elements to zero.
-        unmasked = unmasked.copy()
-        unmasked[mask] = 0
-        counts = np.add.reduceat(~mask, indices)
-        out_mask = counts <= 0
-    else:
-        # Derive counts from indices
-        counts = np.diff(indices, append=len(data))
-        out_mask = None
-
-    result = np.add.reduceat(unmasked, indices) / np.maximum(counts, 1)
-    if out_mask is not None:
-        result[out_mask] = np.nan
-    if data_mask is not None:  # Had masked input.
-        # use of Masked is needed for case data is astropy.utils.masked.core.MaskedNDArray,
-        # to avoid a TypeError from MaskedNDArray
-        cls = Masked if isinstance(data, Masked) else data.__class__
-        result = cls(result, mask=out_mask, copy=False)
-    return result
 
 
 def reduceat(array, indices, function):
     """
     Manual reduceat functionality for cases where Numpy functions don't have a reduceat.
     It will check if the input function has a reduceat and call that if it does.
-
-    Parameters
-    ----------
-    array : array-like
-        The data to reduce.
-    indices : array-like
-        The indices at which each piece starts, as for `numpy.ufunc.reduceat`.
-    function : callable
-        The function used to reduce each piece of ``array`` to a single value.
-
-    Returns
-    -------
-    result : `~numpy.ndarray`
-        The reduced value for each piece.
     """
     if len(indices) == 0:
-        return np.zeros_like(array, shape=(0,))
-    elif function is nanmean_reduceat:
-        return function(array, indices)
+        return np.array([])
     elif hasattr(function, "reduceat"):
-        return function.reduceat(array, indices)
+        return np.array(function.reduceat(array, indices))
     else:
-        result = [
-            function(array[start:stop] if start < stop else array[start])
-            for start, stop in pairwise(list(indices) + [len(array)])
-        ]
-        return np.block(result)
+        result = []
+        for i in range(len(indices) - 1):
+            if indices[i + 1] <= indices[i] + 1:
+                result.append(function(array[indices[i]]))
+            else:
+                result.append(function(array[indices[i] : indices[i + 1]]))
+        result.append(function(array[indices[-1] :]))
+        return np.array(result)
 
 
 def _to_relative_longdouble(time: Time, rel_base: Time) -> np.longdouble:
@@ -104,14 +42,7 @@ def _to_relative_longdouble(time: Time, rel_base: Time) -> np.longdouble:
     # Relative time in seconds with np.longdouble type is used to:
     # - a consistent format for search, irrespective of the format/scale of the inputs,
     # - retain the best precision possible
-    rel = (time - rel_base).to_value(format="sec", subfmt="long")
-    # `np.searchsorted` does not support masked arrays, so for a masked ``time``
-    # return a plain ndarray. Callers ensure that no element is actually masked,
-    # but just in case, use NaN for masked elements: all comparisons with NaN are
-    # False, so such elements would not fall in any bin.
-    if isinstance(rel, Masked):
-        rel = rel.filled(np.nan)
-    return rel
+    return (time - rel_base).to_value(format="sec", subfmt="long")
 
 
 def aggregate_downsample(
@@ -121,7 +52,7 @@ def aggregate_downsample(
     time_bin_start=None,
     time_bin_end=None,
     n_bins=None,
-    aggregate_func=None,
+    aggregate_func=None
 ):
     """
     Downsample a time series by binning values into bins with a fixed size or
@@ -162,7 +93,7 @@ def aggregate_downsample(
         parameter will be ignored.
     aggregate_func : callable, optional
         The function to use for combining points in the same bin. Defaults
-        to an internal implementation of nanmean.
+        to np.nanmean.
 
     Returns
     -------
@@ -182,10 +113,6 @@ def aggregate_downsample(
 
     if time_bin_end is not None and not isinstance(time_bin_end, (Time, TimeDelta)):
         time_bin_end = Time(time_bin_end)
-
-    # Rows with a masked time cannot be assigned to any bin, so drop them.
-    if time_series.time.masked and np.any(time_series.time.mask):
-        time_series = time_series[~time_series.time.mask]
 
     # Use the table sorted by time
     ts_sorted = time_series.iloc[:]
@@ -248,14 +175,11 @@ def aggregate_downsample(
     )
 
     if aggregate_func is None:
-        aggregate_func = nanmean_reduceat
+        aggregate_func = np.nanmean
 
     # Start and end times of the binned timeseries
     bin_start = binned.time_bin_start
     bin_end = binned.time_bin_end
-    for name, bin_edge in (("time_bin_start", bin_start), ("time_bin_end", bin_end)):
-        if bin_edge.masked and np.any(bin_edge.mask):
-            raise ValueError(f"'{name}' must not contain masked values")
 
     # Set `n_bins` to match the length of `time_bin_start` if
     # `n_bins` is unspecified or if `time_bin_start` is an iterable
@@ -329,24 +253,16 @@ def aggregate_downsample(
             )
             continue
 
-        # TODO: This was written before MaskedQuantity were possible.
-        # Should we return that by default, instead of using np.nan?
         if isinstance(values, u.Quantity):
-            data = np.full_like(values, np.nan, shape=(n_bins,))
-            # Pass ndarray (`values.value`) instead of Quantity (`values`)
-            # reduceat() to avoid significant performance hit for cases
-            # aggregate_func does not have optimized reduceat, e.g., np.nanmean.
+            data = u.Quantity(np.repeat(np.nan, n_bins), unit=values.unit)
             data[unique_indices] = u.Quantity(
                 reduceat(values.value, groups, aggregate_func), values.unit, copy=False
             )
         else:
             data = np.ma.zeros(n_bins, dtype=values.dtype)
+            data.mask = 1
             data[unique_indices] = reduceat(values, groups, aggregate_func)
-
-        if hasattr(data, "mask"):
-            omitted = np.ones(data.shape, bool)
-            omitted[unique_indices] = False
-            data.mask |= omitted
+            data.mask[unique_indices] = 0
 
         binned[colname] = data
 

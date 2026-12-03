@@ -3,7 +3,7 @@ import shutil
 import sys
 
 import erfa  # noqa: F401
-import matplotlib as mpl
+import matplotlib
 import pytest
 
 import astropy  # noqa: F401
@@ -86,7 +86,7 @@ shutil.copy2(
 
 # matplotlib hook in pyinstaller 5.0 and later no longer collects every backend, see
 # https://github.com/pyinstaller/pyinstaller/issues/6760
-mpl.use("svg")
+matplotlib.use("svg")
 
 # We skip a few tests, which are generally ones that rely on explicitly
 # checking the name of the current module (which ends up starting with
@@ -110,10 +110,6 @@ SKIP_TESTS = [
     "test_generate_config2",
     "test_create_config_file",
     "test_download_parallel_fills_cache",
-    "test_defined_constants_do_not_change",
-    "test_physical_constants_versions",
-    "test_utc_conversion_does_not_update_erfa",
-    "test_write_tabledata_row_as_long_as_buffer",
 ]
 
 # Run the tests!
@@ -121,7 +117,7 @@ sys.exit(
     pytest.main(
         ["astropy_tests", "-k " + " and ".join("not " + test for test in SKIP_TESTS)],
         plugins=[
-            "pytest_skip_slow",
+            "pytest_astropy.plugin",
             "pytest_doctestplus.plugin",
             "pytest_remotedata.plugin",
             "pytest_astropy_header.display",

@@ -20,10 +20,7 @@ Examples
 
 .. EXAMPLE START: Making a Table and Modifying Data
 
-.. _table-mod-make-a-table:
-
-Make a table
-^^^^^^^^^^^^
+**Make a table**
 ::
 
   >>> from astropy.table import Table
@@ -31,10 +28,7 @@ Make a table
   >>> arr = np.arange(15).reshape(5, 3)
   >>> t = Table(arr, names=('a', 'b', 'c'), meta={'keywords': {'key1': 'val1'}})
 
-.. _table-mod-modify-data-values:
-
-Modify data values
-^^^^^^^^^^^^^^^^^^
+**Modify data values**
 ::
 
   >>> t['a'][:] = [1, -2, 3, -4, 5]  # Set all values of column 'a'
@@ -79,10 +73,7 @@ the conventions of `~astropy.units.Quantity` by using the
 
 .. EXAMPLE END
 
-.. _table-mod-add-a-column-or-columns:
-
-Add a column or columns
-^^^^^^^^^^^^^^^^^^^^^^^
+**Add a column or columns**
 
 .. EXAMPLE START: Adding Columns to Tables
 
@@ -124,10 +115,7 @@ convenient to add a |Quantity| to a |QTable| instead, see
 
 .. EXAMPLE END
 
-.. _table-mod-remove-columns:
-
-Remove columns
-^^^^^^^^^^^^^^
+**Remove columns**
 
 .. EXAMPLE START: Removing Columns from Tables
 
@@ -141,10 +129,7 @@ To remove a column from a table::
 
 .. EXAMPLE END
 
-.. _table-mod-replace-a-column:
-
-Replace a column
-^^^^^^^^^^^^^^^^
+**Replace a column**
 
 .. EXAMPLE START: Replacing Columns in Tables
 
@@ -163,10 +148,7 @@ will be done, for example::
 
 .. EXAMPLE END
 
-.. _table-mod-perform-a-dictionary-style-update:
-
-Perform a dictionary-style update
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+**Perform a dictionary-style update**
 
 It is possible to perform a dictionary-style update, which adds new columns to
 the table and replaces existing ones::
@@ -222,47 +204,7 @@ you need them to be references you can use the
 :meth:`~astropy.table.Table.update` method with ``copy=False``, see :ref:`copy_versus_reference`
 for details.
 
-.. _table-mod-ensure-the-existence-of-a-column:
-
-Ensure the existence of a column
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-|Table| has a :meth:`~astropy.table.Table.setdefault` method, which is
-analogous to :meth:`dict.setdefault`.
-It adds a column with a given name to the table if such a column is not in the
-table already.
-The default value passed to the method will be validated and, if necessary,
-converted.
-Either way the (possibly just inserted) column in the table is returned::
-
-  >>> t0 = Table({"a": ["Ham", "Spam"]})
-  >>> t0
-  <Table length=2>
-   a
-  str4
-  ----
-   Ham
-  Spam
-  >>> t0.setdefault("a", ["Breakfast"])  # Existing column
-  <Column name='a' dtype='str4' length=2>
-   Ham
-  Spam
-  >>> t0.setdefault("approved", False)  # New column
-  <Column name='approved' dtype='bool' length=2>
-  False
-  False
-  >>> t0
-  <Table length=2>
-   a   approved
-  str4   bool
-  ---- --------
-   Ham    False
-  Spam    False
-
-.. _table-mod-rename-columns:
-
-Rename columns
-^^^^^^^^^^^^^^
+**Rename columns**
 
 .. EXAMPLE START: Renaming Columns in Tables
 
@@ -271,16 +213,9 @@ To rename a column::
   >>> t.rename_column('a', 'a_new')
   >>> t['b'].name = 'b_new'
 
-To rename multiple columns at once::
-
-  >>> t.rename_columns(['a_new', 'b_new'], ['a', 'b'])
-
 .. EXAMPLE END
 
-.. _table-mod-add-a-row-of-data:
-
-Add a row of data
-^^^^^^^^^^^^^^^^^
+**Add a row of data**
 
 .. EXAMPLE START: Adding a Row of Data to a Table
 
@@ -290,10 +225,7 @@ To add a row::
 
 .. EXAMPLE END
 
-.. _table-mod-remove-rows:
-
-Remove rows
-^^^^^^^^^^^
+**Remove rows**
 
 .. EXAMPLE START: Removing Rows of Data from Tables
 
@@ -305,24 +237,18 @@ To remove a row::
 
 .. EXAMPLE END
 
-.. _table-mod-sort-by-one-or-more-columns:
-
-Sort by one or more columns
-^^^^^^^^^^^^^^^^^^^^^^^^^^^
+**Sort by one or more columns**
 
 .. EXAMPLE START: Sorting Columns in Tables
 
 To sort columns::
 
-  >>> t.sort('b')
-  >>> t.sort(['a', 'b'])
+  >>> t.sort('b_new')
+  >>> t.sort(['a_new', 'b_new'])
 
 .. EXAMPLE END
 
-.. _table-mod-reverse-table-rows:
-
-Reverse table rows
-^^^^^^^^^^^^^^^^^^
+**Reverse table rows**
 
 .. EXAMPLE START: Reversing Table Rows
 
@@ -332,10 +258,7 @@ To reverse the order of table rows::
 
 .. EXAMPLE END
 
-.. _table-mod-modify-metadata:
-
-Modify metadata
-^^^^^^^^^^^^^^^
+**Modify metadata**
 
 .. EXAMPLE START: Modifying Metadata in Tables
 
@@ -345,10 +268,7 @@ To modify metadata::
 
 .. EXAMPLE END
 
-.. _table-mod-select-or-reorder-columns:
-
-Select or reorder columns
-^^^^^^^^^^^^^^^^^^^^^^^^^
+**Select or reorder columns**
 
 .. EXAMPLE START: Selecting or Reordering Columns in Tables
 
@@ -365,22 +285,6 @@ as the item, as shown below::
   >>> t_acb = t[new_order]
 
 .. EXAMPLE END
-
-Flatten table with mixin or N-D columns
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-The astropy table object supports  :ref:`mixin_columns` such as `~astropy.time.Time` or
-`~astropy.coordinates.SkyCoord` columns along with multidimensional N-d columns of
-simple data types. In some cases it may be convenient to "flatten" the table so that
-each column is a 1-D array of simple data types. This can help with writing the table to
-a file format that does not support mixin or N-D columns or converting to a data frame
-in a package such as `pandas <https://pandas.pydata.org>`_.
-
-This can be done with either or both of the following methods:
-
-- :func:`~astropy.table.represent_nd_columns_as_1d_columns` - flattens any N-D columns
-  into one or more 1-D `~astropy.table.Column` or `~astropy.table.MaskedColumn` columns.
-- :func:`~astropy.table.represent_mixins_as_columns` - flattens any mixin columns into
-  one or more `~astropy.table.Column` or `~astropy.table.MaskedColumn` columns.
 
 Caveats
 =======
@@ -433,19 +337,13 @@ with float values by internally calling ``t.replace_column('a', [10.5, 20.5,
 30.5])``. In general this behavior is more consistent with Python and `pandas
 <https://pandas.pydata.org>`_ behavior.
 
-.. _table-mod-forcing-in-place-update:
-
-Forcing in-place update
------------------------
+**Forcing in-place update**
 
 It is possible to force an in-place update of a column as follows::
 
   t[colname][:] = value
 
-.. _table-mod-finding-the-source-of-problems:
-
-Finding the source of problems
-------------------------------
+**Finding the source of problems**
 
 In order to find potential problems related to replacing columns, there is the
 option `astropy.table.conf.replace_warnings

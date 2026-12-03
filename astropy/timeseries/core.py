@@ -24,16 +24,6 @@ def autocheck_required_columns(cls):
     methods indicated by the _required_columns attribute. The aim is to
     decorate all methods that might affect the columns in the table and check
     for consistency after the methods have been run.
-
-    Parameters
-    ----------
-    cls : type
-        The table class whose column-related methods should be wrapped.
-
-    Returns
-    -------
-    type
-        The same class, with its column-related methods wrapped in place.
     """
 
     def decorator_method(method):
@@ -62,25 +52,6 @@ class BaseTimeSeries(QTable):
     # that this is a temporary state - as soon as the required columns
     # are all present, we toggle this to False
     _required_columns_relax = False
-
-    def _add_primary_index(self, colname):
-        """
-        Make sure ``colname`` has an index and that it is the primary key.
-
-        A column copied from an indexed table (e.g. by ``ts["time", "a"]`` or
-        ``TimeSeries(time=ts.time)``) might carry its index along, so this checks
-        for an index on this column rather than for no indices at all.  The
-        primary key is set explicitly since ``add_index`` only does that when
-        the table has no other indices.
-
-        Parameters
-        ----------
-        colname : str
-            The name of the column to use as the primary key.
-        """
-        if (colname,) not in [index.id for index in self.indices]:
-            self.add_index(colname)
-        self.primary_key = (colname,)
 
     def _check_required_columns(self):
         def as_scalar_or_list_str(obj):

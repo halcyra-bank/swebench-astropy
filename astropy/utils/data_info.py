@@ -13,6 +13,7 @@ table column attributes such as name, format, dtype, meta, and description.
 # tests via their use in providing mixin column info, and in
 # astropy/tests/test_info for providing table and column info summary data.
 
+
 import os
 import re
 import sys
@@ -29,12 +30,12 @@ import numpy as np
 from . import metadata
 
 __all__ = [
+    "data_info_factory",
+    "dtype_info_name",
     "BaseColumnInfo",
     "DataInfo",
     "MixinInfo",
     "ParentDtypeInfo",
-    "data_info_factory",
-    "dtype_info_name",
 ]
 
 # Tuple of filterwarnings kwargs to ignore when calling info
@@ -153,7 +154,7 @@ def data_info_factory(names, funcs):
 
     def func(dat):
         outs = []
-        for func in funcs:
+        for name, func in zip(names, funcs):
             try:
                 if isinstance(func, str):
                     out = getattr(dat, func)()
@@ -172,6 +173,22 @@ def data_info_factory(names, funcs):
     return func
 
 
+def _get_obj_attrs_map(obj, attrs):
+    """
+    Get the values for object ``attrs`` and return as a dict.  This
+    ignores any attributes that are None.  In the context of serializing
+    the supported core astropy classes this conversion will succeed and
+    results in more succinct and less python-specific YAML.
+    """
+    out = {}
+    for attr in attrs:
+        val = getattr(obj, attr, None)
+
+        if val is not None:
+            out[attr] = val
+    return out
+
+
 def _get_data_attribute(dat, attr=None):
     """
     Get a data object attribute for the ``attributes`` info summary method.
@@ -182,7 +199,7 @@ def _get_data_attribute(dat, attr=None):
         val = dtype_info_name(dat.info.dtype)
     elif attr == "shape":
         datshape = dat.shape[1:]
-        val = datshape or ""
+        val = datshape if datshape else ""
     else:
         val = getattr(dat.info, attr)
     if val is None:
@@ -228,11 +245,11 @@ class ParentAttribute:
 
 
 class DataInfoMeta(type):
-    def __new__(cls, name, bases, dct):
+    def __new__(mcls, name, bases, dct):
         # Ensure that we do not gain a __dict__, which would mean
         # arbitrary attributes could be set.
         dct.setdefault("__slots__", [])
-        return super().__new__(cls, name, bases, dct)
+        return super().__new__(mcls, name, bases, dct)
 
     def __init__(cls, name, bases, dct):
         super().__init__(name, bases, dct)
@@ -286,7 +303,7 @@ class DataInfo(metaclass=DataInfoMeta):
     _attr_defaults = {"dtype": np.dtype("O")}
     _attrs_no_copy = set()
     _info_summary_attrs = ("dtype", "shape", "unit", "format", "description", "class")
-    __slots__ = ["_attrs", "_parent_cls", "_parent_ref"]
+    __slots__ = ["_parent_cls", "_parent_ref", "_attrs"]
     # This specifies the list of object attributes which must be stored in
     # order to re-create the object after serialization.  This is independent
     # of normal `info` attributes like name or description.  Subclasses will
@@ -294,20 +311,20 @@ class DataInfo(metaclass=DataInfoMeta):
     # (SkyCoordInfo).  These attributes may be scalars or arrays.  If arrays
     # that match the object length they will be serialized as an independent
     # column.
-    _represent_as_dict_attrs: tuple[str, ...] = ()
+    _represent_as_dict_attrs = ()
 
     # This specifies attributes which are to be provided to the class
     # initializer as ordered args instead of keyword args.  This is needed
     # for Quantity subclasses where the keyword for data varies (e.g.
     # between Quantity and Angle).
-    _construct_from_dict_args: tuple[str, ...] = ()
+    _construct_from_dict_args = ()
 
     # This specifies the name of an attribute which is the "primary" data.
     # Then when representing as columns
     # (table.serialize._represent_mixin_as_column) the output for this
     # attribute will be written with the just name of the mixin instead of the
     # usual "<name>.<attr>".
-    _represent_as_dict_primary_data: str | None = None
+    _represent_as_dict_primary_data = None
 
     def __init__(self, bound=False):
         # If bound to a data object instance then create the dict of attributes
@@ -376,29 +393,19 @@ that temporary object is now lost.  Instead force a permanent reference (e.g.
             raise TypeError("info must be set with a DataInfo instance")
 
     def __getstate__(self):
-        # If this is an unbound descriptor, _attrs is uninitialized, so
-        # return None to indicate no state for it.
-        return getattr(self, "_attrs", None)
+        return self._attrs
 
     def __setstate__(self, state):
-        # Only assign _attrs if state is not None. This prevents _attrs
-        # from being set to None when unpickling an object that did not
-        # originally have _attrs initialized.
-        if state is not None:
-            self._attrs = state
+        self._attrs = state
 
     def _represent_as_dict(self, attrs=None):
-        """Get the values for the parent ``attrs`` and return as a dict. This
-        ignores any attributes that are None.  In the context of serializing
-        the supported core astropy classes this conversion will succeed and
-        results in more succinct and less python-specific YAML.
+        """Get the values for the parent ``attrs`` and return as a dict.
+
         By default, uses '_represent_as_dict_attrs'.
         """
-        return {
-            key: val
-            for key in (self._represent_as_dict_attrs if attrs is None else attrs)
-            if (val := getattr(self._parent, key, None)) is not None
-        }
+        if attrs is None:
+            attrs = self._represent_as_dict_attrs
+        return _get_obj_attrs_map(self._parent, attrs)
 
     def _construct_from_dict(self, map):
         args = [map.pop(attr) for attr in self._construct_from_dict_args]
@@ -484,19 +491,17 @@ that temporary object is now lost.  Instead force a permanent reference (e.g.
             info["name"] = name
 
         options = option if isinstance(option, (list, tuple)) else [option]
-        for option_ in options:
-            if isinstance(option_, str):
-                if hasattr(self, "info_summary_" + option_):
-                    option_ = getattr(self, "info_summary_" + option_)
+        for option in options:
+            if isinstance(option, str):
+                if hasattr(self, "info_summary_" + option):
+                    option = getattr(self, "info_summary_" + option)
                 else:
-                    raise ValueError(
-                        f"option={option_} is not an allowed information type"
-                    )
+                    raise ValueError(f"{option=} is not an allowed information type")
 
             with warnings.catch_warnings():
                 for ignore_kwargs in IGNORE_WARNINGS:
                     warnings.filterwarnings("ignore", **ignore_kwargs)
-                info.update(option_(dat))
+                info.update(option(dat))
 
         if hasattr(dat, "mask"):
             n_bad = np.count_nonzero(dat.mask)
@@ -550,7 +555,7 @@ class BaseColumnInfo(DataInfo):
     # like Time or SkyCoord will have different default serialization
     # representations depending on context.
     _serialize_context = None
-    __slots__ = ["_copy_indices", "_format_funcs"]
+    __slots__ = ["_format_funcs", "_copy_indices"]
 
     @property
     def parent_table(self):
@@ -707,7 +712,7 @@ class BaseColumnInfo(DataInfo):
             List of input Table column objects
         metadata_conflicts : str ('warn'|'error'|'silent')
             How to handle metadata conflicts
-        name : str or None
+        name : str
             Output column name
         attrs : list
             List of attribute names to be merged
@@ -718,7 +723,7 @@ class BaseColumnInfo(DataInfo):
             Of merged attributes.
 
         """
-        from astropy.table.operations import TableMergeError
+        from astropy.table.np_utils import TableMergeError
 
         def warn_str_func(key, left, right):
             out = (
@@ -744,7 +749,7 @@ class BaseColumnInfo(DataInfo):
             )
 
         # Output dtype is the superset of all dtypes in in_cols
-        out["dtype"] = metadata.utils.result_type(cols)
+        out["dtype"] = metadata.common_dtype(cols)
 
         # Make sure all input shapes are the same
         uniq_shapes = {col.shape[1:] for col in cols}
@@ -754,7 +759,7 @@ class BaseColumnInfo(DataInfo):
 
         # "Merged" output name is the supplied name
         if name is not None:
-            out["name"] = str(name)
+            out["name"] = name
 
         return out
 
@@ -778,23 +783,15 @@ class MixinInfo(BaseColumnInfo):
         return self._attrs.get("name")
 
     @name.setter
-    def name(self, name: str | None):
-        if name is None:
-            new_name = None
-        elif isinstance(name, str):
-            new_name = str(name)
-        else:
-            raise TypeError(
-                f"Expected a str value, got {name} with type {type(name).__name__}"
-            )
-
+    def name(self, name):
         # For mixin columns that live within a table, rename the column in the
         # table when setting the name attribute.  This mirrors the same
         # functionality in the BaseColumn class.
         if self.parent_table is not None:
+            new_name = None if name is None else str(name)
             self.parent_table.columns._rename_column(self.name, new_name)
 
-        self._attrs["name"] = new_name
+        self._attrs["name"] = name
 
     @property
     def groups(self):

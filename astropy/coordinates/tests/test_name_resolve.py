@@ -21,10 +21,11 @@ from astropy.coordinates.name_resolve import (
     sesame_url,
 )
 from astropy.coordinates.sky_coordinate import SkyCoord
-from astropy.utils.data import conf, get_cached_urls
 
-_cached_ngc3642 = {}
-_cached_ngc3642["simbad"] = """# NGC 3642    #Q22523669
+_cached_ngc3642 = dict()
+_cached_ngc3642[
+    "simbad"
+] = """# NGC 3642    #Q22523669
 #=S=Simbad (via url):    1
 %@ 503952
 %I.0 NGC 3642
@@ -39,7 +40,9 @@ _cached_ngc3642["simbad"] = """# NGC 3642    #Q22523669
 
 #====Done (2013-Feb-12,16:37:11z)===="""
 
-_cached_ngc3642["vizier"] = """# NGC 3642    #Q22523677
+_cached_ngc3642[
+    "vizier"
+] = """# NGC 3642    #Q22523677
 #=V=VizieR (local):    1
 %J 170.56 +59.08 = 11:22.2     +59:05
 %I.0 {NGC} 3642
@@ -48,42 +51,58 @@ _cached_ngc3642["vizier"] = """# NGC 3642    #Q22523677
 
 #====Done (2013-Feb-12,16:37:42z)===="""
 
-_cached_ngc3642["all"] = """# ngc3642    #Q2779348
-#=Si=Simbad, all IDs (via url):    1    41ms
+_cached_ngc3642[
+    "all"
+] = """# ngc3642    #Q22523722
+#=S=Simbad (via url):    1
 %@ 503952
 %I.0 NGC 3642
 %C.0 LIN
-%J 170.57458768232000 +59.07452101151000 = 11:22:17.90 +59:04:28.2
-%J.E [0.2819 0.3347 90] A 2020yCat.1350....0G
-%P -1.821 -0.458 [0.343 0.402 90] A 2020yCat.1350....0G
-%X 0.4854 [0.3776] A 2020yCat.1350....0G
-%V v 1583 5.3E-03 [1] D 2016A&A...595A.118V
-%D 5.01 4.27 (O) D 2003A&A...412...45P
-%T SA =2D800900 C 2019MNRAS.488..590B
-%#B 203
+%C.N0 15.15.01.00
+%J 170.5750583 +59.0742417 = 11:22:18.01 +59:04:27.2
+%V z 1593 0.005327 [0.000060] D 2002LEDA.........0P
+%D 1.673 1.657 75 (32767) (I) C 2006AJ....131.1163S
+%T 5 =32800000 D 2011A&A...532A..74B
+%#B 140
 
-#====Done (2024-Feb-15,11:26:16z)====
-"""
 
-_cached_castor = {}
-_cached_castor["all"] = """# castor    #Q2779274
-#=Si=Simbad, all IDs (via url):    1     0ms (from cache)
+#=V=VizieR (local):    1
+%J 170.56 +59.08 = 11:22.2     +59:05
+%I.0 {NGC} 3642
+
+
+#!N=NED : *** Could not access the server ***
+
+#====Done (2013-Feb-12,16:39:48z)===="""
+
+_cached_castor = dict()
+_cached_castor[
+    "all"
+] = """# castor    #Q22524249
+#=S=Simbad (via url):    1
 %@ 983633
-%I.0 * alf Gem
+%I.0 NAME CASTOR
 %C.0 **
+%C.N0 12.13.00.00
 %J 113.649471640 +31.888282216 = 07:34:35.87 +31:53:17.8
-%J.E [34.72 25.95 90] A 2007A&A...474..653V
+%J.E [34.72 25.95 0] A 2007A&A...474..653V
 %P -191.45 -145.19 [3.95 2.95 0] A 2007A&A...474..653V
 %X 64.12 [3.75] A 2007A&A...474..653V
-%V v 5.40 1.8E-05 [0.5] A 2006AstL...32..759G
-%S A1V+A2Vm =0.0000D200.0030.0110000000100000 E ~
-%#B 260
+%S A1V+A2Vm =0.0000D200.0030.0110000000100000 C 2001AJ....122.3466M
+%#B 179
+
+#!V=VizieR (local): No table found for: castor
+
+#!N=NED: ****object name not recognized by NED name interpreter
+#!N=NED: ***Not recognized by NED: castor
 
 
 
-#====Done (2024-Feb-15,11:25:36z)===="""
+#====Done (2013-Feb-12,16:52:02z)===="""
 
-_cached_castor["simbad"] = """# castor    #Q22524495
+_cached_castor[
+    "simbad"
+] = """# castor    #Q22524495
 #=S=Simbad (via url):    1
 %@ 983633
 %I.0 NAME CASTOR
@@ -100,29 +119,20 @@ _cached_castor["simbad"] = """# castor    #Q22524495
 #====Done (2013-Feb-12,17:00:39z)===="""
 
 
-def skip_if_sesame_down():
-    """Skip the current test unless at least one Sesame mirror responds."""
-    for url in sesame_url.get():
-        try:
-            with urllib.request.urlopen(url, timeout=conf.remote_timeout) as response:
-                if response.getcode() == 200:
-                    return
-        except OSError:
-            # URLError, HTTPError, and TimeoutError are all OSError subclasses
-            continue
-    pytest.skip("All Sesame mirrors appear to be down")
-
-
 @pytest.mark.remote_data
 def test_names():
-    skip_if_sesame_down()
-
-    # "all" choice should ask for SIMBAD, then NED, then Vizier: "SNV" in the url
-    with pytest.raises(
-        NameResolveError,
-        # avoid hard-coding an exact url as it might depend on external state
-        match=r"Unable to find coordinates for name 'm87h34hhh' using http.*SNV.*",
+    # First check that sesame is up
+    if (
+        urllib.request.urlopen(
+            "http://cdsweb.u-strasbg.fr/cgi-bin/nph-sesame"
+        ).getcode()
+        != 200
     ):
+        pytest.skip(
+            "SESAME appears to be down, skipping test_name_resolve.py:test_names()..."
+        )
+
+    with pytest.raises(NameResolveError):
         get_icrs_coordinates("m87h34hhh")
 
     try:
@@ -151,25 +161,38 @@ def test_names():
 
 @pytest.mark.remote_data
 def test_name_resolve_cache(tmp_path):
+    from astropy.utils.data import get_cached_urls
+
     target_name = "castor"
+
     (temp_cache_dir := tmp_path / "cache").mkdir()
-    with paths.set_temp_cache(temp_cache_dir):
-        assert not get_cached_urls(on_missing="ignore")  # sanity check
-        icrs = get_icrs_coordinates(target_name, cache=True)
+    with paths.set_temp_cache(temp_cache_dir, delete=True):
+        assert len(get_cached_urls()) == 0
+
+        icrs1 = get_icrs_coordinates(target_name, cache=True)
+
         urls = get_cached_urls()
         assert len(urls) == 1
-        assert any(map(urls[0].startswith, sesame_url.get()))
+        expected_urls = sesame_url.get()
+        assert any(
+            urls[0].startswith(x) for x in expected_urls
+        ), f"{urls[0]} not in {expected_urls}"
+
         # Try reloading coordinates, now should just reload cached data:
         with no_internet():
-            assert get_icrs_coordinates(target_name, cache=True) == icrs
-        assert get_cached_urls() == urls
+            icrs2 = get_icrs_coordinates(target_name, cache=True)
+
+        assert len(get_cached_urls()) == 1
+
+        assert u.allclose(icrs1.ra, icrs2.ra)
+        assert u.allclose(icrs1.dec, icrs2.dec)
 
 
 def test_names_parse():
     # a few test cases for parsing embedded coordinates from object name
     test_names = [
         "CRTS SSS100805 J194428-420209",
-        "MASTER OT J061451.7-272535.5",  # codespell:ignore ot
+        "MASTER OT J061451.7-272535.5",
         "2MASS J06495091-0737408",
         "1RXS J042555.8-194534",
         "SDSS J132411.57+032050.5",
@@ -186,7 +209,15 @@ def test_names_parse():
     ("name", "db_dict"), [("NGC 3642", _cached_ngc3642), ("castor", _cached_castor)]
 )
 def test_database_specify(name, db_dict):
-    skip_if_sesame_down()
+    # First check that at least some sesame mirror is up
+    for url in sesame_url.get():
+        if urllib.request.urlopen(url).getcode() == 200:
+            break
+    else:
+        pytest.skip(
+            "All SESAME mirrors appear to be down, skipping "
+            "test_name_resolve.py:test_database_specify()..."
+        )
 
     for db in db_dict.keys():
         with sesame_database.set(db):

@@ -1,11 +1,9 @@
-from itertools import chain
-
 import numpy as np
 
 from .utils import trig_sum
 
 
-def lombscargle_fastchi2(  # ruff: ignore[PLR0917]
+def lombscargle_fastchi2(
     t,
     y,
     dy,
@@ -18,8 +16,6 @@ def lombscargle_fastchi2(  # ruff: ignore[PLR0917]
     nterms=1,
     use_fft=True,
     trig_sum_kwds=None,
-    *,
-    algorithm="lra",
 ):
     """Lomb-Scargle Periodogram.
 
@@ -31,37 +27,22 @@ def lombscargle_fastchi2(  # ruff: ignore[PLR0917]
     Parameters
     ----------
     t, y, dy : array-like
-        Times, values, and errors of the data points. These should be
+        times, values, and errors of the data points. These should be
         broadcastable to the same shape. None should be `~astropy.units.Quantity`.
     f0, df, Nf : (float, float, int)
-        Parameters describing the frequency grid, f = f0 + df * arange(Nf).
+        parameters describing the frequency grid, f = f0 + df * arange(Nf).
     normalization : str, optional
         Normalization to use for the periodogram.
         Options are 'standard', 'model', 'log', or 'psd'.
     fit_mean : bool, optional
-        If True, include a constant offset as part of the model at each
+        if True, include a constant offset as part of the model at each
         frequency. This can lead to more accurate results, especially in the
         case of incomplete phase coverage.
     center_data : bool, optional
-        If True, pre-center the data by subtracting the weighted mean
-        of the input data. This is especially important if ``fit_mean = False``.
+        if True, pre-center the data by subtracting the weighted mean
+        of the input data. This is especially important if ``fit_mean = False``
     nterms : int, optional
-        Number of Fourier terms in the fit.
-    use_fft : bool (default=True)
-        If True, then use an approximate FFT-based O[NlogN] algorithm to
-        compute the trigonometric sums. Otherwise, use a slower O[N^2]
-        algorithm.
-    trig_sum_kwds : dict or None, optional
-        Extra keyword arguments to pass to the ``trig_sum`` utility.
-        Options are ``oversampling``, ``Mfft`` and ``eps``. See documentation
-        of ``trig_sum`` for details.
-    algorithm : 'lra' (default), or 'fasper'
-        This option is ignored if use_fft is False.
-        Specify the approximation used to approximate the NUDFT of type 1. If the value is not valid falls back to the default option.
-        Supported options are:
-
-        - 'fasper': use Press & Rybicki's piecewise Lagrange polynomial extirpolation.
-        - 'lra': Use the more accurate (but slower) Low Rank Approximation by Ruiz-Antolin and Townsend. This is the default option.
+        Number of Fourier terms in the fit
 
     Returns
     -------
@@ -75,10 +56,6 @@ def lombscargle_fastchi2(  # ruff: ignore[PLR0917]
     .. [2] W. Press et al, Numerical Recipes in C (2002)
     .. [3] Scargle, J.D. ApJ 263:835-853 (1982)
     .. [4] Palmer, J. ApJ 695:496-502 (2009)
-    .. [5] Ruiz-Antolin, D. and Townsend, A. "A nonuniform fast Fourier transform based on low rank approximation". SIAM 40.1 (2018)
-
-    .. versionchanged:: 8.0
-        The default algorithm has been changed from 'fasper' to 'lra'
     """
     if nterms == 0 and not fit_mean:
         raise ValueError("Cannot have nterms = 0 without fitting bias")
@@ -110,7 +87,7 @@ def lombscargle_fastchi2(  # ruff: ignore[PLR0917]
     chi2_ref = np.dot(yw, yw)
 
     kwargs = dict.copy(trig_sum_kwds or {})
-    kwargs.update(f0=f0, df=df, use_fft=use_fft, N=Nf, algorithm=algorithm)
+    kwargs.update(f0=f0, df=df, use_fft=use_fft, N=Nf)
 
     # Here we build-up the matrices XTX and XTy using pre-computed
     # sums. The relevant identities are
@@ -135,7 +112,7 @@ def lombscargle_fastchi2(  # ruff: ignore[PLR0917]
     # Now create an indexing scheme so we can quickly
     # build-up matrices at each frequency
     order = [("C", 0)] if fit_mean else []
-    order.extend(chain(*([("S", i), ("C", i)] for i in range(1, nterms + 1))))
+    order.extend(sum(([("S", i), ("C", i)] for i in range(1, nterms + 1)), []))
 
     funcs = dict(
         S=lambda m, i: Syw[m][i],

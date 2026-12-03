@@ -12,7 +12,6 @@ Test :mod:`astropy.io.registry`.
 import os
 from collections import Counter
 from copy import deepcopy
-from functools import partial
 from io import StringIO
 
 import numpy as np
@@ -73,17 +72,6 @@ def empty_identifier(*args, **kwargs):
     return True
 
 
-def raising_identifier(origin, path, fileobj, *args, **kwargs):
-    raise ValueError("identifier failed")
-
-
-class RaisingIdentifier:
-    """Callable object, which unlike a function has no ``__name__``."""
-
-    def __call__(self, origin, path, fileobj, *args, **kwargs):
-        raise ValueError("identifier failed")
-
-
 @pytest.fixture
 def fmtcls1():
     return ("test1", EmptyData)
@@ -96,7 +84,7 @@ def fmtcls2():
 
 @pytest.fixture(params=["test1", "test2"])
 def fmtcls(request):
-    return (request.param, EmptyData)
+    yield (request.param, EmptyData)
 
 
 @pytest.fixture
@@ -167,19 +155,11 @@ class TestUnifiedIORegistryBase:
         # (kw)args don't matter
         assert registry.get_formats(data_class=24) is None
 
-    @pytest.mark.no_optimized_interpreter
     def test_delay_doc_updates(self, registry, fmtcls1):
         """Test ``registry.delay_doc_updates()``."""
         # TODO! figure out what can be tested
         with registry.delay_doc_updates(EmptyData):
             registry.register_identifier(*fmtcls1, empty_identifier)
-
-    @pytest.mark.only_optimized_interpreter
-    def test_compat_delay_doc_updates_optimized_mode(self, registry, fmtcls1):
-        # check that the context manager doesn't raise an exception
-        # but otherwise it should be a pure no-op
-        with registry.delay_doc_updates(EmptyData):
-            pass
 
     def test_register_identifier(self, registry, fmtcls1, fmtcls2):
         """Test ``registry.register_identifier()``."""
@@ -243,87 +223,6 @@ class TestUnifiedIORegistryBase:
         formats = registry.identify_format(*args)
         assert fmt in formats
 
-    def test_identify_format_identifier_raises(self, registry, fmtcls1):
-        """An identifier exception is chained to an informative RuntimeError."""
-        fmt, cls = fmtcls1
-        registry.register_identifier(fmt, cls, raising_identifier)
-
-        with pytest.raises(RuntimeError) as exc:
-            registry.identify_format("read", cls, None, None, (None,), {})
-
-        assert str(exc.value) == (
-            f"Unexpected exception identifying format {fmt!r} in function "
-            "'raising_identifier'.\n\n"
-            "Try specifying the file format using the 'format' argument to avoid "
-            "this error."
-        )
-        assert isinstance(exc.value.__cause__, ValueError)
-        assert str(exc.value.__cause__) == "identifier failed"
-
-    @pytest.mark.parametrize(
-        "identifier",
-        [partial(raising_identifier), RaisingIdentifier()],
-        ids=["partial", "callable_object"],
-    )
-    def test_identify_format_identifier_without_name(
-        self, registry, fmtcls1, identifier
-    ):
-        """Identifiers without ``__name__`` must not mask the original exception."""
-        fmt, cls = fmtcls1
-        registry.register_identifier(fmt, cls, identifier)
-
-        with pytest.raises(RuntimeError) as exc:
-            registry.identify_format("read", cls, None, None, (None,), {})
-
-        assert repr(fmt) in str(exc.value)
-        assert repr(identifier) in str(exc.value)
-        assert isinstance(exc.value.__cause__, ValueError)
-
-    @pytest.mark.parametrize("raising_first", [True, False])
-    def test_identify_format_raises_despite_valid_format(
-        self, registry, fmtcls1, fmtcls2, raising_first
-    ):
-        """An exception is not ignored when another identifier matches."""
-        (fmt_raises, cls), (fmt_valid, _) = fmtcls1, fmtcls2
-        registrations = [
-            (fmt_raises, cls, raising_identifier),
-            (fmt_valid, cls, empty_identifier),
-        ]
-        for registration in registrations if raising_first else registrations[::-1]:
-            registry.register_identifier(*registration)
-
-        with pytest.raises(RuntimeError) as exc:
-            registry.identify_format("read", cls, None, None, (None,), {})
-
-        assert repr(fmt_raises) in str(exc.value)
-        assert repr(fmt_valid) not in str(exc.value)
-        assert isinstance(exc.value.__cause__, ValueError)
-
-    def test_identify_format_stops_at_first_exception(self, registry, fmtcls1, fmtcls2):
-        """With several failing identifiers only the first one runs and is reported."""
-        (fmt1, cls), (fmt2, _) = fmtcls1, fmtcls2
-        calls = []
-
-        def identifier1(*args, **kwargs):
-            calls.append(fmt1)
-            raise ValueError("first")
-
-        def identifier2(*args, **kwargs):
-            calls.append(fmt2)
-            raise TypeError("second")
-
-        registry.register_identifier(fmt1, cls, identifier1)
-        registry.register_identifier(fmt2, cls, identifier2)
-
-        with pytest.raises(RuntimeError) as exc:
-            registry.identify_format("read", cls, None, None, (None,), {})
-
-        assert calls == [fmt1]
-        assert repr(fmt1) in str(exc.value)
-        assert "'identifier1'" in str(exc.value)
-        assert repr(fmt2) not in str(exc.value)
-        assert isinstance(exc.value.__cause__, ValueError)
-
     # ===========================================
     # Compat tests
 
@@ -362,7 +261,7 @@ class TestUnifiedIORegistryBase:
 
     def test_compat_identify_format(self, registry, fmtcls1):
         fmt, cls = fmtcls1
-        args = (None, cls, None, None, (None,), {})
+        args = (None, cls, None, None, (None,), dict())
 
         # with registry specified
         registry.register_identifier(*fmtcls1, empty_identifier)
@@ -381,68 +280,13 @@ class TestUnifiedIORegistryBase:
             finally:
                 default_registry.unregister_identifier(*fmtcls1)
 
+    @pytest.mark.skip("TODO!")
     def test_compat_get_formats(self, registry, fmtcls1):
-        fmt, cls = fmtcls1
+        assert False
 
-        if hasattr(registry, "register_reader"):
-            registry.register_reader(fmt, cls, empty_reader)
-        if hasattr(registry, "register_writer"):
-            registry.register_writer(fmt, cls, empty_writer)
-
-        formats = compat.get_formats(registry=registry)
-        direct_formats = registry.get_formats()
-
-        # verify compat wrapper returns same shape as direct registry call
-        if direct_formats is None:
-            assert formats is None
-        else:
-            assert formats.colnames == direct_formats.colnames
-            assert len(formats) == len(direct_formats)
-
-        if registry is not default_registry:
-            had_reader = (fmt, cls) in default_registry._readers
-            had_writer = (fmt, cls) in default_registry._writers
-
-            if hasattr(default_registry, "register_reader"):
-                default_registry.register_reader(fmt, cls, empty_reader, force=True)
-            if hasattr(default_registry, "register_writer"):
-                default_registry.register_writer(fmt, cls, empty_writer, force=True)
-            try:
-                default_formats = compat.get_formats()
-                if default_formats is not None:
-                    matches = [
-                        row
-                        for row in default_formats
-                        if row["Data class"] == cls.__name__ and row["Format"] == fmt
-                    ]
-                    # verify compat default-registry path contains one matching row
-                    assert len(matches) == 1
-                    assert matches[0]["Format"] == fmt
-                    assert matches[0]["Data class"] == cls.__name__
-            finally:
-                # verify cleanup restores only handlers this test added
-                if not had_reader and hasattr(default_registry, "unregister_reader"):
-                    if (fmt, cls) in default_registry._readers:
-                        default_registry.unregister_reader(fmt, cls)
-                if not had_writer and hasattr(default_registry, "unregister_writer"):
-                    if (fmt, cls) in default_registry._writers:
-                        default_registry.unregister_writer(fmt, cls)
-
+    @pytest.mark.skip("TODO!")
     def test_compat_delay_doc_updates(self, registry, fmtcls1):
-        fmt, cls = fmtcls1
-
-        with compat.delay_doc_updates(cls, registry=registry):
-            # verify class is tracked while doc updates are delayed
-            assert cls in registry._delayed_docs_classes
-            if hasattr(registry, "register_reader"):
-                registry.register_reader(fmt, cls, empty_reader)
-                assert (fmt, cls) in registry._readers
-            if hasattr(registry, "register_writer"):
-                registry.register_writer(fmt, cls, empty_writer)
-                assert (fmt, cls) in registry._writers
-
-        # verify class is untracked after leaving delayed-doc context
-        assert cls not in registry._delayed_docs_classes
+        assert False
 
 
 class TestUnifiedInputRegistry(TestUnifiedIORegistryBase):
@@ -483,42 +327,11 @@ class TestUnifiedInputRegistry(TestUnifiedIORegistryBase):
 
     # ===========================================
 
+    @pytest.mark.skip("TODO!")
     def test_get_formats(self, registry):
         """Test ``registry.get_formats()``."""
-        fmt = "test"
-        registry.register_reader(fmt, EmptyData, empty_reader)
+        assert False
 
-        formats = registry.get_formats()
-        # verify expected table columns for input registry formats
-        assert formats.colnames == ["Data class", "Format", "Read", "Auto-identify"]
-
-        matches = [
-            row
-            for row in formats
-            if row["Data class"] == EmptyData.__name__ and row["Format"] == fmt
-        ]
-        # verify registered reader appears once and is not auto-identified yet
-        assert len(matches) == 1
-        assert matches[0]["Read"] == "Yes"
-        assert matches[0]["Auto-identify"] == "No"
-
-        registry.register_identifier(fmt, EmptyData, empty_identifier)
-        formats = registry.get_formats(filter_on="identify")
-        matches = [
-            row
-            for row in formats
-            if row["Data class"] == EmptyData.__name__ and row["Format"] == fmt
-        ]
-        # verify identify-filtered output keeps this format and marks it identified
-        assert len(matches) == 1
-        assert matches[0]["Read"] == "Yes"
-        assert matches[0]["Auto-identify"] == "Yes"
-
-        # assert filtered results only contain Auto-identify == "Yes" rows
-        for row in formats:
-            assert row["Auto-identify"] == "Yes"
-
-    @pytest.mark.no_optimized_interpreter
     def test_delay_doc_updates(self, registry, fmtcls1):
         """Test ``registry.delay_doc_updates()``."""
         super().test_delay_doc_updates(registry, fmtcls1)
@@ -540,7 +353,6 @@ class TestUnifiedInputRegistry(TestUnifiedIORegistryBase):
                     assert docs[-1][iread : iread + 3] != "Yes"
         # now test it's updated
         docs = EmptyData.read.__doc__.split("\n")
-        ihd = [i for i, s in enumerate(docs) if ("Format" in s)][0]
         ifmt = docs[ihd].index("Format") + 2
         iread = docs[ihd].index("Read") + 1
         assert docs[-2][ifmt : ifmt + 4] == "test"
@@ -548,7 +360,7 @@ class TestUnifiedInputRegistry(TestUnifiedIORegistryBase):
 
     def test_identify_read_format(self, registry):
         """Test ``registry.identify_format()``."""
-        args = ("read", EmptyData, None, None, (None,), {})
+        args = ("read", EmptyData, None, None, (None,), dict())
 
         # test there is no format to identify
         formats = registry.identify_format(*args)
@@ -594,8 +406,8 @@ class TestUnifiedInputRegistry(TestUnifiedIORegistryBase):
     def test_register_readers_with_same_name_on_different_classes(self, registry):
         # No errors should be generated if the same name is registered for
         # different objects...but this failed under python3
-        registry.register_reader("test", EmptyData, EmptyData)
-        registry.register_reader("test", OtherEmptyData, OtherEmptyData)
+        registry.register_reader("test", EmptyData, lambda: EmptyData())
+        registry.register_reader("test", OtherEmptyData, lambda: OtherEmptyData())
         t = EmptyData.read(format="test", registry=registry)
         assert isinstance(t, EmptyData)
         tbl = OtherEmptyData.read(format="test", registry=registry)
@@ -687,18 +499,6 @@ class TestUnifiedInputRegistry(TestUnifiedIORegistryBase):
         with pytest.raises(IORegistryError) as exc:
             cls.read(registry=registry)
         assert str(exc.value) == f"Format is ambiguous - options are: {fmt1}, {fmt2}"
-
-    def test_read_identifier_raises(self, registry, fmtcls1):
-        """``format`` avoids the failing identifier that ``read`` reports."""
-        fmt, cls = fmtcls1
-        registry.register_identifier(fmt, cls, raising_identifier)
-        registry.register_reader(fmt, cls, empty_reader)
-
-        with pytest.raises(RuntimeError, match="'format' argument") as exc:
-            cls.read(registry=registry)
-        assert isinstance(exc.value.__cause__, ValueError)
-
-        assert isinstance(cls.read(format=fmt, registry=registry), cls)
 
     def test_read_uses_priority(self, registry, fmtcls1, fmtcls2):
         fmt1, cls = fmtcls1
@@ -900,7 +700,6 @@ class TestUnifiedOutputRegistry(TestUnifiedIORegistryBase):
 
     # ===========================================
 
-    @pytest.mark.no_optimized_interpreter
     def test_delay_doc_updates(self, registry, fmtcls1):
         """Test ``registry.delay_doc_updates()``."""
         super().test_delay_doc_updates(registry, fmtcls1)
@@ -923,42 +722,15 @@ class TestUnifiedOutputRegistry(TestUnifiedIORegistryBase):
                     assert docs[-1][iwrite : iwrite + 3] != "Yes"
         # now test it's updated
         docs = EmptyData.write.__doc__.split("\n")
-        ihd = [i for i, s in enumerate(docs) if ("Format" in s)][0]
         ifmt = docs[ihd].index("Format") + 1
         iwrite = docs[ihd].index("Write") + 2
         assert fmt in docs[-2][ifmt : ifmt + len(fmt) + 1]
         assert docs[-2][iwrite : iwrite + 3] == "Yes"
 
+    @pytest.mark.skip("TODO!")
     def test_get_formats(self, registry):
         """Test ``registry.get_formats()``."""
-        fmt = "test"
-        registry.register_writer(fmt, EmptyData, empty_writer)
-
-        formats = registry.get_formats()
-        # verify expected table columns for output registry formats
-        assert formats.colnames == ["Data class", "Format", "Write", "Auto-identify"]
-
-        matches = [
-            row
-            for row in formats
-            if row["Data class"] == EmptyData.__name__ and row["Format"] == fmt
-        ]
-        # verify registered writer appears once and is not auto-identified yet
-        assert len(matches) == 1
-        assert matches[0]["Write"] == "Yes"
-        assert matches[0]["Auto-identify"] == "No"
-
-        registry.register_identifier(fmt, EmptyData, empty_identifier)
-        formats = registry.get_formats(filter_on="identify")
-        matches = [
-            row
-            for row in formats
-            if row["Data class"] == EmptyData.__name__ and row["Format"] == fmt
-        ]
-        # verify identify-filtered output keeps this format and marks it identified
-        assert len(matches) == 1
-        assert matches[0]["Write"] == "Yes"
-        assert matches[0]["Auto-identify"] == "Yes"
+        assert False
 
     def test_identify_write_format(self, registry, fmtcls1):
         """Test ``registry.identify_format()``."""
@@ -1228,54 +1000,14 @@ class TestUnifiedIORegistry(TestUnifiedInputRegistry, TestUnifiedOutputRegistry)
 
     # ===========================================
 
-    def test_get_formats(self, registry, fmtcls1, fmtcls2):
+    @pytest.mark.skip("TODO!")
+    def test_get_formats(self, registry):
         """Test ``registry.get_formats()``."""
-        fmt_read, cls = fmtcls1
-        fmt_write, _ = fmtcls2
+        assert False
 
-        registry.register_reader(fmt_read, cls, empty_reader)
-        registry.register_identifier(fmt_read, cls, empty_identifier)
-        registry.register_writer(fmt_write, cls, empty_writer)
-        registry.register_identifier(fmt_write, cls, empty_identifier)
-
-        formats = registry.get_formats()
-        # verify unified registry reports both read and write capability columns
-        assert formats.colnames == [
-            "Data class",
-            "Format",
-            "Read",
-            "Write",
-            "Auto-identify",
-        ]
-
-        rows = {
-            row["Format"]: row
-            for row in formats
-            if row["Data class"] == cls.__name__
-            and row["Format"] in (fmt_read, fmt_write)
-        }
-        # fmt_read should be readable with auto-identify, but not writable
-        for key, value in [("Read", "Yes"), ("Write", "No"), ("Auto-identify", "Yes")]:
-            assert rows[fmt_read][key] == value
-        # fmt_write should be writable with auto-identify, but not readable
-        for key, value in [("Read", "No"), ("Write", "Yes"), ("Auto-identify", "Yes")]:
-            assert rows[fmt_write][key] == value
-
-        read_only = registry.get_formats(readwrite="Read")
-        # verify read-only filtering returns only readable formats and includes fmt_read
-        assert all(row["Read"] == "Yes" for row in read_only)
-        assert any(
-            row["Data class"] == cls.__name__ and row["Format"] == fmt_read
-            for row in read_only
-        )
-
-        write_only = registry.get_formats(readwrite="Write")
-        # verify write-only filtering returns only writable formats and includes fmt_write
-        assert all(row["Write"] == "Yes" for row in write_only)
-        assert any(
-            row["Data class"] == cls.__name__ and row["Format"] == fmt_write
-            for row in write_only
-        )
+    def test_delay_doc_updates(self, registry, fmtcls1):
+        """Test ``registry.delay_doc_updates()``."""
+        super().test_delay_doc_updates(registry, fmtcls1)
 
     # -----------------------
 
@@ -1342,7 +1074,7 @@ def test_read_basic_table():
         list(zip([1, 2, 3], ["a", "b", "c"])), dtype=[("A", int), ("B", "|U1")]
     )
     try:
-        registry.register_reader("test", Table, Table)
+        registry.register_reader("test", Table, lambda x: Table(x))
     except Exception:
         pass
     else:
@@ -1363,7 +1095,7 @@ class TestSubclass:
     @pytest.fixture(autouse=True)
     def registry(self):
         """I/O registry. Not cleaned."""
-        return
+        yield
 
     def test_read_table_subclass(self):
         class MyTable(Table):

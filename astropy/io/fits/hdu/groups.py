@@ -1,6 +1,5 @@
 # Licensed under a 3-clause BSD style license - see PYFITS.rst
 
-import math
 import sys
 
 import numpy as np
@@ -41,14 +40,18 @@ class Group(FITS_record):
         Get the group parameter value.
         """
         if _is_int(parname):
-            return self.array[self.row][parname]
-        first_index, *others = self._unique[parname.upper()]
-        if not others:
-            return self.array[self.row][first_index]
-        # if more than one group parameter have the same name
-        result = self.array[self.row][first_index].astype("f8")
-        for i in others:
-            result += self.array[self.row][i]
+            result = self.array[self.row][parname]
+        else:
+            indx = self._unique[parname.upper()]
+            if len(indx) == 1:
+                result = self.array[self.row][indx[0]]
+
+            # if more than one group parameter have the same name
+            else:
+                result = self.array[self.row][indx[0]].astype("f8")
+                for i in indx[1:]:
+                    result += self.array[self.row][i]
+
         return result
 
     def setpar(self, parname, value):
@@ -63,20 +66,21 @@ class Group(FITS_record):
         if _is_int(parname):
             self.array[self.row][parname] = value
         else:
-            index = self._unique[parname.upper()]
-            if len(index) == 1:
-                self.array[self.row][index[0]] = value
+            indx = self._unique[parname.upper()]
+            if len(indx) == 1:
+                self.array[self.row][indx[0]] = value
 
             # if more than one group parameter have the same name, the
             # value must be a list (or tuple) containing arrays
-            elif isinstance(value, (list, tuple)) and len(index) == len(value):
-                for value_elem, index_elem in zip(value, index):
-                    self.array[self.row][index_elem] = value_elem
             else:
-                raise ValueError(
-                    "Parameter value must be a sequence with "
-                    f"{len(index)} arrays/numbers."
-                )
+                if isinstance(value, (list, tuple)) and len(indx) == len(value):
+                    for i in range(len(indx)):
+                        self.array[self.row][indx[i]] = value[i]
+                else:
+                    raise ValueError(
+                        "Parameter value must be a sequence with "
+                        "{} arrays/numbers.".format(len(indx))
+                    )
 
 
 class GroupData(FITS_rec):
@@ -158,7 +162,7 @@ class GroupData(FITS_rec):
 
             fits_fmt = GroupsHDU._bitpix2tform[bitpix]  # -32 -> 'E'
             format = FITS2NUMPY[fits_fmt]  # 'E' -> 'f4'
-            data_fmt = f"{input.shape[1:]}{format}"
+            data_fmt = f"{str(input.shape[1:])}{format}"
             formats = ",".join(([format] * npars) + [data_fmt])
             gcount = input.shape[0]
 
@@ -212,11 +216,6 @@ class GroupData(FITS_rec):
                 self._cache_field(self._data_field, input)
             else:
                 np.rec.recarray.field(self, npars)[:] = input
-
-            # Replace the column array references with the new fields, as in
-            # FITS_rec.from_columns; slicing needs them (see #6688).
-            for idx in range(len(coldefs)):
-                coldefs._arrays[idx] = self.field(idx)
         else:
             self = FITS_rec.__new__(cls, input)
             self.parnames = None
@@ -253,14 +252,18 @@ class GroupData(FITS_rec):
         Get the group parameter values.
         """
         if _is_int(parname):
-            return self.field(parname)
-        first_index, *others = self._unique[parname.upper()]
-        if not others:
-            return self.field(first_index)
-        # if more than one group parameter have the same name
-        result = self.field(first_index).astype("f8")
-        for i in others:
-            result += self.field(i)
+            result = self.field(parname)
+        else:
+            indx = self._unique[parname.upper()]
+            if len(indx) == 1:
+                result = self.field(indx[0])
+
+            # if more than one group parameter have the same name
+            else:
+                result = self.field(indx[0]).astype("f8")
+                for i in indx[1:]:
+                    result += self.field(i)
+
         return result
 
 
@@ -345,7 +348,7 @@ class GroupsHDU(PrimaryHDU, _TableLikeHDU):
         bscales.append(self._header.get("BSCALE"))
         bzeros.append(self._header.get("BZEROS"))
         data_shape = self.shape[:-1]
-        formats.append(str(math.prod(data_shape)) + format)
+        formats.append(str(int(np.prod(data_shape))) + format)
         dim.append(data_shape)
         parnames = _unique_parnames(parnames)
 
@@ -358,7 +361,8 @@ class GroupsHDU(PrimaryHDU, _TableLikeHDU):
             )
         ]
 
-        return ColDefs(cols)
+        coldefs = ColDefs(cols)
+        return coldefs
 
     @property
     def _nrows(self):
@@ -428,7 +432,10 @@ class GroupsHDU(PrimaryHDU, _TableLikeHDU):
 
         # delete extra NAXISi's
         for idx in range(len(self._axes) + 1, old_naxis + 1):
-            self._header.remove(f"NAXIS{idx}", ignore_missing=True)
+            try:
+                del self._header["NAXIS" + str(idx)]
+            except KeyError:
+                pass
 
         if self._has_data and isinstance(self.data, GroupData):
             self._header.set("GROUPS", True, after="NAXIS" + str(len(self._axes)))
@@ -514,16 +521,16 @@ class GroupsHDU(PrimaryHDU, _TableLikeHDU):
 
         # Verify locations and values of mandatory keywords.
         self.req_cards(
-            "NAXIS", 2, lambda v: _is_int(v) and 1 <= v <= 999, 1, option, errs
+            "NAXIS", 2, lambda v: (_is_int(v) and 1 <= v <= 999), 1, option, errs
         )
-        self.req_cards("NAXIS1", 3, lambda v: _is_int(v) and v == 0, 0, option, errs)
+        self.req_cards("NAXIS1", 3, lambda v: (_is_int(v) and v == 0), 0, option, errs)
 
         after = self._header["NAXIS"] + 3
         pos = lambda x: x >= after
 
         self.req_cards("GCOUNT", pos, _is_int, 1, option, errs)
         self.req_cards("PCOUNT", pos, _is_int, 0, option, errs)
-        self.req_cards("GROUPS", pos, lambda v: v is True, True, option, errs)
+        self.req_cards("GROUPS", pos, lambda v: (v is True), True, option, errs)
         return errs
 
     def _calculate_datasum(self):
@@ -543,12 +550,12 @@ class GroupsHDU(PrimaryHDU, _TableLikeHDU):
                 if self.data.flags.writeable:
                     byteswapped = True
                     d = self.data.byteswap(True)
-                    d = d.view(d.dtype.newbyteorder(">"))
+                    d.dtype = d.dtype.newbyteorder(">")
                 else:
                     # If the data is not writeable, we just make a byteswapped
                     # copy and don't bother changing it back after
                     d = self.data.byteswap(False)
-                    d = d.view(d.dtype.newbyteorder(">"))
+                    d.dtype = d.dtype.newbyteorder(">")
                     byteswapped = False
             else:
                 byteswapped = False
@@ -561,7 +568,8 @@ class GroupsHDU(PrimaryHDU, _TableLikeHDU):
             # If the data was byteswapped in this method then return it to
             # its original little-endian order.
             if byteswapped:
-                self.data.byteswap(True)
+                d.byteswap(True)
+                d.dtype = d.dtype.newbyteorder("<")
 
             return cs
         else:

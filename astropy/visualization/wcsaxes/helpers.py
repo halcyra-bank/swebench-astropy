@@ -5,11 +5,10 @@ Helpers functions for different kinds of WCSAxes instances.
 """
 
 import numpy as np
-from matplotlib.offsetbox import AnchoredOffsetbox, AuxTransformBox
-from matplotlib.patches import Ellipse
-from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
+from mpl_toolkits.axes_grid1.anchored_artists import AnchoredEllipse, AnchoredSizeBar
 
 import astropy.units as u
+from astropy.wcs.utils import proj_plane_pixel_scales
 
 __all__ = ["add_beam", "add_scalebar"]
 
@@ -25,19 +24,7 @@ CORNERS = {
 }
 
 
-def _degrees_per_pixel(wcs):
-    # The pixel scale matrix is in the world units of the WCS, which are not
-    # necessarily degrees, for example with preserve_units=True. Each row is
-    # converted to degrees before summing over the world axes, since the two
-    # celestial axes can have different units.
-    factors = np.array([u.Unit(unit).to(u.deg) for unit in wcs.world_axis_units])
-    scales = np.sqrt(
-        ((factors[:, np.newaxis] * wcs.pixel_scale_matrix) ** 2).sum(axis=0)
-    )
-    return np.sqrt(scales[0] * scales[1])
-
-
-def add_beam(  # ruff: ignore[PLR0917]
+def add_beam(
     ax,
     header=None,
     major=None,
@@ -78,7 +65,7 @@ def add_beam(  # ruff: ignore[PLR0917]
         Border padding, in fraction of the font size. Default is 0.4.
     pad : float, optional
         Padding around the beam, in fraction of the font size. Default is 0.5.
-    **kwargs
+    kwargs
         Additional arguments are passed to :class:`matplotlib.patches.Ellipse`.
 
     Notes
@@ -90,6 +77,7 @@ def add_beam(  # ruff: ignore[PLR0917]
       the image extent and the projection is non-linear)
     - The pixel scales in the two directions are very different from each other
       (e.g., rectangular pixels)
+
     """
     if header and major:
         raise ValueError(
@@ -111,27 +99,34 @@ def add_beam(  # ruff: ignore[PLR0917]
         angle = angle.to(u.degree).value
 
     if ax.wcs.is_celestial:
-        degrees_per_pixel = _degrees_per_pixel(ax.wcs)
+        pix_scale = proj_plane_pixel_scales(ax.wcs)
+        sx = pix_scale[0]
+        sy = pix_scale[1]
+        degrees_per_pixel = np.sqrt(sx * sy)
     else:
         raise ValueError("Cannot show beam when WCS is not celestial")
 
     minor /= degrees_per_pixel
     major /= degrees_per_pixel
 
-    aux_tr_box = AuxTransformBox(ax.transData)
-    ellipse = Ellipse((0, 0), width=minor, height=major, angle=angle, **kwargs)
-    aux_tr_box.add_artist(ellipse)
-    box = AnchoredOffsetbox(
-        child=aux_tr_box,
+    corner = CORNERS[corner]
+
+    beam = AnchoredEllipse(
+        ax.transData,
+        width=minor,
+        height=major,
+        angle=angle,
+        loc=corner,
         pad=pad,
         borderpad=borderpad,
-        loc=CORNERS[corner],
         frameon=frame,
     )
-    ax.add_artist(box)
+    beam.ellipse.set(**kwargs)
+
+    ax.add_artist(beam)
 
 
-def add_scalebar(  # ruff: ignore[PLR0917]
+def add_scalebar(
     ax,
     length,
     label=None,
@@ -149,20 +144,20 @@ def add_scalebar(  # ruff: ignore[PLR0917]
         WCSAxes instance in which the scale bar is displayed. The WCS must be
         celestial.
     length : float or :class:`~astropy.units.Quantity`
-        The length of the scalebar in degrees or an angular quantity.
+        The length of the scalebar in degrees or an angular quantity
     label : str, optional
-        Label to place below the scale bar.
+        Label to place below the scale bar
     corner : str, optional
         Where to place the scale bar. Acceptable values are:, ``'left'``,
         ``'right'``, ``'top'``, ``'bottom'``, ``'top left'``, ``'top right'``,
-        ``'bottom left'`` and ``'bottom right'`` (default).
+        ``'bottom left'`` and ``'bottom right'`` (default)
     frame : bool, optional
-        Whether to display a frame behind the scale bar (default is ``False``).
+        Whether to display a frame behind the scale bar (default is ``False``)
     borderpad : float, optional
         Border padding, in fraction of the font size. Default is 0.4.
     pad : float, optional
         Padding around the scale bar, in fraction of the font size. Default is 0.5.
-    **kwargs
+    kwargs
         Additional arguments are passed to
         :class:`mpl_toolkits.axes_grid1.anchored_artists.AnchoredSizeBar`.
 
@@ -175,12 +170,16 @@ def add_scalebar(  # ruff: ignore[PLR0917]
       the image extent and the projection is non-linear)
     - The pixel scales in the two directions are very different from each other
       (e.g., rectangular pixels)
+
     """
     if isinstance(length, u.Quantity):
         length = length.to(u.degree).value
 
     if ax.wcs.is_celestial:
-        degrees_per_pixel = _degrees_per_pixel(ax.wcs)
+        pix_scale = proj_plane_pixel_scales(ax.wcs)
+        sx = pix_scale[0]
+        sy = pix_scale[1]
+        degrees_per_pixel = np.sqrt(sx * sy)
     else:
         raise ValueError("Cannot show scalebar when WCS is not celestial")
 

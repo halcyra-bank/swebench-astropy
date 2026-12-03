@@ -8,44 +8,18 @@ cds.py:
 :Author: Tom Aldcroft (aldcroft@head.cfa.harvard.edu)
 """
 
+
 import fnmatch
 import itertools
 import os
 import re
 from contextlib import suppress
-from functools import partial
-from pathlib import Path
 
-from astropy.table.operations import vstack
-from astropy.units import Unit, UnitsWarning, UnrecognizedUnit
+from astropy.units import Unit
 
 from . import core, fixedwidth
 
 __doctest_skip__ = ["*"]
-
-
-def _is_section_delimiter(line):
-    """Check if line is a section delimiter.
-
-    CDS/MRT tables use dashes or equal signs ("------" or "======") to
-    separate sections. This function checks if a line contains only either
-    of these characters.
-
-    Parameters
-    ----------
-    line : str
-        String containing an entire line from the table text file.
-
-    Returns
-    -------
-    status : bool
-        True if the line is a section delimiter, False otherwise.
-
-    """
-    # Check that line starts with either 6 "-" or "="
-    # and that it contains only a single repeated character.
-    # Latter condition fixes cases where a regular row starts with 6 "-".
-    return line.startswith(("------", "=======")) and len(set(line.strip())) == 1
 
 
 class CdsHeader(core.BaseHeader):
@@ -90,34 +64,30 @@ class CdsHeader(core.BaseHeader):
             # Header info is not in data lines but in a separate file.
             lines = []
             comment_lines = 0
-            match_filename = partial(
-                fnmatch.fnmatch,
-                self.data.table_name.removesuffix(".gz"),
-            )
             for line in f:
                 line = line.strip()
                 if in_header:
                     lines.append(line)
-                    if _is_section_delimiter(line):
+                    if line.startswith(("------", "=======")):
                         comment_lines += 1
                         if comment_lines == 3:
                             break
-                    continue
-
-                match = re.match(
-                    r"Byte-by-byte Description of file: (?P<name>.+)$",
-                    line,
-                    re.IGNORECASE,
-                )
-                if match is None:
-                    continue
-                # Split 'name' in case in contains multiple files
-                names = [s for s in re.split("[, ]+", match.group("name")) if s]
-                # Iterate on names to find if one matches the tablename
-                # including wildcards.
-                if any(map(match_filename, names)):
-                    in_header = True
-                    lines.append(line)
+                else:
+                    match = re.match(
+                        r"Byte-by-byte Description of file: (?P<name>.+)$",
+                        line,
+                        re.IGNORECASE,
+                    )
+                    if match:
+                        # Split 'name' in case in contains multiple files
+                        names = [s for s in re.split("[, ]+", match.group("name")) if s]
+                        # Iterate on names to find if one matches the tablename
+                        # including wildcards.
+                        for pattern in names:
+                            if fnmatch.fnmatch(self.data.table_name, pattern):
+                                in_header = True
+                                lines.append(line)
+                                break
 
             else:
                 raise core.InconsistentTableError(
@@ -148,82 +118,64 @@ class CdsHeader(core.BaseHeader):
 
         cols = []
         for line in itertools.islice(lines, i_col_def + 4, None):
-            if _is_section_delimiter(line):
+            if line.startswith(("------", "=======")):
                 break
             match = re_col_def.match(line)
-            if match is None:
-                # could be a continuation of the previous col's description
-                if not cols:
-                    raise ValueError(f'Line "{line}" not parsable as CDS header')
-                description = f"{cols[-1].description} {line.strip()}".lstrip()
-                cols[-1].description = description
-                continue
-
-            col = core.Column(name=match.group("name"))
-            col.start = int(
-                re.sub(r'[-\s]', '', match.group('start') or match.group('end'))) - 1  # fmt: skip
-            col.end = int(match.group("end"))
-            unit = match.group("units")
-            if unit == "---":
-                col.unit = None  # "---" is the marker for no unit in CDS/MRT table
-            else:
-                try:
+            if match:
+                col = core.Column(name=match.group("name"))
+                col.start = int(
+                    re.sub(r'[-\s]', '', match.group('start') or match.group('end'))) - 1  # fmt: skip
+                col.end = int(match.group("end"))
+                unit = match.group("units")
+                if unit == "---":
+                    col.unit = None  # "---" is the marker for no unit in CDS/MRT table
+                else:
                     col.unit = Unit(unit, format="cds", parse_strict="warn")
-                except UnitsWarning:
-                    # catch when warnings are turned into errors so we can check
-                    # whether this line is likely a multi-line description (see below)
-                    col.unit = UnrecognizedUnit(unit)
-            col.description = (match.group("descr") or "").rstrip()
-            col.raw_type = match.group("format")
-            try:
+                col.description = (match.group("descr") or "").strip()
+                col.raw_type = match.group("format")
                 col.type = self.get_col_type(col)
-            except ValueError:
-                # If parsing the format fails and the unit is unrecognized,
-                # then this line is likely a continuation of the previous col's
-                # description that happens to start with a number
-                if isinstance(col.unit, UnrecognizedUnit):
-                    description = f"{cols[-1].description} {line.strip()}".lstrip()
-                    cols[-1].description = description
-                    continue
-            else:
-                if col.unit is not None:
-                    # Because we may have ignored a UnitsWarning turned into an error
-                    # we do this again so it can be raised again if it is a real error
-                    col.unit = Unit(unit, format="cds", parse_strict="warn")
-            match = re.match(
-                # Matches limits specifier (eg []) that may or may not be
-                # present
-                r"(?P<limits>[\[\]] \S* [\[\]])?"
-                # Matches '?' directly
-                r"\?"
-                # Matches to nullval if and only if '=' is present
-                r"((?P<equal>=)(?P<nullval> \S*))?"
-                # Matches to order specifier: ('+', '-', '+=', '-=')
-                r"(?P<order>[-+]?[=]?)"
-                # Matches description text even even if no whitespace is
-                # present after '?'
-                r"(\s* (?P<descriptiontext> \S.*))?",
-                col.description,
-                re.VERBOSE,
-            )
-            if match is None:
+
+                match = re.match(
+                    # Matches limits specifier (eg []) that may or may not be
+                    # present
+                    r"(?P<limits>[\[\]] \S* [\[\]])?"
+                    # Matches '?' directly
+                    r"\?"
+                    # Matches to nullval if and only if '=' is present
+                    r"((?P<equal>=)(?P<nullval> \S*))?"
+                    # Matches to order specifier: ('+', '-', '+=', '-=')
+                    r"(?P<order>[-+]?[=]?)"
+                    # Matches description text even even if no whitespace is
+                    # present after '?'
+                    r"(\s* (?P<descriptiontext> \S.*))?",
+                    col.description,
+                    re.VERBOSE,
+                )
+                if match:
+                    col.description = (match.group("descriptiontext") or "").strip()
+                    if issubclass(col.type, core.FloatType):
+                        fillval = "nan"
+                    else:
+                        fillval = "0"
+
+                    if match.group("nullval") == "-":
+                        col.null = "---"
+                        # CDS/MRT tables can use -, --, ---, or ---- to mark missing values
+                        # see https://github.com/astropy/astropy/issues/1335
+                        for i in [1, 2, 3, 4]:
+                            self.data.fill_values.append(("-" * i, fillval, col.name))
+                    else:
+                        col.null = match.group("nullval")
+                        if col.null is None:
+                            col.null = ""
+                        self.data.fill_values.append((col.null, fillval, col.name))
+
                 cols.append(col)
-                continue
-
-            col.description = (match.group("descriptiontext") or "").lstrip()
-            fillval = "nan" if issubclass(col.type, core.FloatType) else "0"
-
-            if match.group("nullval") == "-":
-                col.null = "---"
-                # CDS/MRT tables can use -, --, ---, or ---- to mark missing values
-                # see https://github.com/astropy/astropy/issues/1335
-                for i in [1, 2, 3, 4]:
-                    self.data.fill_values.append(("-" * i, fillval, col.name))
-            else:
-                col.null = match.group("nullval") or ""
-                self.data.fill_values.append((col.null, fillval, col.name))
-
-            cols.append(col)
+            else:  # could be a continuation of the previous col's description
+                if cols:
+                    cols[-1].description += line.strip()
+                else:
+                    raise ValueError(f'Line "{line}" not parsable as CDS header')
 
         self.names = [x.name for x in cols]
 
@@ -244,7 +196,9 @@ class CdsData(core.BaseData):
         # attribute.
         if self.header.readme and self.table_name:
             return lines
-        i_sections = [i for i, x in enumerate(lines) if _is_section_delimiter(x)]
+        i_sections = [
+            i for i, x in enumerate(lines) if x.startswith(("------", "======="))
+        ]
         if not i_sections:
             raise core.InconsistentTableError(
                 f"No {self._subfmt} section delimiter found"
@@ -255,7 +209,7 @@ class CdsData(core.BaseData):
 class Cds(core.BaseReader):
     """CDS format table.
 
-    See: https://vizier.unistra.fr/doc/catstd.htx
+    See: http://vizier.u-strasbg.fr/doc/catstd.htx
 
     Example::
 
@@ -314,8 +268,8 @@ class Cds(core.BaseReader):
     to directly load tables from the Internet.  For example, Vizier tables from the
     CDS::
 
-      >>> table = ascii.read("ftp://cdsarc.unistra.fr/pub/cats/VII/253/snrs.dat",
-      ...             readme="ftp://cdsarc.unistra.fr/pub/cats/VII/253/ReadMe")
+      >>> table = ascii.read("ftp://cdsarc.u-strasbg.fr/pub/cats/VII/253/snrs.dat",
+      ...             readme="ftp://cdsarc.u-strasbg.fr/pub/cats/VII/253/ReadMe")
 
     If the header (ReadMe) and data are stored in a single file and there
     is content between the header and the data (for instance Notes), then the
@@ -356,10 +310,6 @@ class Cds(core.BaseReader):
     * The Units and Explanations are available in the column ``unit`` and
       ``description`` attributes, respectively.
     * The other metadata defined by this format is not available in the output table.
-
-    In rare cases, the data at CDS is split into multiple files to keep the file size
-    below 10 MB. In that case, the datafile name is given as e.g. "tyc2.dat", which will
-    read and merge all files named "tyc2.dat.00", "tyc2.dat.01", etc.
     """
 
     _format_name = "cds"
@@ -378,7 +328,7 @@ class Cds(core.BaseReader):
         """Not available for the CDS class (raises NotImplementedError)."""
         raise NotImplementedError
 
-    def read_table(self, table):
+    def read(self, table):
         # If the read kwarg `data_start` is 'guess' then the table may have extraneous
         # lines between the end of the header and the beginning of data.
         if self.data.start_line == "guess":
@@ -387,7 +337,7 @@ class Cds(core.BaseReader):
             with suppress(TypeError):
                 # For strings only
                 if os.linesep not in table + "":
-                    self.data.table_name = Path(table).name
+                    self.data.table_name = os.path.basename(table)
 
             self.data.header = self.header
             self.header.data = self.data
@@ -401,27 +351,7 @@ class Cds(core.BaseReader):
             for data_start in range(len(lines)):
                 self.data.start_line = data_start
                 with suppress(Exception):
-                    return super().read(lines)
+                    table = super().read(lines)
+                    return table
         else:
             return super().read(table)
-
-    def read(self, table):
-        try:
-            return self.read_table(table)
-        except FileNotFoundError as e:
-            # deal with table where the ReadMe is present, but the data is split over several data files
-            if self.header.readme is not None:
-                path = Path(table)
-                if f_list := sorted(path.parent.glob(path.name + "*")):
-                    pattern = re.compile(r"\.(\d{2,3})(\.gz)?$")
-                    numbers = [int(pattern.search(f.name).group(1)) for f in f_list]
-                    if numbers != list(range(len(numbers))):
-                        raise core.InconsistentTableError(
-                            f"Files for {table} appear to be split into multiple parts, "
-                            "but the numbering is not consecutive for filenames: "
-                            f"{[f.name for f in f_list]}"
-                        ) from e
-                    all_data = [self.read_table(f) for f in f_list]
-                    return vstack(all_data, join_type="exact")
-
-            raise e

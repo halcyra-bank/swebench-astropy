@@ -3,9 +3,7 @@
 import copy
 import datetime
 import functools
-import gc
 import os
-import warnings
 from copy import deepcopy
 from decimal import Decimal, localcontext
 from io import StringIO
@@ -14,7 +12,7 @@ import erfa
 import numpy as np
 import pytest
 from erfa import ErfaWarning
-from numpy.testing import assert_allclose, assert_array_equal
+from numpy.testing import assert_allclose
 
 from astropy import units as u
 from astropy.coordinates import EarthLocation
@@ -22,17 +20,14 @@ from astropy.table import Column, Table
 from astropy.time import (
     STANDARD_TIME_SCALES,
     TIME_FORMATS,
-    AstropyDatetimeLeapSecondWarning,
     ScaleValueError,
     Time,
     TimeDelta,
-    TimeISO,
     TimeString,
     TimezoneInfo,
     conf,
 )
-from astropy.utils import iers
-from astropy.utils.compat import NUMPY_LT_2_5
+from astropy.utils import iers, isiterable
 from astropy.utils.compat.optional_deps import HAS_H5PY, HAS_PYTZ
 from astropy.utils.exceptions import AstropyDeprecationWarning
 
@@ -487,7 +482,6 @@ class TestBasic:
         """Create a time object using each defined format"""
         Time(2000.5, format="decimalyear")
         Time(100.0, format="cxcsec")
-        Time(100.0, format="galexsec")
         Time(100.0, format="unix")
         Time(100.0, format="gps")
         Time(1950.0, format="byear", scale="tai")
@@ -546,8 +540,6 @@ class TestBasic:
             t.unix
         with pytest.raises(ScaleValueError):
             t.cxcsec
-        with pytest.raises(ScaleValueError):
-            t.galexsec
         with pytest.raises(ScaleValueError):
             t.plot_date
 
@@ -858,7 +850,7 @@ class TestSubFormat:
         """Non-existent input subformat"""
         with pytest.raises(ValueError):
             Time(
-                "2000-01-01 01:01", format="iso", scale="tai", in_subfmt="doesn't exist"
+                "2000-01-01 01:01", format="iso", scale="tai", in_subfmt="doesnt exist"
             )
 
     def test_output_subformat(self):
@@ -948,137 +940,6 @@ class TestSubFormat:
         assert np.all(
             t.yday == np.array(["2000:336:00:00:00.000", "2001:335:01:01:01.123"])
         )
-
-    @pytest.mark.parametrize("fmt", ["iso", "isot", "yday", "fits"])
-    @pytest.mark.parametrize("precision", [0, 3, 9])
-    def test_string_value_matches_per_element(self, monkeypatch, fmt, precision):
-        """The vectorized string output matches the per-element formatting.
-
-        Includes a masked value and a couple of leap-day boundaries, and runs
-        each format at a few precisions.
-        """
-        times = [
-            "2001-01-01T00:00:00.000000001",
-            "2002-06-15T12:30:45.500000000",
-            "2004-02-29T23:59:59.999999999",
-            "2004-03-01T00:00:00.000001",
-            "2000-02-29T06:00:00.000000000",
-            "2000-03-01T00:00:00.000000000",
-            "2003-12-31T18:18:18.181818181",
-            "2001-07-04T01:02:03.040506070",
-        ]
-
-        def make():
-            t = Time(times, format="isot", scale="utc").reshape(2, 4)
-            t[0, 1] = np.ma.masked
-            t.precision = precision
-            return t
-
-        got = getattr(make(), fmt)
-        # Disable the vectorized path and compare against the original loop.
-        monkeypatch.setattr(TimeString, "_value_fast", lambda self, str_fmt: None)
-        ref = getattr(make(), fmt)
-        assert_array_equal(got.unmasked, ref.unmasked)
-        assert_array_equal(got.mask, ref.mask)
-
-    @pytest.mark.parametrize(
-        "fmt, out_subfmt",
-        [
-            ("iso", "date_hm"),
-            ("iso", "date"),
-            ("isot", "date_hm"),
-            ("yday", "date"),
-            ("fits", "date"),
-        ],
-    )
-    def test_string_value_non_default_out_subfmt(self, monkeypatch, fmt, out_subfmt):
-        """The vectorized output matches the per-element path for sub-formats
-        other than the default, including ones that drop the seconds field."""
-        times = [
-            "2001-01-01T01:02:03.400000000",
-            "2004-02-29T23:59:59.900000000",
-            "2003-12-31T18:18:18.100000000",
-            "2002-06-15T00:00:00.000000000",
-        ]
-
-        def make():
-            t = Time(times, format="isot", scale="utc").reshape(2, 2)
-            t[0, 1] = np.ma.masked
-            t.out_subfmt = out_subfmt
-            return t
-
-        got = getattr(make(), fmt)
-        monkeypatch.setattr(TimeString, "_value_fast", lambda self, str_fmt: None)
-        ref = getattr(make(), fmt)
-        assert_array_equal(got.unmasked, ref.unmasked)
-        assert_array_equal(got.mask, ref.mask)
-
-    def test_string_value_fallback_on_mixed_year_width(self):
-        """Years of differing width fall back and still format correctly."""
-        t = Time(
-            ["0500-03-01T00:00:00", "2003-01-01T00:00:00"], format="isot", scale="tt"
-        )
-        assert t._time._value_fast("{year:d}-{mon:02d}") is None
-        assert np.all(t.isot == ["500-03-01T00:00:00.000", "2003-01-01T00:00:00.000"])
-
-    def test_string_value_trailing_literal(self):
-        """A template ending in literal text after the last field exercises the
-        trailing-literal branch of the vectorized builder."""
-        t = Time(
-            ["2001-01-02T00:00:00", "2004-02-29T00:00:00"], format="isot", scale="tt"
-        )
-        out = t._time._value_fast("{year:d}-{mon:02d}-{day:02d}Z")
-        assert_array_equal(out, ["2001-01-02Z", "2004-02-29Z"])
-
-    def test_string_value_unknown_field_falls_back(self):
-        """An unrecognized field name makes the fast path bail out."""
-        t = Time(["2001-01-01T00:00:00"], format="isot", scale="tt")
-        assert t._time._value_fast("{bogus:02d}") is None
-
-    def test_string_write_decimal_signed(self):
-        """The signed branch writes an explicit ``+``/``-`` in the first column."""
-        from astropy.time.formats import _write_decimal
-
-        buf = np.zeros((2, 6), dtype=np.uint32)
-        _write_decimal(buf, np.array([2003, -42]), 6, signed=True)
-        assert_array_equal(buf.view("U6").reshape(2), ["+02003", "-00042"])
-
-    def test_string_field_width(self):
-        """Integer specs that can/can't be built as a fixed-width column."""
-        vals = np.array([2003, 2004])
-        # Specs used by the built-in templates take the fast path when the
-        # values fit in the field.
-        assert TimeString._field_width("d", vals) == (4, False)
-        assert TimeString._field_width("02d", np.array([1, 12])) == (2, False)
-        assert TimeString._field_width("+06d", vals) == (6, True)
-        assert TimeString._field_width("d", np.array([], dtype=int)) == (1, False)
-        # Anything we would format wrongly by zero-padding is left to the loop:
-        # space padding, a bare width that varies, negatives, or a sign with no
-        # width, as well as non-integer specs.
-        assert TimeString._field_width("6d", vals) == (None, None)
-        assert TimeString._field_width("d", np.array([99, 2003])) == (None, None)
-        assert TimeString._field_width("d", np.array([-5, 5])) == (None, None)
-        assert TimeString._field_width("+d", vals) == (None, None)
-        assert TimeString._field_width(".3f", vals) == (None, None)
-        # A value too wide for its zero-padded field would be truncated, so it
-        # falls back too rather than silently dropping digits.
-        assert TimeString._field_width("02d", np.array([1, 100])) == (None, None)
-        assert TimeString._field_width("04d", np.array([12345])) == (None, None)
-        assert TimeString._field_width("+06d", np.array([100002])) == (None, None)
-
-    def test_string_fits_very_large_years(self, monkeypatch):
-        """A year too wide for the FITS ``+06d`` field falls back and stays correct."""
-        times = ["J500", "J100000"]
-        t = Time(times)
-        t.format = "fits"
-        fmt = t._time.subfmts[2][2] + ".{fracsec:0" + str(t.precision) + "d}"
-        # The six-digit year overflows the signed ``+06d`` field, so the fast
-        # path bails out and we format these element by element.
-        assert t._time._value_fast(fmt) is None
-        got = t.fits
-        monkeypatch.setattr(TimeString, "_value_fast", lambda self, str_fmt: None)
-        ref = Time(times).fits
-        assert_array_equal(got, ref)
 
     def test_scale_input(self):
         """Test for issues related to scale input"""
@@ -1176,14 +1037,6 @@ class TestSubFormat:
         assert allclose_sec(t.cxcsec, t_cxcsec)
         assert allclose_sec(t.tt.cxcsec, t_cxcsec)
 
-        # This is the beginning of ObsID 6375102748379054080
-        # which is listed in MAST as starting at 2004-01-21 16:34:08
-        # which differs about 10 s from the value below, which is taken from
-        # the header of the observations and gPhoton processing.
-        t3 = Time("2004-01-21 16:33:57")
-        assert allclose_sec(t3.galexsec, 758738037.0)
-        assert allclose_sec(t3.galexsec, t3.unix - 315964800)
-
         # Round trip through epoch time
         for scale in ("utc", "tt"):
             t = Time("2000:001", scale=scale)
@@ -1202,9 +1055,11 @@ class TestSubFormat:
     def test_plot_date(self):
         """Test the plot_date format.
 
-        The plot date epoch time changed in matplotlib 3.3. This test
-        tries to use the matplotlib date2num function, but if matplotlib
-        isn't available then the code (and test) use the pre-3.3 epoch.
+        Depending on the situation with matplotlib, this can give different
+        results because the plot date epoch time changed in matplotlib 3.3. This
+        test tries to use the matplotlib date2num function to make the test
+        independent of version, but if matplotlib isn't available then the code
+        (and test) use the pre-3.3 epoch.
         """
         try:
             from matplotlib.dates import date2num
@@ -1216,16 +1071,7 @@ class TestSubFormat:
             #   val = matplotlib.dates.date2num('2000-01-01')
             val = 730120.0
         else:
-            # Ignore warnings from numpy for older matplotlib
-            # https://github.com/astropy/astropy/issues/19586
-            if NUMPY_LT_2_5:
-                val = date2num(datetime.datetime(2000, 1, 1))
-            else:
-                with warnings.catch_warnings(
-                    action="ignore", category=DeprecationWarning
-                ):
-                    val = date2num(datetime.datetime(2000, 1, 1))
-
+            val = date2num(datetime.datetime(2000, 1, 1))
         t = Time("2000-01-01 00:00:00", scale="utc")
         assert np.allclose(t.plot_date, val, atol=1e-5, rtol=0)
 
@@ -1359,16 +1205,6 @@ class TestNumericalSubFormat:
         t_mjd_subfmt = t.to_value("mjd", subfmt=out_subfmt)
         assert np.all(t_mjd_subfmt == expected)
 
-    def test_subformat_output_not_always_preserved(self):
-        t = Time("2000-01-02", format="fits", out_subfmt="longdate")
-        assert t.value == "+02000-01-02"
-        t.format = "iso"
-        assert t.out_subfmt == "*"
-        assert t.value == "2000-01-02 00:00:00.000"
-        t.format = "fits"
-        assert t.out_subfmt == "*"
-        assert t.value == "2000-01-02T00:00:00.000"
-
     @pytest.mark.parametrize(
         "fmt,string,val1,val2",
         [
@@ -1395,7 +1231,7 @@ class TestNumericalSubFormat:
     def test_basic_subformat_cache_does_not_crash(self):
         t = Time("2001", format="jyear", scale="tai")
         t.to_value("mjd", subfmt="str")
-        assert ("mjd", "str", "astropy") in t.cache["format"]
+        assert ("mjd", "str") in t.cache["format"]
         t.to_value("mjd", "str")
 
     @pytest.mark.parametrize("fmt", ["jd", "mjd", "cxcsec", "unix", "gps", "jyear"])
@@ -1410,9 +1246,9 @@ class TestNumericalSubFormat:
         with localcontext() as ctx:
             ctx.prec = 40
             t2_s_40 = t.to_value(fmt, "str")
-        assert t_s_2 == t2_s_40, (
-            "String representation should not depend on Decimal context"
-        )
+        assert (
+            t_s_2 == t2_s_40
+        ), "String representation should not depend on Decimal context"
 
     def test_decimal_context_caching(self):
         t = Time(val=58000, val2=1e-14, format="mjd", scale="tai")
@@ -1638,10 +1474,7 @@ def test_now():
     Tests creating a Time object with the `now` class method.
     """
 
-    # `Time.datetime` is not timezone aware, meaning `.replace` is necessary for
-    # `now` also not be timezone aware.
-    now = datetime.datetime.now(tz=datetime.UTC).replace(tzinfo=None)
-
+    now = datetime.datetime.utcnow()
     t = Time.now()
 
     assert t.format == "datetime"
@@ -1649,7 +1482,7 @@ def test_now():
 
     dt = t.datetime - now  # a datetime.timedelta object
 
-    # this gives a .1 second margin between the `now` call and the `Time`
+    # this gives a .1 second margin between the `utcnow` call and the `Time`
     # initializer, which is really way more generous than necessary - typical
     # times are more like microseconds.  But it seems safer in case some
     # platforms have slow clock calls or something.
@@ -1668,11 +1501,6 @@ def test_decimalyear():
     jd1 = Time("2001:001").jd
     d_jd = jd1 - jd0
     assert np.all(t.jd == [jd0 + 0.5 * d_jd, jd0 + 0.75 * d_jd])
-
-
-def test_decimalyear_no_quantity():
-    with pytest.raises(ValueError, match="cannot use Quantities"):
-        Time(2005.5 * u.yr, format="decimalyear")
 
 
 def test_fits_year0():
@@ -1894,20 +1722,20 @@ def test_remove_astropy_time():
 def test_isiterable():
     """
     Ensure that scalar `Time` instances are not reported as iterable by the
-    `np.iterable()` utility.
+    `isiterable` utility.
 
     Regression test for https://github.com/astropy/astropy/issues/4048
     """
 
     t1 = Time.now()
-    assert not np.iterable(t1)
+    assert not isiterable(t1)
 
     t2 = Time(
         ["1999-01-01 00:00:00.123456789", "2010-01-01 00:00:00"],
         format="iso",
         scale="utc",
     )
-    assert np.iterable(t2)
+    assert isiterable(t2)
 
 
 def test_to_datetime():
@@ -1929,25 +1757,8 @@ def test_to_datetime():
         assert tz.tzname(dt) == tz_dt.tzname()
     assert np.all(time == forced_to_astropy_time)
 
-
-def test_to_datetime_leap_second_strict():
-    t = Time("2015-06-30 23:59:60.000")
-    dt_exp = datetime.datetime(2015, 7, 1, 0, 0, 0)
-
     with pytest.raises(ValueError, match=r"does not support leap seconds"):
-        t.to_datetime()
-
-    with pytest.warns(
-        AstropyDatetimeLeapSecondWarning, match=r"does not support leap seconds"
-    ):
-        dt = t.to_datetime(leap_second_strict="warn")
-        assert dt == dt_exp
-
-    dt = t.to_datetime(leap_second_strict="silent")
-    assert dt == dt_exp
-
-    with pytest.raises(ValueError, match=r"leap_second_strict must be 'raise'"):
-        t.to_datetime(leap_second_strict="invalid")
+        Time("2015-06-30 23:59:60.000").to_datetime()
 
 
 @pytest.mark.skipif(not HAS_PYTZ, reason="requires pytz")
@@ -1976,79 +1787,25 @@ def test_cache():
     t2 = Time("2010-09-03 00:00:00")
 
     # Time starts out without a cache
-    assert "cache" not in t.__dict__
+    assert "cache" not in t._time.__dict__
 
     # Access the iso format and confirm that the cached version is as expected
     t.iso
-    assert t.cache["format"]["iso", "*", "astropy"] == t2.iso
+    assert t.cache["format"]["iso"] == t2.iso
 
     # Access the TAI scale and confirm that the cached version is as expected
     t.tai
     assert t.cache["scale"]["tai"] == t2.tai
 
     # New Time object after scale transform does not have a cache yet
-    assert "cache" not in t.tt.__dict__
+    assert "cache" not in t.tt._time.__dict__
 
     # Clear the cache
     del t.cache
-    assert "cache" not in t.__dict__
+    assert "cache" not in t._time.__dict__
     # Check accessing the cache creates an empty dictionary
     assert not t.cache
-    assert "cache" in t.__dict__
-
-
-@pytest.mark.parametrize("masked", [True, False])
-def test_cache_coherence_with_views(masked):
-    # Create a time instance and a slice.
-    t = Time(["2001:020", "2001:040", "2001:060", "2001:080"], out_subfmt="date")
-    if masked:
-        # Masked arrays do not own their data directly so worth testing.
-        t[1] = np.ma.masked
-    t01 = t[:2]
-    # These should share memory.
-    assert np.may_share_memory(t._time.jd1, t01._time.jd1)
-    # And have the same value, even though those are not shared,
-    # as they are calculated separately.
-    assert_array_equal(t01.value, t.value[:2])
-    assert not np.may_share_memory(t01.value, t.value)
-    # Check that we now have cached values.
-    assert "format" in t.cache
-    assert "format" in t01.cache
-    # This should still be the case if one or the other is set
-    # (regression test for gh-15452).
-    t[0] = "1999:099"
-    # Because the setting deletes all related caches.
-    assert not t.cache
-    assert not t01.cache
-    assert_array_equal(t01.jd1[:2], t.jd1[:2])
-    assert_array_equal(t01.value, t.value[:2])
-    # And also the other way around.
-    t01[1] = "1999:100"
-    assert not t.cache
-    assert not t01.cache
-    assert_array_equal(t01.jd1[:2], t.jd1[:2])
-    assert_array_equal(t01.value, t.value[:2])
-    # This works because they keep track of each other.
-    assert t01._id_cache is t._id_cache
-    assert set(t._id_cache) == {id(t), id(t01)}
-    # Check that our cache implementation does not keep objects alive
-    # unintentionally (i.e., that garbage collection works).
-    del t01
-    gc.collect()
-    assert set(t._id_cache) == {id(t)}
-    # Also check that deleting t01 did not remove the cache of t too.
-    assert "format" in t.cache
-    # If a copy was made, the cache is not shared.
-    tf = t.flatten()
-    assert "format" in t.cache
-    assert not tf.cache
-    assert_array_equal(tf.value, t.value)
-    assert "format" in tf.cache
-    t[0] = "2000:001"
-    assert not t.cache
-    assert "format" in tf.cache
-    assert not np.all(tf.value == t.value)
-    assert tf._id_cache is not t._id_cache
+    assert "cache" in t._time.__dict__
 
 
 def test_epoch_date_jd_is_day_fraction():
@@ -2156,8 +1913,8 @@ def test_setitem_location():
         t[0, 0] = Time(-1, format="cxcsec")
     assert (
         "cannot set to Time with different location: "
-        f"expected location={loc[0]} and "
-        "got location=None" in str(err.value)
+        "expected location={} and "
+        "got location=None".format(loc[0]) in str(err.value)
     )
 
     # Succeeds because the right hand side correctly sets location
@@ -2169,8 +1926,8 @@ def test_setitem_location():
         t[0, 0] = Time(-2, format="cxcsec", location=loc[1])
     assert (
         "cannot set to Time with different location: "
-        f"expected location={loc[0]} and "
-        f"got location={loc[1]}" in str(err.value)
+        "expected location={} and "
+        "got location={}".format(loc[0], loc[1]) in str(err.value)
     )
 
     # Fails because the Time has None location and RHS has defined location
@@ -2180,7 +1937,7 @@ def test_setitem_location():
     assert (
         "cannot set to Time with different location: "
         "expected location=None and "
-        f"got location={loc[1]}" in str(err.value)
+        "got location={}".format(loc[1]) in str(err.value)
     )
 
     # Broadcasting works
@@ -2193,7 +1950,7 @@ def test_setitem_from_python_objects():
     t = Time([[1, 2], [3, 4]], format="cxcsec")
     assert t.cache == {}
     t.iso
-    assert ("iso", "*", "astropy") in t.cache["format"]
+    assert "iso" in t.cache["format"]
     assert np.all(
         t.iso
         == [
@@ -2309,33 +2066,6 @@ def test_strftime_array_2():
         t.format = format
         assert np.all(t.strftime("%Y-%m-%d %H:%M:%S") == tstrings)
         assert t.strftime("%Y-%m-%d %H:%M:%S").shape == tstrings.shape
-
-
-def test_string_values_transposed():
-    """
-    strftime and string values of a transposed Time must match the transpose
-    of the original's (#20489).
-    """
-
-    class TimeISOCustom(TimeISO):
-        # A custom format_string forces the per-element path in TimeString.value
-        name = "iso_custom_20489"
-
-        def format_string(self, str_fmt, **kwargs):
-            return str_fmt.format(**kwargs)
-
-    try:
-        # Row i is day i + 1 of January 2024, column j is hour j.
-        t = Time(60310 + np.arange(2)[:, None] + np.arange(3) / 24, format="mjd")
-        tt = t.T
-        assert not tt.jd1.flags.c_contiguous
-
-        fmt = "%Y-%m-%d %H:%M"
-        assert np.all(tt.strftime(fmt) == t.strftime(fmt).T)
-        custom = "iso_custom_20489"
-        assert np.all(tt.to_value(custom) == t.to_value(custom).T)
-    finally:
-        TIME_FORMATS.pop("iso_custom_20489", None)
 
 
 def test_strftime_leapsecond():
@@ -2557,7 +2287,24 @@ def test_datetime64_no_format():
 
 
 def test_hash_time():
-    loc = EarthLocation(1 * u.m, 2 * u.m, 3 * u.m)
+    loc1 = EarthLocation(1 * u.m, 2 * u.m, 3 * u.m)
+    for loc in None, loc1:
+        t = Time([1, 1, 2, 3], format="cxcsec", location=loc)
+        t[3] = np.ma.masked
+        h1 = hash(t[0])
+        h2 = hash(t[1])
+        h3 = hash(t[2])
+        assert h1 == h2
+        assert h1 != h3
+
+        with pytest.raises(TypeError) as exc:
+            hash(t)
+        assert exc.value.args[0] == "unhashable type: 'Time' (must be scalar)"
+
+        with pytest.raises(TypeError) as exc:
+            hash(t[3])
+        assert exc.value.args[0] == "unhashable type: 'Time' (value is masked)"
+
     t = Time(1, format="cxcsec", location=loc)
     t2 = Time(1, format="cxcsec")
 
@@ -2569,54 +2316,28 @@ def test_hash_time():
     assert hash(t) != hash(t2)
 
 
-@pytest.mark.parametrize("location", [None, EarthLocation(1 * u.m, 2 * u.m, 3 * u.m)])
-@pytest.mark.parametrize("masked_array_type", ["numpy", "astropy"])
-def test_hash_masked_time(location, masked_array_type):
-    t = Time([1, 1, 2, 3], format="cxcsec", location=location)
-    t[3] = np.ma.masked
-    with conf.set_temp("masked_array_type", masked_array_type):
-        # Unmasked scalars should always be fine.
-        h1 = hash(t[0])
-        h2 = hash(t[1])
-        assert h2 == h1
-        h3 = hash(t[2])
-        assert h3 != h1
-        # But arrays and masked elements cannot be hashed
-        with pytest.raises(
-            TypeError, match=r"unhashable type: 'Time' \(must be scalar\)"
-        ):
-            hash(t)
-
-        with pytest.raises(
-            TypeError, match=r"unhashable type: 'Time' \(value is masked\)"
-        ):
-            hash(t[3])
-
-
-@pytest.mark.parametrize("masked_array_type", ["numpy", "astropy"])
-def test_hash_time_delta_masked(masked_array_type):
+def test_hash_time_delta():
     t = TimeDelta([1, 1, 2, 3], format="sec")
     t[3] = np.ma.masked
-    with conf.set_temp("masked_array_type", masked_array_type):
-        # Unmasked scalars should always be fine.
-        h1 = hash(t[0])
-        h2 = hash(t[1])
-        h3 = hash(t[2])
-        assert h2 == h1
-        assert h3 != h1
-        # But arrays and masked elements cannot be hashed
-        with pytest.raises(TypeError, match=r"'TimeDelta' \(must be scalar\)"):
-            hash(t)
+    h1 = hash(t[0])
+    h2 = hash(t[1])
+    h3 = hash(t[2])
+    assert h1 == h2
+    assert h1 != h3
 
-        with pytest.raises(TypeError, match=r"'TimeDelta' \(value is masked\)"):
-            hash(t[3])
+    with pytest.raises(TypeError) as exc:
+        hash(t)
+    assert exc.value.args[0] == "unhashable type: 'TimeDelta' (must be scalar)"
+
+    with pytest.raises(TypeError) as exc:
+        hash(t[3])
+    assert exc.value.args[0] == "unhashable type: 'TimeDelta' (value is masked)"
 
 
 def test_get_time_fmt_exception_messages():
-    with pytest.raises(
-        ValueError, match=r"Input values did not match any of the formats"
-    ):
+    with pytest.raises(ValueError) as err:
         Time(10)
+    assert "No time format was given, and the input is" in str(err.value)
 
     with pytest.raises(ValueError) as err:
         Time("2000:001", format="not-a-format")
@@ -2704,12 +2425,12 @@ def test_ymdhms_init_from_dict_scalar(kwargs):
     tm = Time(time_dict, **kwargs)
 
     assert tm == Time("2016-12-31T23:59:60.123456789")
-    for attr, expected in time_dict.items():
+    for attr in time_dict:
         for value in (tm.value[attr], getattr(tm.value, attr)):
             if attr == "second":
-                assert allclose_sec(value, expected)
+                assert allclose_sec(time_dict[attr], value)
             else:
-                assert value == expected
+                assert time_dict[attr] == value
 
     # Now test initializing from a YMDHMS format time using the object
     tm_rt = Time(tm)
@@ -2742,8 +2463,9 @@ def test_ymdhms_exceptions():
 def test_ymdhms_masked():
     tm = Time({"year": [2000, 2001]}, format="ymdhms")
     tm[0] = np.ma.masked
+    assert isinstance(tm.value[0], np.ma.core.mvoid)
     for name in ymdhms_names:
-        assert tm.value[0][name].mask
+        assert tm.value[0][name] is np.ma.masked
 
 
 # Converted from doctest in astropy/test/formats.py for debugging
@@ -2876,7 +2598,7 @@ def test_to_value_with_subfmt_for_every_format(fmt_name, fmt_class):
     to_value(format, subfmt) works.  See #9812, #9361.
     """
     t = Time("2000-01-01")
-    subfmts = [subfmt[0] for subfmt in fmt_class.subfmts] + [None, "*"]
+    subfmts = list(subfmt[0] for subfmt in fmt_class.subfmts) + [None, "*"]
     for subfmt in subfmts:
         t.to_value(fmt_name, subfmt)
 
@@ -3040,34 +2762,3 @@ def test_to_string():
 
     exp_repr = f"<Time object: scale='utc' format='iso' value={exp_str}>"
     assert out_repr == exp_repr
-
-
-def test_format_typeerror():
-    with pytest.raises(TypeError, match="format must be a string"):
-        Time("2020-01-01", format=1)
-
-
-def test_timedelta_empty_quantity():
-    # Regression test for gh-15601.
-    td = TimeDelta([] * u.s)
-    assert td.shape == (0,)
-
-    # This should work, even if it is perhaps not so useful.
-    t = Time.now() + [] * u.s
-    assert t.shape == (0,)
-
-    with pytest.raises(ValueError, match="only quantities with time units"):
-        TimeDelta([] * u.m)
-
-
-@pytest.mark.parametrize(
-    "kwargs", [{}, dict(location=None), dict(location=EarthLocation(0, 0, 0))]
-)
-def test_immutable_location(kwargs):
-    # see https://github.com/astropy/astropy/issues/16061
-    loc = EarthLocation(0, 0, 0)
-    t = Time("2024-02-19", **kwargs)
-
-    with pytest.warns(FutureWarning):
-        # in the future, this should be an AttributeError
-        t.location = loc

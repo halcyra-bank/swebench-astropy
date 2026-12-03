@@ -1,42 +1,37 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 import locale
 import os
-import pkgutil
 import platform
 import urllib.request
-import warnings
-from datetime import datetime, timedelta
 
 import erfa
 import numpy as np
 import pytest
 from numpy.testing import assert_array_equal
 
-import astropy
-from astropy.tests.helper import CI
+from astropy.tests.tests.test_imports import test_imports
 from astropy.time import Time, TimeDelta
 from astropy.utils.data import get_pkg_data_filename
-from astropy.utils.exceptions import AstropyDeprecationWarning
 from astropy.utils.iers import iers
 
-# Import every astropy module as a test that the ERFA leap second
+# Import every top-level astropy module as a test that the ERFA leap second
 # table is not updated for normal imports.
-with warnings.catch_warnings():
-    warnings.filterwarnings("ignore", category=AstropyDeprecationWarning)
-    for finder, name, _ in pkgutil.walk_packages(astropy.__path__, prefix="astropy."):
-        finder.find_spec(name)
+test_imports()
 
 # Now test that the erfa leap_seconds table has not been updated. This must be
 # done at the module level, which unfortunately will abort the entire test run
-# if it fails. Running within a normal pytest test will not work because other
-# tests change this attribute, e.g., via LeapSeconds.from_erfa().
+# if if fails. Running within a normal pytest test will not work because the
+# other tests will end up updating this attribute by virtue of doing Time UTC
+# transformations.
 assert erfa.leap_seconds._expires is None
 
-# Tests in this module assume that the erfa.leap_seconds table has been
-# updated from the best available table. Its expiration may or may not change,
-# depending on whether pyerfa still treats the built-in table as expired.
+# Tests in this module assume that the erfa.leap_seconds attribute has been
+# updated from the `erfa` package built-in table to the astropy built-in
+# leap-second table. That has the effect of ensuring that the
+# `erfa.leap_seconds.expires` property is sufficiently in the future.
 iers_table = iers.LeapSeconds.auto_open()
 erfa.leap_seconds.update(iers_table)
+assert erfa.leap_seconds._expires is not None
 
 SYSTEM_FILE = "/usr/share/zoneinfo/leap-seconds.list"
 
@@ -218,7 +213,6 @@ class TestRemoteURLs:
 
     # In these tests, the results may be cached.
     # This is fine - no need to download again.
-    @pytest.mark.skipif(CI, reason="Flaky on CI")
     def test_iers_url(self):
         ls = iers.LeapSeconds.auto_open([iers.IERS_LEAP_SECOND_URL])
         assert ls.expires > Time.now()
@@ -281,18 +275,16 @@ class TestDefaultAutoOpen:
         fake_file = make_fake_file("28 June 2345", tmp_path)
         # Try as system file for auto_open, setting auto_max_age such
         # that any ERFA or system files are guaranteed to be expired.
-        with (
-            iers.conf.set_temp("auto_max_age", -100000),
-            iers.conf.set_temp("system_leap_second_file", fake_file),
+        with iers.conf.set_temp("auto_max_age", -100000), iers.conf.set_temp(
+            "system_leap_second_file", fake_file
         ):
             ls = iers.LeapSeconds.open()
         assert ls.expires == Time("2345-06-28", scale="tai")
         assert ls.meta["data_url"] == str(fake_file)
         # And as URL
         fake_url = "file:" + urllib.request.pathname2url(fake_file)
-        with (
-            iers.conf.set_temp("auto_max_age", -100000),
-            iers.conf.set_temp("iers_leap_second_auto_url", fake_url),
+        with iers.conf.set_temp("auto_max_age", -100000), iers.conf.set_temp(
+            "iers_leap_second_auto_url", fake_url
         ):
             ls2 = iers.LeapSeconds.open()
         assert ls2.expires == Time("2345-06-28", scale="tai")
@@ -368,14 +360,7 @@ class ERFALeapSecondsSafe:
     def setup_method(self):
         # Keep current leap-second table and expiration.
         self.erfa_ls = self._erfa_ls = erfa.leap_seconds.get()
-        self._expires = erfa.leap_seconds._expires
-        # Expected LeapSeconds.from_erfa().expires: leap seconds were
-        # discontinued, so an expired ERFA table is treated as valid for
-        # another 180 days.  Compare dates, since pyerfa may give a time too.
-        if erfa.leap_seconds.expired:
-            self.erfa_expires = datetime.now().date() + timedelta(180)
-        else:
-            self.erfa_expires = erfa.leap_seconds.expires.date()
+        self.erfa_expires = self._expires = erfa.leap_seconds._expires
 
     def teardown_method(self):
         # Restore leap-second table and expiration.
@@ -388,7 +373,7 @@ class TestFromERFA(ERFALeapSecondsSafe):
         ls = iers.LeapSeconds.from_erfa()
         assert ls.colnames == ["year", "month", "tai_utc"]
         assert isinstance(ls.expires, Time)
-        assert ls.expires.datetime.date() == self.erfa_expires
+        assert ls.expires == self.erfa_expires
         ls_array = np.array(ls["year", "month", "tai_utc"])
         assert np.all(ls_array == self.erfa_ls)
 
@@ -416,7 +401,7 @@ class TestFromERFA(ERFALeapSecondsSafe):
     def test_open(self):
         ls = iers.LeapSeconds.open("erfa")
         assert isinstance(ls.expires, Time)
-        assert ls.expires.datetime.date() == self.erfa_expires
+        assert ls.expires == self.erfa_expires
         ls_array = np.array(ls["year", "month", "tai_utc"])
         assert np.all(ls_array == self.erfa_ls)
 

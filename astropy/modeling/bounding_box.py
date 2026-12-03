@@ -1,5 +1,6 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
+
 """
 This module is to contain an improved bounding box.
 """
@@ -7,19 +8,18 @@ This module is to contain an improved bounding box.
 import abc
 import copy
 import warnings
-from collections.abc import Callable
-from typing import Any, NamedTuple, Self
+from collections import namedtuple
+from typing import Any, Callable, Dict, List, Tuple
 
 import numpy as np
 
-from astropy.units import Quantity, UnitBase
+from astropy.units import Quantity
+from astropy.utils import isiterable
 
-__all__ = ["CompoundBoundingBox", "ModelBoundingBox"]
+__all__ = ["ModelBoundingBox", "CompoundBoundingBox"]
 
 
-class _BaseInterval(NamedTuple):
-    lower: float
-    upper: float
+_BaseInterval = namedtuple("_BaseInterval", "lower upper")
 
 
 class _Interval(_BaseInterval):
@@ -76,7 +76,7 @@ class _Interval(_BaseInterval):
                 and all(isinstance(b, np.ndarray) for b in interval)
             )
 
-        if not np.iterable(interval) or not valid_shape:
+        if not isiterable(interval) or not valid_shape:
             raise ValueError(MESSAGE)
 
     @classmethod
@@ -194,7 +194,7 @@ class _BoundingDomain(abc.ABC):
         on the inputs and returns a complete output.
     """
 
-    def __init__(self, model, ignored: list[int] | None = None, order: str = "C"):
+    def __init__(self, model, ignored: List[int] = None, order: str = "C"):
         self._model = model
         self._ignored = self._validate_ignored(ignored)
         self._order = self._get_order(order)
@@ -208,10 +208,10 @@ class _BoundingDomain(abc.ABC):
         return self._order
 
     @property
-    def ignored(self) -> list[int]:
+    def ignored(self) -> List[int]:
         return self._ignored
 
-    def _get_order(self, order: str | None = None) -> str:
+    def _get_order(self, order: str = None) -> str:
         """
         Get if bounding_box is C/python ordered or Fortran/mathematically
         ordered.
@@ -241,10 +241,10 @@ class _BoundingDomain(abc.ABC):
         return get_name(self._model, index)
 
     @property
-    def ignored_inputs(self) -> list[str]:
+    def ignored_inputs(self) -> List[str]:
         return [self._get_name(index) for index in self._ignored]
 
-    def _validate_ignored(self, ignored: list) -> list[int]:
+    def _validate_ignored(self, ignored: list) -> List[int]:
         if ignored is None:
             return []
         else:
@@ -271,7 +271,7 @@ class _BoundingDomain(abc.ABC):
         raise NotImplementedError("This should be implemented by a child class.")
 
     @abc.abstractmethod
-    def prepare_inputs(self, input_shape, inputs) -> tuple[Any, Any, Any]:
+    def prepare_inputs(self, input_shape, inputs) -> Tuple[Any, Any, Any]:
         """
         Get prepare the inputs with respect to the bounding box.
 
@@ -426,7 +426,7 @@ class _BoundingDomain(abc.ABC):
         )
 
     @staticmethod
-    def _get_valid_outputs_unit(valid_outputs, with_units: bool) -> UnitBase | None:
+    def _get_valid_outputs_unit(valid_outputs, with_units: bool):
         """
         Get the unit for outputs if one is required.
 
@@ -441,7 +441,7 @@ class _BoundingDomain(abc.ABC):
         if with_units:
             return getattr(valid_outputs, "unit", None)
 
-    def _evaluate_model(  # ruff: ignore[PLR0917]
+    def _evaluate_model(
         self,
         evaluate: Callable,
         valid_inputs,
@@ -494,9 +494,11 @@ class _BoundingDomain(abc.ABC):
         ----------
         evaluate : Callable
             callable which takes in the valid inputs to evaluate model
-        inputs : list of numpy arrays
-            The inputs to reduce to those inside their respective bounding
-            box intervals
+        valid_inputs : list of numpy arrays
+            The inputs reduced to just those inputs which are all inside
+            their respective bounding box intervals
+        valid_index : numpy array
+            array of all indices inside the bounding box
         input_shape : tuple
             The shape that all inputs have be reshaped/broadcasted into
         fill_value : float
@@ -539,7 +541,7 @@ class _BoundingDomain(abc.ABC):
         List containing filled in output values and units
         """
         if valid_outputs_unit is not None:
-            return Quantity(outputs, valid_outputs_unit, copy=None, subok=True)
+            return Quantity(outputs, valid_outputs_unit, copy=False, subok=True)
 
         return outputs
 
@@ -552,9 +554,11 @@ class _BoundingDomain(abc.ABC):
         ----------
         evaluate : callable
             callable which takes in the valid inputs to evaluate model
-        inputs : list
-            The inputs to reduce to those inside their respective bounding
-            box intervals
+        valid_inputs : list
+            The inputs reduced to just those inputs which are all inside
+            their respective bounding box intervals
+        valid_index : array_like
+            array of all indices inside the bounding box
         fill_value : float
             The value which will be assigned to inputs which are outside
             the bounding box
@@ -596,9 +600,9 @@ class ModelBoundingBox(_BoundingDomain):
 
     def __init__(
         self,
-        intervals: dict[int, _Interval],
+        intervals: Dict[int, _Interval],
         model,
-        ignored: list[int] | None = None,
+        ignored: List[int] = None,
         order: str = "C",
     ):
         super().__init__(model, ignored, order)
@@ -620,12 +624,12 @@ class ModelBoundingBox(_BoundingDomain):
         )
 
     @property
-    def intervals(self) -> dict[int, _Interval]:
+    def intervals(self) -> Dict[int, _Interval]:
         """Return bounding_box labeled using input positions."""
         return self._intervals
 
     @property
-    def named_intervals(self) -> dict[str, _Interval]:
+    def named_intervals(self) -> Dict[str, _Interval]:
         """Return bounding_box labeled using input names."""
         return {self._get_name(index): bbox for index, bbox in self._intervals.items()}
 
@@ -667,16 +671,14 @@ class ModelBoundingBox(_BoundingDomain):
         else:
             return self._intervals[self._get_index(key)]
 
-    def bounding_box(
-        self, order: str | None = None
-    ) -> tuple[float, float] | tuple[tuple[float, float], ...]:
+    def bounding_box(self, order: str = None):
         """
         Return the old tuple of tuples representation of the bounding_box
             order='C' corresponds to the old bounding_box ordering
             order='F' corresponds to the gwcs bounding_box ordering.
         """
         if len(self._intervals) == 1:
-            return tuple(next(iter(self._intervals.values())))
+            return tuple(list(self._intervals.values())[0])
         else:
             order = self._get_order(order)
             inputs = self._model.inputs
@@ -727,7 +729,7 @@ class ModelBoundingBox(_BoundingDomain):
 
         return [_input for _input in model_input_index if _input not in self._ignored]
 
-    def _validate_sequence(self, bounding_box, order: str | None = None):
+    def _validate_sequence(self, bounding_box, order: str = None):
         """
         Validate passing tuple of tuples representation (or related) and setting them.
         """
@@ -748,7 +750,7 @@ class ModelBoundingBox(_BoundingDomain):
         else:
             return 0
 
-    def _validate_iterable(self, bounding_box, order: str | None = None):
+    def _validate_iterable(self, bounding_box, order: str = None):
         """Validate and set any iterable representation."""
         if len(bounding_box) != self._n_inputs:
             raise ValueError(
@@ -761,7 +763,7 @@ class ModelBoundingBox(_BoundingDomain):
         else:
             self._validate_sequence(bounding_box, order)
 
-    def _validate(self, bounding_box, order: str | None = None):
+    def _validate(self, bounding_box, order: str = None):
         """Validate and set any representation."""
         if self._n_inputs == 1 and not isinstance(bounding_box, dict):
             self[self._available_input_index[0]] = bounding_box
@@ -773,11 +775,11 @@ class ModelBoundingBox(_BoundingDomain):
         cls,
         model,
         bounding_box,
-        ignored: list | None = None,
+        ignored: list = None,
         order: str = "C",
         _preserve_ignore: bool = False,
         **kwargs,
-    ) -> Self:
+    ):
         """
         Construct a valid bounding box for a model.
 
@@ -787,14 +789,9 @@ class ModelBoundingBox(_BoundingDomain):
             The model for which this will be a bounding_box
         bounding_box : dict, tuple
             A possible representation of the bounding box
-        ignored : list, optional
-            A list of the inputs (by name or index) which will be ignored by
-            the bounding box.
         order : optional, str
             The order that a tuple representation will be assumed to be
                 Default: 'C'
-        **kwargs
-            Ignored.
         """
         if isinstance(bounding_box, ModelBoundingBox):
             order = bounding_box.order
@@ -807,7 +804,7 @@ class ModelBoundingBox(_BoundingDomain):
 
         return new
 
-    def fix_inputs(self, model, fixed_inputs: dict, _keep_ignored=False) -> Self:
+    def fix_inputs(self, model, fixed_inputs: dict, _keep_ignored=False):
         """
         Fix the bounding_box for a `fix_inputs` compound model.
 
@@ -817,7 +814,7 @@ class ModelBoundingBox(_BoundingDomain):
             The new model for which this will be a bounding_box
         fixed_inputs : dict
             Dictionary of inputs which have been fixed by this bounding box.
-        _keep_ignored : bool
+        keep_ignored : bool
             Keep the ignored inputs of the bounding box (internal argument only)
         """
         new = self.copy()
@@ -838,7 +835,7 @@ class ModelBoundingBox(_BoundingDomain):
     def dimension(self):
         return len(self)
 
-    def domain(self, resolution, order: str | None = None) -> list[np.ndarray]:
+    def domain(self, resolution, order: str = None):
         inputs = self._model.inputs
         order = self._get_order(order)
         if order == "C":
@@ -908,7 +905,7 @@ class ModelBoundingBox(_BoundingDomain):
 
         return valid_index, all_out
 
-    def prepare_inputs(self, input_shape, inputs) -> tuple[Any, Any, Any]:
+    def prepare_inputs(self, input_shape, inputs) -> Tuple[Any, Any, Any]:
         """
         Get prepare the inputs with respect to the bounding box.
 
@@ -947,9 +944,7 @@ class ModelBoundingBox(_BoundingDomain):
         return tuple(valid_inputs), valid_index, all_out
 
 
-class _BaseSelectorArgument(NamedTuple):
-    index: int
-    ignore: bool
+_BaseSelectorArgument = namedtuple("_BaseSelectorArgument", "index ignore")
 
 
 class _SelectorArgument(_BaseSelectorArgument):
@@ -983,7 +978,7 @@ class _SelectorArgument(_BaseSelectorArgument):
         return self
 
     @classmethod
-    def validate(cls, model, argument, ignored: bool = True) -> Self:
+    def validate(cls, model, argument, ignored: bool = True):
         """
         Construct a valid selector argument for a CompoundBoundingBox.
 
@@ -1012,7 +1007,7 @@ class _SelectorArgument(_BaseSelectorArgument):
             All the processed model evaluation inputs.
         """
         _selector = inputs[self.index]
-        if np.iterable(_selector):
+        if isiterable(_selector):
             if len(_selector) == 1:
                 return _selector[0]
             else:
@@ -1116,9 +1111,7 @@ class _SelectorArguments(tuple):
 
     _kept_ignore = None
 
-    def __new__(
-        cls, input_: tuple[_SelectorArgument], kept_ignore: list | None = None
-    ) -> Self:
+    def __new__(cls, input_: Tuple[_SelectorArgument], kept_ignore: List = None):
         self = super().__new__(cls, input_)
 
         if kept_ignore is None:
@@ -1158,7 +1151,7 @@ class _SelectorArguments(tuple):
         return self._kept_ignore
 
     @classmethod
-    def validate(cls, model, arguments, kept_ignore: list | None = None) -> Self:
+    def validate(cls, model, arguments, kept_ignore: List = None):
         """
         Construct a valid Selector description for a CompoundBoundingBox.
 
@@ -1258,7 +1251,10 @@ class _SelectorArguments(tuple):
         for index, selector_arg in enumerate(self):
             if selector_arg.is_argument(model, argument):
                 return index
-        raise ValueError(f"{argument} does not correspond to any selector argument.")
+        else:
+            raise ValueError(
+                f"{argument} does not correspond to any selector argument."
+            )
 
     def reduce(self, model, argument):
         """
@@ -1339,13 +1335,13 @@ class CompoundBoundingBox(_BoundingDomain):
         bounding_boxes.
     """
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
-        bounding_boxes: dict[Any, ModelBoundingBox],
+        bounding_boxes: Dict[Any, ModelBoundingBox],
         model,
         selector_args: _SelectorArguments,
-        create_selector: Callable | None = None,
-        ignored: list[int] | None = None,
+        create_selector: Callable = None,
+        ignored: List[int] = None,
         order: str = "C",
     ):
         super().__init__(model, ignored, order)
@@ -1390,7 +1386,7 @@ class CompoundBoundingBox(_BoundingDomain):
         return "\n".join(parts)
 
     @property
-    def bounding_boxes(self) -> dict[Any, ModelBoundingBox]:
+    def bounding_boxes(self) -> Dict[Any, ModelBoundingBox]:
         return self._bounding_boxes
 
     @property
@@ -1417,7 +1413,7 @@ class CompoundBoundingBox(_BoundingDomain):
 
     @staticmethod
     def _get_selector_key(key):
-        if np.iterable(key):
+        if isiterable(key):
             return tuple(key)
         else:
             return (key,)
@@ -1447,17 +1443,17 @@ class CompoundBoundingBox(_BoundingDomain):
             return False
 
     @classmethod
-    def validate(  # ruff: ignore[PLR0917]
+    def validate(
         cls,
         model,
         bounding_box: dict,
         selector_args=None,
         create_selector=None,
-        ignored: list | None = None,
+        ignored: list = None,
         order: str = "C",
         _preserve_ignore: bool = False,
         **kwarg,
-    ) -> Self:
+    ):
         """
         Construct a valid compound bounding box for a model.
 
@@ -1471,14 +1467,9 @@ class CompoundBoundingBox(_BoundingDomain):
             Description of the selector arguments
         create_selector : optional, callable
             Method for generating new selectors
-        ignored : list, optional
-            A list of the inputs (by name or index) which will be ignored by
-            the bounding box.
         order : optional, str
             The order that a tuple representation will be assumed to be
                 Default: 'C'
-        **kwarg
-            Ignored.
         """
         if isinstance(bounding_box, CompoundBoundingBox):
             if selector_args is None:
@@ -1527,7 +1518,7 @@ class CompoundBoundingBox(_BoundingDomain):
 
         return self[_selector]
 
-    def prepare_inputs(self, input_shape, inputs) -> tuple[Any, Any, Any]:
+    def prepare_inputs(self, input_shape, inputs) -> Tuple[Any, Any, Any]:
         """
         Get prepare the inputs with respect to the bounding box.
 
@@ -1551,7 +1542,7 @@ class CompoundBoundingBox(_BoundingDomain):
         bounding_box = self._select_bounding_box(inputs)
         return bounding_box.prepare_inputs(input_shape, inputs)
 
-    def _matching_bounding_boxes(self, argument, value) -> dict[Any, ModelBoundingBox]:
+    def _matching_bounding_boxes(self, argument, value) -> Dict[Any, ModelBoundingBox]:
         selector_index = self.selector_args.selector_index(self._model, argument)
         matching = {}
         for selector_key, bbox in self._bounding_boxes.items():
@@ -1601,7 +1592,7 @@ class CompoundBoundingBox(_BoundingDomain):
             self.selector_args.add_ignore(self._model, argument),
         )
 
-    def fix_inputs(self, model, fixed_inputs: dict) -> Self:
+    def fix_inputs(self, model, fixed_inputs: dict):
         """
         Fix the bounding_box for a `fix_inputs` compound model.
 

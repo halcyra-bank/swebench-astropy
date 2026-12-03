@@ -34,47 +34,31 @@ return a Quantity directly using ``quantity_result, None, None``.
 
 """
 
-# ruff: file-ignore[PLR0917]
 import functools
 import operator
 
 import numpy as np
-import numpy._core as np_core
 from numpy.lib import recfunctions as rfn
 
-from astropy.units.core import dimensionless_unscaled
-from astropy.units.errors import UnitConversionError, UnitsError, UnitTypeError
-from astropy.utils.compat import (
-    NUMPY_LT_2_1,
-    NUMPY_LT_2_2,
-    NUMPY_LT_2_4,
-    NUMPY_LT_2_4_1,
-    NUMPY_LT_2_6,
+from astropy.units.core import (
+    UnitConversionError,
+    UnitsError,
+    UnitTypeError,
+    dimensionless_unscaled,
 )
+from astropy.utils import isiterable
+from astropy.utils.compat import NUMPY_LT_1_23
 
+# In 1.17, overrides are enabled by default, but it is still possible to
+# turn them off using an environment variable.  We use getattr since it
+# is planned to remove that possibility in later numpy versions.
+ARRAY_FUNCTION_ENABLED = getattr(np.core.overrides, "ENABLE_ARRAY_FUNCTION", True)
 SUBCLASS_SAFE_FUNCTIONS = set()
 """Functions with implementations supporting subclasses like Quantity."""
 FUNCTION_HELPERS = {}
 """Functions with implementations usable with proper unit conversion."""
 DISPATCHED_FUNCTIONS = {}
 """Functions for which we provide our own implementation."""
-
-if NUMPY_LT_2_2:
-    # in numpy 2.2 these are auto detected by numpy itself
-    # xref https://github.com/numpy/numpy/issues/27451
-    SUPPORTED_NEP35_FUNCTIONS = {
-        np.arange,
-        np.empty, np.ones, np.zeros, np.full,
-        np.array, np.asarray, np.asanyarray, np.ascontiguousarray, np.asfortranarray,
-        np.frombuffer, np.fromfile, np.fromfunction, np.fromiter, np.fromstring,
-        np.require, np.identity, np.eye, np.tri, np.genfromtxt, np.loadtxt,
-    }  # fmt: skip
-    """Functions that support a 'like' keyword argument and dispatch on it (NEP 35)"""
-else:
-    # When our minimum becomes numpy>=2.2, this can be removed, here and in the tests
-    SUPPORTED_NEP35_FUNCTIONS = set()
-
-"""Functions that support a 'like' keyword argument and dispatch on it (NEP 35)"""
 UNSUPPORTED_FUNCTIONS = set()
 """Functions that cannot sensibly be used with quantities."""
 SUBCLASS_SAFE_FUNCTIONS |= {
@@ -92,45 +76,23 @@ SUBCLASS_SAFE_FUNCTIONS |= {
     np.split, np.array_split, np.hsplit, np.vsplit, np.dsplit,
     np.stack, np.column_stack, np.hstack, np.vstack, np.dstack,
     np.max, np.min, np.amax, np.amin, np.ptp, np.sum, np.cumsum,
-    np.prod, np.cumprod,
+    np.prod, np.product, np.cumprod, np.cumproduct,
     np.round, np.around,
+    np.round_,  # Alias for np.round in NUMPY_LT_1_25, but deprecated since.
     np.fix, np.angle, np.i0, np.clip,
     np.isposinf, np.isneginf, np.isreal, np.iscomplex,
-    np.mean, np.std, np.var, np.trace,
+    np.average, np.mean, np.std, np.var, np.median, np.trace,
     np.nanmax, np.nanmin, np.nanargmin, np.nanargmax, np.nanmean,
-    np.nansum, np.nancumsum, np.nanprod, np.nancumprod,
-    np.einsum_path, np.linspace,
-    np.sort, np.partition, np.meshgrid,
+    np.nanmedian, np.nansum, np.nancumsum, np.nanstd, np.nanvar,
+    np.nanprod, np.nancumprod,
+    np.einsum_path, np.trapz, np.linspace,
+    np.sort, np.msort, np.partition, np.meshgrid,
     np.common_type, np.result_type, np.can_cast, np.min_scalar_type,
     np.iscomplexobj, np.isrealobj,
     np.shares_memory, np.may_share_memory,
     np.apply_along_axis, np.take_along_axis, np.put_along_axis,
     np.linalg.cond, np.linalg.multi_dot,
 }  # fmt: skip
-
-SUBCLASS_SAFE_FUNCTIONS |= {np.median}
-
-# Array-API compatible versions (matrix axes always at end).
-SUBCLASS_SAFE_FUNCTIONS |= {
-    np.matrix_transpose, np.linalg.matrix_transpose,
-    np.linalg.diagonal, np.linalg.trace,
-    np.linalg.matrix_norm, np.linalg.vector_norm, np.linalg.vecdot,
-}  # fmt: skip
-
-# these work out of the box (and are tested), because they
-# delegate to other, already wrapped functions from the np namespace
-SUBCLASS_SAFE_FUNCTIONS |= {
-    np.linalg.cross, np.linalg.svdvals, np.linalg.tensordot, np.linalg.matmul,
-    np.unique_all, np.unique_counts, np.unique_inverse, np.unique_values,
-    np.astype,
-}  # fmt: skip
-
-# trapz was renamed to trapezoid
-SUBCLASS_SAFE_FUNCTIONS |= {np.trapezoid}
-if not NUMPY_LT_2_1:
-    SUBCLASS_SAFE_FUNCTIONS |= {np.unstack, np.cumulative_prod, np.cumulative_sum}
-if not NUMPY_LT_2_4_1:
-    SUBCLASS_SAFE_FUNCTIONS |= {np.average}
 
 # Implemented as methods on Quantity:
 # np.ediff1d is from setops, but we support it anyway; the others
@@ -141,7 +103,7 @@ UNSUPPORTED_FUNCTIONS |= {
     np.packbits, np.unpackbits, np.unravel_index,
     np.ravel_multi_index, np.ix_, np.cov, np.corrcoef,
     np.busday_count, np.busday_offset, np.datetime_as_string,
-    np.is_busday, np.all, np.any,
+    np.is_busday, np.all, np.any, np.sometrue, np.alltrue,
 }  # fmt: skip
 
 # Could be supported if we had a natural logarithm unit.
@@ -162,6 +124,12 @@ IGNORED_FUNCTIONS = {
     # functions taking record arrays (which are deprecated)
     rfn.rec_append_fields, rfn.rec_drop_fields, rfn.rec_join,
 }  # fmt: skip
+if NUMPY_LT_1_23:
+    IGNORED_FUNCTIONS |= {
+        # Deprecated, removed in numpy 1.23
+        np.asscalar,
+        np.alen,
+    }
 UNSUPPORTED_FUNCTIONS |= IGNORED_FUNCTIONS
 
 
@@ -183,7 +151,7 @@ class FunctionAssigner:
         if f is not None:
             if helps is None:
                 helps = getattr(module, f.__name__)
-            if not np.iterable(helps):
+            if not isiterable(helps):
                 helps = (helps,)
             for h in helps:
                 self.assignments[h] = f
@@ -199,16 +167,18 @@ function_helper = FunctionAssigner(FUNCTION_HELPERS)
 dispatched_function = FunctionAssigner(DISPATCHED_FUNCTIONS)
 
 
+# fmt: off
 @function_helper(
     helps={
-        np.copy, np.real_if_close, np.sort_complex, np.resize,
+        np.copy, np.asfarray, np.real_if_close, np.sort_complex, np.resize,
         np.fft.fft, np.fft.ifft, np.fft.rfft, np.fft.irfft,
         np.fft.fft2, np.fft.ifft2, np.fft.rfft2, np.fft.irfft2,
         np.fft.fftn, np.fft.ifftn, np.fft.rfftn, np.fft.irfftn,
         np.fft.hfft, np.fft.ihfft,
         np.linalg.eigvals, np.linalg.eigvalsh,
     }
-)  # fmt: skip
+)
+# fmt: on
 def invariant_a_helper(a, *args, **kwargs):
     return (a.view(np.ndarray),) + args, kwargs, a.unit, None
 
@@ -239,47 +209,6 @@ def like_helper(a, *args, **kwargs):
     return (a.view(np.ndarray),) + args, kwargs, unit, None
 
 
-def _quantity_out_as_array(out):
-    from astropy.units import Quantity
-
-    if isinstance(out, Quantity):
-        return out.view(np.ndarray)
-    else:
-        # TODO: for an ndarray output, one could in principle
-        # try converting the input to dimensionless.
-        raise NotImplementedError
-
-
-# nanvar is safe for Quantity and was previously in SUBCLASS_FUNCTIONS, but it
-# is not safe for Angle, since the resulting unit is inconsistent with being
-# an Angle. By using FUNCTION_HELPERS, the unit gets passed through
-# _result_as_quantity, which will correctly drop to Quantity.
-# A side effect would be that np.nanstd then also produces Quantity; this
-# is avoided by it being helped below.
-@function_helper
-def nanvar(a, axis=None, dtype=None, out=None, ddof=0, keepdims=np._NoValue, **kwargs):
-    a = _as_quantity(a)
-    out_array = None if out is None else _quantity_out_as_array(out)
-    return (
-        (a.view(np.ndarray), axis, dtype, out_array, ddof, keepdims),
-        kwargs,
-        a.unit**2,
-        out,
-    )
-
-
-@function_helper
-def nanstd(a, axis=None, dtype=None, out=None, ddof=0, keepdims=np._NoValue, **kwargs):
-    a = _as_quantity(a)
-    out_array = None if out is None else _quantity_out_as_array(out)
-    return (
-        (a.view(np.ndarray), axis, dtype, out_array, ddof, keepdims),
-        kwargs,
-        a.unit,
-        out,
-    )
-
-
 @function_helper
 def sinc(x):
     from astropy.units.si import radian
@@ -294,21 +223,15 @@ def sinc(x):
 
 
 @dispatched_function
-def unwrap(p, discont=None, axis=-1, *, period=2 * np.pi):
+def unwrap(p, discont=None, axis=-1):
     from astropy.units.si import radian
 
     if discont is None:
         discont = np.pi << radian
 
-    if period == 2 * np.pi:
-        period <<= radian
-
-    p, discont, period = _as_quantities(p, discont, period)
+    p, discont = _as_quantities(p, discont)
     result = np.unwrap.__wrapped__(
-        p.to_value(radian),
-        discont.to_value(radian),
-        axis=axis,
-        period=period.to_value(radian),
+        p.to_value(radian), discont.to_value(radian), axis=axis
     )
     result = radian.to(p.unit, result)
     return result, p.unit, None
@@ -325,7 +248,8 @@ def full_like(a, fill_value, *args, **kwargs):
     return (a.view(np.ndarray), a._to_own_unit(fill_value)) + args, kwargs, unit, None
 
 
-def putmask_impl(a, /, mask, values):
+@function_helper
+def putmask(a, mask, values):
     from astropy.units import Quantity
 
     if isinstance(a, Quantity):
@@ -334,19 +258,6 @@ def putmask_impl(a, /, mask, values):
         return (a, mask, values.to_value(dimensionless_unscaled)), {}, None, None
     else:
         raise NotImplementedError
-
-
-if not NUMPY_LT_2_4:
-
-    @function_helper
-    def putmask(a, /, mask, values):
-        return putmask_impl(a, mask=mask, values=values)
-
-else:
-
-    @function_helper
-    def putmask(a, mask, values):
-        return putmask_impl(a, mask=mask, values=values)
 
 
 @function_helper
@@ -393,7 +304,7 @@ def _as_quantity(a):
     from astropy.units import Quantity
 
     try:
-        return Quantity(a, copy=None, subok=True)
+        return Quantity(a, copy=False, subok=True)
     except Exception:
         # If we cannot convert to Quantity, we should just bail.
         raise NotImplementedError
@@ -405,7 +316,7 @@ def _as_quantities(*args):
 
     try:
         # Note: this should keep the dtype the same
-        return tuple(Quantity(a, copy=None, subok=True, dtype=None) for a in args)
+        return tuple(Quantity(a, copy=False, subok=True, dtype=None) for a in args)
     except Exception:
         # If we cannot convert to Quantity, we should just bail.
         raise NotImplementedError
@@ -449,276 +360,28 @@ def _quantities2arrays(*args, unit_from_first=False):
     return arrays, q.unit
 
 
-if NUMPY_LT_2_4_1:
-
-    @function_helper
-    def average(a, axis=None, weights=None, returned=False, *, keepdims=np._NoValue):
-        a_value, a_unit = (_a := _as_quantity(a)).value, _a.unit
-        w_value, w_unit = (
-            (None, dimensionless_unscaled)
-            if weights is None
-            else ((_w := _as_quantity(weights)).value, _w.unit)
-        )
-        return (
-            (a_value,),
-            {
-                "axis": axis,
-                "weights": w_value,
-                "returned": returned,
-                "keepdims": keepdims,
-            },
-            ((a_unit, w_unit) if returned else a_unit),
-            None,
-        )
-
-
 def _iterable_helper(*args, out=None, **kwargs):
     """Convert arguments to Quantity, and treat possible 'out'."""
+    from astropy.units import Quantity
+
     if out is not None:
-        kwargs["out"] = _quantity_out_as_array(out)  # raises if not Quantity.
+        if isinstance(out, Quantity):
+            kwargs["out"] = out.view(np.ndarray)
+        else:
+            # TODO: for an ndarray output, we could in principle
+            # try converting all Quantity to dimensionless.
+            raise NotImplementedError
 
     arrays, unit = _quantities2arrays(*args)
     return arrays, kwargs, unit, out
 
 
-if NUMPY_LT_2_4:
-
-    @function_helper
-    def concatenate(arrays, axis=0, out=None, **kwargs):
-        # TODO: make this smarter by creating an appropriately shaped
-        # empty output array and just filling it.
-        arrays, kwargs, unit, out = _iterable_helper(
-            *arrays, out=out, axis=axis, **kwargs
-        )
-        return (arrays,), kwargs, unit, out
-
-else:
-
-    @function_helper
-    def concatenate(arrays, /, axis=0, out=None, **kwargs):
-        # TODO: make this smarter by creating an appropriately shaped
-        # empty output array and just filling it.
-        arrays, kwargs, unit, out = _iterable_helper(
-            *arrays, out=out, axis=axis, **kwargs
-        )
-        return (arrays,), kwargs, unit, out
-
-
-def _block(arrays, max_depth, result_ndim, depth=0):
-    # Block by concatenation, copied from np._core.shape_base,
-    # but ensuring that we call regular concatenate.
-    if depth < max_depth:
-        arrs = [_block(arr, max_depth, result_ndim, depth + 1) for arr in arrays]
-        # The one difference with the numpy code.
-        return np.concatenate(arrs, axis=-(max_depth - depth))
-    else:
-        return np_core.shape_base._atleast_nd(arrays, result_ndim)
-
-
-UNIT_FROM_LIKE_ARG = object()
-
-
-def unwrap_arange_args(*, start_or_stop, stop_, step_):
-    # handle the perilous task of disentangling original arguments
-    # This isn't trivial because start_or_stop may actually bind to two
-    # different inputs, as the name suggests.
-    # We (ab)use structural pattern matching here to bind output variables
-    # (start, stop, step), so no additional logic is actually needed after
-    # a match is found.
-    match (start_or_stop, stop_, step_):
-        case (stop, None as start, step):
-            pass
-        case (start, stop, step):
-            pass
-
-    # purely defensive programming
-    assert stop is not None, "Please report this."
-    return start, stop, step
-
-
-def wrap_arange_args(*, start, stop, step, expected_out_unit):
-    # do the reverse operation than unwrap_arange_args
-    # this is needed because start_or_stop *must* be passed as positional
-
-    # purely defensive programming
-    assert stop is not None, "Please report this."
-
-    match start, stop:
-        case (None, _):
-            qty_args = (stop,)
-        case _:
-            qty_args = (start, stop)
-
-    step_val = step.to_value(expected_out_unit) if hasattr(step, "unit") else step
-
-    kwargs = {} if step == 1 else {"step": step_val}
-
-    # reverse positional arguments so `stop` always comes first
-    # this is done to ensure that the arrays are first converted to the
-    # expected unit, which we guarantee should be stop's
-    args_rev, out_unit = _quantities2arrays(*qty_args[::-1])
-    if expected_out_unit is not UNIT_FROM_LIKE_ARG:
-        assert out_unit == expected_out_unit
-    if hasattr(stop, "unit"):
-        assert out_unit == stop.unit
-
-    # reverse args again to restore initial order
-    args = args_rev[::-1]
-
-    if "step" in kwargs:
-        kwargs["step"] = step_val
-    return args, kwargs
-
-
 @function_helper
-def arange(
-    start_or_stop,
-    /,
-    stop=None,
-    step=1,
-    *,
-    dtype=None,
-    device=None,
-):
-    # Because this wrapper requires exceptional amounts of additional logic
-    # to unwrap/wrap its complicated signature, we'll sprinkle a few
-    # sanity checks in the form of `assert` statements, which should help making
-    # heads or tails of what's happening in the event of an unexpected exception.
-    #
-    # also note that we intentionally choose to match numpy.arange's signature
-    # at typecheck time, as opposed to its actual runtime signature, which is
-    # even richer (as of numpy 2.4). For instance, this means we don't support
-    # `start` being passed as keyword, or `dtype` being passed as positional.
-    # This is done to improve the overall stability and maintainability of this
-    # complicated wrapper function.
-    start, stop, step = unwrap_arange_args(
-        start_or_stop=start_or_stop, stop_=stop, step_=step
-    )
-    out_unit = getattr(stop, "unit", UNIT_FROM_LIKE_ARG)
-
-    if out_unit is UNIT_FROM_LIKE_ARG and (
-        hasattr(start, "unit") or hasattr(step, "unit")
-    ):
-        raise TypeError(
-            "stop without a unit cannot be combined with start or step with a unit."
-        )
-
-    args, kwargs = wrap_arange_args(
-        start=start, stop=stop, step=step, expected_out_unit=out_unit
-    )
-
-    kwargs["dtype"] = dtype
-    kwargs["device"] = device
-
-    return args, kwargs, out_unit, None
-
-
-@function_helper(helps={np.empty, np.ones, np.zeros})
-def creation_helper(shape, dtype=None, order="C", *, device=None):
-    return (shape, dtype, order), {"device": device}, UNIT_FROM_LIKE_ARG, None
-
-
-@function_helper
-def full(shape, fill_value, dtype=None, order="C", *, device=None):
-    out_unit = getattr(fill_value, "unit", UNIT_FROM_LIKE_ARG)
-    if out_unit is not UNIT_FROM_LIKE_ARG:
-        fill_value = _as_quantity(fill_value).value
-    return (shape, fill_value, dtype, order), {"device": device}, out_unit, None
-
-
-@function_helper
-def require(a, dtype=None, requirements=None):
-    out_unit = getattr(a, "unit", UNIT_FROM_LIKE_ARG)
-    if out_unit is not UNIT_FROM_LIKE_ARG:
-        a = _as_quantity(a).value
-    return (a, dtype, requirements), {}, out_unit, None
-
-
-if not NUMPY_LT_2_4:
-
-    @function_helper
-    def array(
-        object, dtype=None, *, copy=True, order="K", subok=False, ndmin=0, ndmax=0
-    ):
-        return array_impl(
-            object,
-            dtype=dtype,
-            copy=copy,
-            order=order,
-            subok=subok,
-            ndmin=ndmin,
-            ndmax=ndmax,
-        )
-
-else:
-
-    @function_helper
-    def array(object, dtype=None, *, copy=True, order="K", subok=False, ndmin=0):
-        return array_impl(
-            object, dtype=dtype, copy=copy, order=order, subok=subok, ndmin=ndmin
-        )
-
-
-def array_impl(object, *, dtype, copy, order, subok, ndmin, ndmax=0):
-    out_unit = getattr(object, "unit", UNIT_FROM_LIKE_ARG)
-    if out_unit is not UNIT_FROM_LIKE_ARG:
-        object = _as_quantity(object).value
-    kwargs = {"copy": copy, "order": order, "subok": subok, "ndmin": ndmin}
-    if not NUMPY_LT_2_4:
-        kwargs |= {"ndmax": ndmax}
-    return (object, dtype), kwargs, out_unit, None
-
-
-if NUMPY_LT_2_1:
-    asarray_impl_1_helps = {np.asanyarray}
-    asarray_impl_2_helps = {np.asarray}
-else:
-    asarray_impl_1_helps = set()
-    asarray_impl_2_helps = {np.asarray, np.asanyarray}
-
-
-@function_helper(helps=asarray_impl_1_helps)
-def asarray_impl_1(a, dtype=None, order=None):
-    out_unit = getattr(a, "unit", UNIT_FROM_LIKE_ARG)
-    if out_unit is not UNIT_FROM_LIKE_ARG:
-        a = _as_quantity(a).value
-    return (a, dtype, order), {}, out_unit, None
-
-
-@function_helper(helps=asarray_impl_2_helps)
-def asarray_impl_2(a, dtype=None, order=None, *, device=None, copy=None):
-    out_unit = getattr(a, "unit", UNIT_FROM_LIKE_ARG)
-    if out_unit is not UNIT_FROM_LIKE_ARG:
-        a = _as_quantity(a).value
-    return (a, dtype, order), {"device": device, "copy": copy}, out_unit, None
-
-
-@function_helper(helps={np.ascontiguousarray, np.asfortranarray})
-def aslayoutarray_helper(a, dtype=None):
-    out_unit = getattr(a, "unit", UNIT_FROM_LIKE_ARG)
-    if out_unit is not UNIT_FROM_LIKE_ARG:
-        a = _as_quantity(a).value
-    return (a, dtype), {}, out_unit, None
-
-
-@function_helper
-def fromfunction(function, shape, *, dtype=float, **kwargs):
-    zero_arg = np.zeros(len(shape), dtype)
-    try:
-        out_unit = function(*zero_arg).unit
-    except Exception:
-        out_unit = UNIT_FROM_LIKE_ARG
-    return (function, shape), {"dtype": dtype, **kwargs}, out_unit, None
-
-
-@function_helper(helps={
-        np.frombuffer, np.fromfile, np.fromiter, np.fromstring,
-        np.identity, np.eye, np.tri,
-        np.genfromtxt, np.loadtxt,
-    }
-)  # fmt: skip
-def generic_like_array_function_helper(*args, **kwargs):
-    return args, kwargs, UNIT_FROM_LIKE_ARG, None
+def concatenate(arrays, axis=0, out=None, **kwargs):
+    # TODO: make this smarter by creating an appropriately shaped
+    # empty output array and just filling it.
+    arrays, kwargs, unit, out = _iterable_helper(*arrays, out=out, axis=axis, **kwargs)
+    return (arrays,), kwargs, unit, out
 
 
 @dispatched_function
@@ -728,20 +391,30 @@ def block(arrays):
     # result array in which parts are set.  Each assumes array input and
     # cannot be used directly.  Since it would be very costly to inspect all
     # arrays and then turn them back into a nested list, we just copy here the
-    # first implementation, np.core.shape_base._block, which is the easiest to
-    # adjust while making sure that both units and class are properly kept.
-    (arrays, list_ndim, result_ndim, final_size) = np_core.shape_base._block_setup(
+    # second implementation, np.core.shape_base._block_slicing, since it is
+    # shortest and easiest.
+    (arrays, list_ndim, result_ndim, final_size) = np.core.shape_base._block_setup(
         arrays
     )
-    result = _block(arrays, list_ndim, result_ndim)
-    if list_ndim == 0:
-        result = result.copy()
-    return result, None, None
+    shape, slices, arrays = np.core.shape_base._block_info_recursion(
+        arrays, list_ndim, result_ndim
+    )
+    # Here, one line of difference!
+    arrays, unit = _quantities2arrays(*arrays)
+    # Back to _block_slicing
+    dtype = np.result_type(*[arr.dtype for arr in arrays])
+    F_order = all(arr.flags["F_CONTIGUOUS"] for arr in arrays)
+    C_order = all(arr.flags["C_CONTIGUOUS"] for arr in arrays)
+    order = "F" if F_order and not C_order else "C"
+    result = np.empty(shape=shape, dtype=dtype, order=order)
+    for the_slice, arr in zip(slices, arrays):
+        result[(Ellipsis,) + the_slice] = arr
+    return result, unit, None
 
 
 @function_helper
-def choose(a, choices, out=None, mode="raise"):
-    choices, kwargs, unit, out = _iterable_helper(*choices, out=out, mode=mode)
+def choose(a, choices, out=None, **kwargs):
+    choices, kwargs, unit, out = _iterable_helper(*choices, out=out, **kwargs)
     return (a, choices), kwargs, unit, out
 
 
@@ -757,7 +430,7 @@ def select(condlist, choicelist, default=0):
 def piecewise(x, condlist, funclist, *args, **kw):
     from astropy.units import Quantity
 
-    # Copied implementation from numpy.lib._function_base_impl.piecewise,
+    # Copied implementation from numpy.lib.function_base.piecewise,
     # taking care of units of function outputs.
     n2 = len(funclist)
     # undocumented: single condition is promoted to a list of one condition
@@ -842,7 +515,7 @@ def pad(array, pad_width, mode="constant", **kwargs):
 
 
 @function_helper
-def where(condition, /, *args):
+def where(condition, *args):
     from astropy.units import Quantity
 
     if isinstance(condition, Quantity) or len(args) != 2:
@@ -875,13 +548,6 @@ def percentile(a, q, *args, **kwargs):
     from astropy.units import percent
 
     return quantile(a, q, *args, _q_unit=percent, **kwargs)
-
-
-@function_helper
-def nanmedian(a, axis=None, out=None, overwrite_input=False, keepdims=np._NoValue):
-    return _iterable_helper(
-        a, axis=axis, out=out, overwrite_input=overwrite_input, keepdims=keepdims
-    )
 
 
 @function_helper
@@ -935,39 +601,33 @@ def dot_like(a, b, out=None):
 @function_helper(
     helps={
         np.cross,
-        np.kron,
+        np.inner,
+        np.vdot,
         np.tensordot,
+        np.kron,
+        np.correlate,
+        np.convolve,
     }
 )
-def cross_like_a_b(a, b, *args, **kwargs):
+def cross_like(a, b, *args, **kwargs):
     a, b = _as_quantities(a, b)
     unit = a.unit * b.unit
     return (a.view(np.ndarray), b.view(np.ndarray)) + args, kwargs, unit, None
 
 
-@function_helper(helps={np.inner, np.vdot})
-def cross_like_a_b_posonly(a, b, /):
-    a, b = _as_quantities(a, b)
-    unit = a.unit * b.unit
-    return (a.view(np.ndarray), b.view(np.ndarray)), {}, unit, None
-
-
-@function_helper(helps={np.correlate, np.convolve})
-def cross_like_a_v(a, v, *args, **kwargs):
-    a, v = _as_quantities(a, v)
-    unit = a.unit * v.unit
-    return (a.view(np.ndarray), v.view(np.ndarray)) + args, kwargs, unit, None
-
-
 @function_helper
-def einsum(*operands, out=None, **kwargs):
-    subscripts, *operands = operands
+def einsum(subscripts, *operands, out=None, **kwargs):
+    from astropy.units import Quantity
 
     if not isinstance(subscripts, str):
         raise ValueError('only "subscripts" string mode supported for einsum.')
 
     if out is not None:
-        kwargs["out"] = _quantity_out_as_array(out)
+        if not isinstance(out, Quantity):
+            raise NotImplementedError
+
+        else:
+            kwargs["out"] = out.view(np.ndarray)
 
     qs = _as_quantities(*operands)
     unit = functools.reduce(operator.mul, (q.unit for q in qs), dimensionless_unscaled)
@@ -976,7 +636,7 @@ def einsum(*operands, out=None, **kwargs):
 
 
 @function_helper
-def bincount(x, /, weights=None, minlength=0):
+def bincount(x, weights=None, minlength=0):
     from astropy.units import Quantity
 
     if isinstance(x, Quantity):
@@ -1010,20 +670,7 @@ def _check_range(range, unit):
 
 
 @function_helper
-def histogram_bin_edges(a, bins=10, range=None, weights=None):
-    # weights is currently unused
-    a = _as_quantity(a)
-    if not isinstance(bins, str):
-        bins = _check_bins(bins, a.unit)
-
-    if range is not None:
-        range = _check_range(range, a.unit)
-
-    return (a.value, bins, range, weights), {}, a.unit, None
-
-
-@function_helper
-def histogram(a, bins=10, range=None, density=None, weights=None):
+def histogram(a, bins=10, range=None, weights=None, density=None):
     if weights is not None:
         weights = _as_quantity(weights)
         unit = weights.unit
@@ -1049,8 +696,21 @@ def histogram(a, bins=10, range=None, density=None, weights=None):
     )
 
 
+@function_helper(helps=np.histogram_bin_edges)
+def histogram_bin_edges(a, bins=10, range=None, weights=None):
+    # weights is currently unused
+    a = _as_quantity(a)
+    if not isinstance(bins, str):
+        bins = _check_bins(bins, a.unit)
+
+    if range is not None:
+        range = _check_range(range, a.unit)
+
+    return (a.value, bins, range, weights), {}, a.unit, None
+
+
 @function_helper
-def histogram2d(x, y, bins=10, range=None, density=None, weights=None):
+def histogram2d(x, y, bins=10, range=None, weights=None, density=None):
     from astropy.units import Quantity
 
     if weights is not None:
@@ -1094,7 +754,7 @@ def histogram2d(x, y, bins=10, range=None, density=None, weights=None):
 
 
 @function_helper
-def histogramdd(sample, bins=10, range=None, density=None, weights=None):
+def histogramdd(sample, bins=10, range=None, weights=None, density=None):
     if weights is not None:
         weights = _as_quantity(weights)
         unit = weights.unit
@@ -1157,7 +817,7 @@ def diff(a, n=1, axis=-1, prepend=np._NoValue, append=np._NoValue):
 @function_helper
 def gradient(f, *varargs, **kwargs):
     f = _as_quantity(f)
-    axis = kwargs.get("axis")
+    axis = kwargs.get("axis", None)
     if axis is None:
         n_axis = f.ndim
     elif isinstance(axis, tuple):
@@ -1219,28 +879,14 @@ def interp(x, xp, fp, *args, **kwargs):
 
 @function_helper
 def unique(
-    ar,
-    return_index=False,
-    return_inverse=False,
-    return_counts=False,
-    axis=None,
-    *,
-    equal_nan=True,
-    **kwargs,
+    ar, return_index=False, return_inverse=False, return_counts=False, axis=None
 ):
-    # having **kwargs allows to support sorted (for not NUMPY_LT_2_3) without
-    # introducing it pre-maturely in older supported numpy versions
     unit = ar.unit
     n_index = sum(bool(i) for i in (return_index, return_inverse, return_counts))
     if n_index:
         unit = [unit] + n_index * [None]
 
-    return (
-        (ar.value, return_index, return_inverse, return_counts, axis),
-        kwargs | {"equal_nan": equal_nan},
-        unit,
-        None,
-    )
+    return (ar.value, return_index, return_inverse, return_counts, axis), {}, unit, None
 
 
 @function_helper
@@ -1257,58 +903,12 @@ def twosetop(ar1, ar2, *args, **kwargs):
     return (ar1, ar2) + args, kwargs, unit, None
 
 
-@function_helper
-def isin(element, test_elements, *args, **kwargs):
-    # This tests whether element is in test_elements, so we should change the unit of
-    # element to that of test_elements.
-    (ar1, ar2), unit = _quantities2arrays(element, test_elements)
+@function_helper(helps=(np.isin, np.in1d))
+def setcheckop(ar1, ar2, *args, **kwargs):
+    # This tests whether ar1 is in ar2, so we should change the unit of
+    # a1 to that of a2.
+    (ar2, ar1), unit = _quantities2arrays(ar2, ar1)
     return (ar1, ar2) + args, kwargs, None, None
-
-
-if NUMPY_LT_2_4:
-    # np.in1d was removed numpy 2.4
-    @function_helper
-    def in1d(ar1, ar2, *args, **kwargs):
-        # This tests whether ar1 is in ar2, so we should change the unit of
-        # ar1 to that of ar2.
-        (ar2, ar1), unit = _quantities2arrays(ar2, ar1)
-        return (ar1, ar2) + args, kwargs, None, None
-
-
-if not NUMPY_LT_2_6:
-    # np.minmax was added numpy 2.6
-    @function_helper
-    def minmax(
-        a,
-        axis=None,
-        out=None,
-        keepdims=np._NoValue,
-        initial=np._NoValue,
-        where=np._NoValue,
-    ):
-        a = _as_quantity(a)
-        match initial:
-            case tuple(imin, imax):
-                initial = (a._to_own_unit(imin), a._to_own_unit(imax))
-            case np._NoValue:
-                pass
-            case _:
-                initial = a._to_own_unit(initial)
-
-        match out:
-            case tuple(omin, omax):
-                out = (_quantity_out_as_array(omin), _quantity_out_as_array(omax))
-            case None:
-                pass
-            case _:
-                out = _quantity_out_as_array(out)
-
-        return (
-            (a.view(np.ndarray), axis),
-            {"keepdims": keepdims, "initial": initial, "where": where},
-            (a.unit, a.unit),
-            out,
-        )
 
 
 @dispatched_function
@@ -1361,12 +961,12 @@ def array_repr(arr, *args, **kwargs):
 
 
 @dispatched_function
-def array_str(a, *args, **kwargs):
+def array_str(arr, *args, **kwargs):
     # TODO: The addition of the unit doesn't worry about line length.
     # Could copy & adapt _array_repr_implementation from
     # numpy.core.arrayprint.py
-    no_unit = np.array_str(a.value, *args, **kwargs)
-    return no_unit + a._unitstr, None, None
+    no_unit = np.array_str(arr.value, *args, **kwargs)
+    return no_unit + arr._unitstr, None, None
 
 
 @function_helper
@@ -1378,19 +978,15 @@ def array2string(a, *args, **kwargs):
     # also work around this by passing on a formatter (as is done in Angle).
     # So, we do nothing if the formatter argument is present and has the
     # relevant formatter for our dtype.
-    if NUMPY_LT_2_4:
-        formatter = args[6] if len(args) >= 7 else kwargs.get("formatter")
-    else:
-        formatter = kwargs.get("formatter")
+    formatter = args[6] if len(args) >= 7 else kwargs.get("formatter", None)
 
     if formatter is None:
         a = a.value
     else:
         # See whether it covers our dtype.
-        from numpy._core.arrayprint import _get_format_function, _make_options_dict
+        from numpy.core.arrayprint import _get_format_function
 
         with np.printoptions(formatter=formatter) as options:
-            options = _make_options_dict(**options)
             try:
                 ff = _get_format_function(a.value, **options)
             except Exception:
@@ -1399,7 +995,7 @@ def array2string(a, *args, **kwargs):
                 pass
             else:
                 # If the selected format function is that of numpy, we know
-                # things will fail if we pass in the Quantity, so use .value.
+                # things will fail
                 if "numpy" in ff.__module__:
                     a = a.value
 
@@ -1429,18 +1025,11 @@ def _interpret_tol(tol, unit):
 
 
 @function_helper(module=np.linalg)
-def matrix_rank(A, tol=None, *args, **kwargs):
+def matrix_rank(M, tol=None, *args, **kwargs):
     if tol is not None:
-        tol = _interpret_tol(tol, A.unit)
+        tol = _interpret_tol(tol, M.unit)
 
-    if (atol := kwargs.get("atol")) is not None:
-        kwargs["atol"] = _interpret_tol(atol, A.unit)
-
-    if (rtol := kwargs.get("rtol")) is not None:
-        # Handle relative tolerance (should be dimensionless)
-        kwargs["rtol"] = _interpret_tol(rtol, dimensionless_unscaled)
-
-    return (A.view(np.ndarray), tol) + args, kwargs, None, None
+    return (M.view(np.ndarray), tol) + args, kwargs, None, None
 
 
 @function_helper(helps={np.linalg.inv, np.linalg.tensorinv})
@@ -1449,18 +1038,10 @@ def inv(a, *args, **kwargs):
 
 
 @function_helper(module=np.linalg)
-def pinv(a, rcond=None, hermitian=False, *, rtol=np._NoValue):
-    if rcond is not None:
-        rcond = _interpret_tol(rcond, a.unit)
-    if rtol is not np._NoValue and rtol is not None:
-        rtol = _interpret_tol(rtol, a.unit)
+def pinv(a, rcond=1e-15, *args, **kwargs):
+    rcond = _interpret_tol(rcond, a.unit)
 
-    return (
-        (a.view(np.ndarray),),
-        dict(rcond=rcond, hermitian=hermitian, rtol=rtol),
-        1 / a.unit,
-        None,
-    )
+    return (a.view(np.ndarray), rcond) + args, kwargs, 1 / a.unit, None
 
 
 @function_helper(module=np.linalg)
@@ -1481,7 +1062,7 @@ def solve(a, b, *args, **kwargs):
 
 
 @function_helper(module=np.linalg)
-def lstsq(a, b, rcond=None):
+def lstsq(a, b, rcond="warn"):
     a, b = _as_quantities(a, b)
 
     if rcond not in (None, "warn", -1):
@@ -1512,8 +1093,8 @@ def matrix_power(a, n):
 
 
 @function_helper(module=np.linalg)
-def cholesky(a, /, *, upper=False):
-    return (a.value,), {"upper": upper}, a.unit**0.5, None
+def cholesky(a):
+    return (a.value,), {}, a.unit**0.5, None
 
 
 @function_helper(module=np.linalg)
@@ -1537,14 +1118,6 @@ def eig(a, *args, **kwargs):
     return (a.value,) + args, kwargs, (a.unit, dimensionless_unscaled), None
 
 
-@function_helper(module=np.linalg)
-def outer(x1, x2, /):
-    # maybe this one can be marked as subclass-safe in the near future ?
-    # see https://github.com/numpy/numpy/pull/25101#discussion_r1419879122
-    x1, x2 = _as_quantities(x1, x2)
-    return (x1.view(np.ndarray), x2.view(np.ndarray)), {}, x1.unit * x2.unit, None
-
-
 # ======================= np.lib.recfunctions =======================
 
 
@@ -1557,11 +1130,7 @@ def structured_to_unstructured(arr, *args, **kwargs):
     """
     from astropy.units import StructuredUnit
 
-    if isinstance(arr.unit, StructuredUnit) and len(arr.unit) > 0:
-        target_unit = next(iter(arr.unit.values()))
-    else:
-        # Fallback if the unit isn't structured or is empty
-        target_unit = arr.unit
+    target_unit = arr.unit.values()[0]
 
     def replace_unit(x):
         if isinstance(x, StructuredUnit):
@@ -1569,8 +1138,7 @@ def structured_to_unstructured(arr, *args, **kwargs):
         else:
             return target_unit
 
-    to_unit = replace_unit(arr.unit)
-
+    to_unit = arr.unit._recursively_apply(replace_unit)
     return (arr.to_value(to_unit),) + args, kwargs, target_unit, None
 
 
@@ -1593,7 +1161,7 @@ def _build_structured_unit(dtype, unit):
 
 
 @function_helper(module=np.lib.recfunctions)
-def unstructured_to_structured(arr, dtype=None, *args, **kwargs):
+def unstructured_to_structured(arr, dtype, *args, **kwargs):
     from astropy.units import StructuredUnit
 
     target_unit = StructuredUnit(_build_structured_unit(dtype, arr.unit))
@@ -1676,15 +1244,3 @@ def merge_arrays(
         unit,
         None,
     )
-
-
-if not NUMPY_LT_2_6:
-
-    @function_helper
-    def top_k(a, k, /, *, axis=-1, mode="largest", sorted=True):
-        return (
-            (a.view(np.ndarray), k),
-            {"axis": axis, "mode": mode, "sorted": sorted},
-            (a.unit, None),
-            None,
-        )

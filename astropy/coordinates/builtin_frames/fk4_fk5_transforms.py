@@ -42,7 +42,7 @@ def _fk4_B_matrix(obstime):
     T = (obstime.jyear - 1950.0) / 100.0
     if getattr(T, "shape", ()):
         # Ensure we broadcast possibly arrays of times properly.
-        T = np.reshape(T, (*T.shape, 1, 1))
+        T.shape += (1, 1)
     return _B1950_TO_J2000_M + _FK4_CORR * T
 
 
@@ -52,8 +52,8 @@ def fk4_no_e_to_fk5(fk4noecoord, fk5frame):
     # Correction terms for FK4 being a rotating system
     B = _fk4_B_matrix(fk4noecoord.obstime)
 
-    # construct both precession matrices - if the equinoxes are B1950 and
-    # J2000, these are just identity matrices
+    # construct both precession matricies - if the equinoxes are B1950 and
+    # J2000, these are just identity matricies
     pmat1 = fk4noecoord._precession_matrix(fk4noecoord.equinox, EQUINOX_B1950)
     pmat2 = fk5frame._precession_matrix(EQUINOX_J2000, fk5frame.equinox)
 
@@ -67,8 +67,8 @@ def fk5_to_fk4_no_e(fk5coord, fk4noeframe):
     # transpose this takes us from FK5/J200 to FK4/B1950
     B = matrix_transpose(_fk4_B_matrix(fk4noeframe.obstime))
 
-    # construct both precession matrices - if the equinoxes are B1950 and
-    # J2000, these are just identity matrices
+    # construct both precession matricies - if the equinoxes are B1950 and
+    # J2000, these are just identity matricies
     pmat1 = fk5coord._precession_matrix(fk5coord.equinox, EQUINOX_J2000)
     pmat2 = fk4noeframe._precession_matrix(EQUINOX_B1950, fk4noeframe.equinox)
 

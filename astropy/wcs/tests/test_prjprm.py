@@ -8,10 +8,10 @@ from astropy import wcs
 
 
 def test_prjprm_init():
-    # test Prjprm_cnew
+    # test PyPrjprm_cnew
     assert wcs.WCS().wcs.cel.prj
 
-    # test Prjprm_new
+    # test PyPrjprm_new
     assert wcs.Prjprm()
 
     with pytest.raises(wcs.InvalidPrjParametersError):

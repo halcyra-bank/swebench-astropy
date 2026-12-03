@@ -4,13 +4,10 @@ This package contains functions for reading and writing QDP tables that are
 not meant to be used directly, but instead are available as readers/writers in
 `astropy.table`. See :ref:`astropy:table_io` for more details.
 """
-
 import copy
-import os
 import re
 import warnings
 from collections.abc import Iterable
-from pathlib import Path
 
 import numpy as np
 
@@ -71,7 +68,7 @@ def _line_type(line, delimiter=None):
     _new_re = rf"NO({sep}NO)+"
     _data_re = rf"({_decimal_re}|NO|[-+]?nan)({sep}({_decimal_re}|NO|[-+]?nan))*)"
     _type_re = rf"^\s*((?P<command>{_command_re})|(?P<new>{_new_re})|(?P<data>{_data_re})?\s*(\!(?P<comment>.*))?\s*$"
-    _line_type_re = re.compile(_type_re, re.IGNORECASE)
+    _line_type_re = re.compile(_type_re)
     line = line.strip()
     if not line:
         return "comment"
@@ -138,9 +135,9 @@ def _get_type_from_list_of_lines(lines, delimiter=None):
 def _get_lines_from_file(qdp_file):
     if "\n" in qdp_file:
         lines = qdp_file.split("\n")
-    elif isinstance(qdp_file, (str, os.PathLike)):
+    elif isinstance(qdp_file, str):
         with open(qdp_file) as fobj:
-            lines = [line.strip() for line in fobj]
+            lines = [line.strip() for line in fobj.readlines()]
     elif isinstance(qdp_file, Iterable):
         lines = qdp_file
     else:
@@ -309,7 +306,7 @@ def _get_tables_from_qdp_file(qdp_file, input_colnames=None, delimiter=None):
 
             values = []
             for v in line.split(delimiter):
-                if v.upper() == "NO":
+                if v == "NO":
                     values.append(np.ma.masked)
                 else:
                     # Understand if number is int or float
@@ -441,13 +438,6 @@ def _write_table_qdp(table, filename=None, err_specs=None):
         Dictionary of the format {'serr': [1], 'terr': [2, 3]}, specifying
         which columns have symmetric and two-sided errors (see QDP format
         specification)
-
-    Returns
-    -------
-    list[str]
-        List of QDP-formatted string representations of the table. Each string
-        represents a line in the QDP format, including headers, commands, and
-        data rows.
     """
     import io
 
@@ -495,7 +485,8 @@ def _write_table_qdp(table, filename=None, err_specs=None):
     fobj.close()
 
     if filename is not None:
-        Path(filename).write_text(full_string)
+        with open(filename, "w") as fobj:
+            print(full_string, file=fobj)
 
     return full_string.split("\n")
 
@@ -560,7 +551,7 @@ class QDP(basic.Basic):
         READ SERR 3
 
     which mean that after data column 1 there will be two error columns
-    containing its positive and negative error bars, then data column 2 without
+    containing its positive and engative error bars, then data column 2 without
     error bars, then column 3, then a column with the symmetric error of column
     3, then the remaining data columns.
 
@@ -646,20 +637,6 @@ class QDP(basic.Basic):
         )
 
     def write(self, table):
-        """
-        Write an astropy table to QDP format.
-
-        Parameters
-        ----------
-        table : :class:`~astropy.table.Table`
-            Input table to be written.
-
-        Returns
-        -------
-        list[str]
-            List of QDP-formatted string representations of the table.
-            Each string represents a line in the QDP format, including headers,
-            commands, and data rows.
-        """
         self._check_multidim_table(table)
-        return _write_table_qdp(table, err_specs=self.err_specs)
+        lines = _write_table_qdp(table, err_specs=self.err_specs)
+        return lines

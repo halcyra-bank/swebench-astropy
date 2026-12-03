@@ -2,7 +2,6 @@
 """
 This module tests model set evaluation and fitting for some common use cases.
 """
-
 import numpy as np
 
 # pylint: disable=invalid-name
@@ -40,7 +39,7 @@ class TParModel(Model):
 
     # standard_broadasting = False
     n_inputs = 1
-    _outputs = ("x",)
+    outputs = ("x",)
     coeff = Parameter()
     e = Parameter()
 
@@ -114,9 +113,9 @@ def test_model1d_axis_2(model_class):
 
     y = p1(x, model_set_axis=False)
     assert y.shape == (1, 4, 3)
-    assert_allclose(y[:, :, 0].ravel(), t1(x))
-    assert_allclose(y[:, :, 1].ravel(), t2(x))
-    assert_allclose(y[:, :, 2].ravel(), t3(x))
+    assert_allclose(y[:, :, 0].flatten(), t1(x))
+    assert_allclose(y[:, :, 1].flatten(), t2(x))
+    assert_allclose(y[:, :, 2].flatten(), t3(x))
 
 
 @pytest.mark.parametrize(
@@ -181,9 +180,9 @@ def test_model2d_axis_2(model_class):
     y = p2(x, x, model_set_axis=False)
     assert y.shape == (1, 4, 3)
     # These are columns along the 2nd axis.
-    assert_allclose(y[:, :, 0].ravel(), t1(x, x))
-    assert_allclose(y[:, :, 1].ravel(), t2(x, x))
-    assert_allclose(y[:, :, 2].ravel(), t3(x, x))
+    assert_allclose(y[:, :, 0].flatten(), t1(x, x))
+    assert_allclose(y[:, :, 1].flatten(), t2(x, x))
+    assert_allclose(y[:, :, 2].flatten(), t3(x, x))
 
 
 def test_negative_axis():
@@ -368,9 +367,6 @@ def test_linear_fit_model_set_errors():
         fitter(init_model, x, y[:, :5])
 
 
-@pytest.mark.filterwarnings(
-    r"ignore:invalid value encountered in.*divide:RuntimeWarning"
-)
 def test_linear_fit_model_set_common_weight():
     """Tests fitting multiple models simultaneously."""
 
@@ -391,14 +387,13 @@ def test_linear_fit_model_set_common_weight():
 
     # Check that using null weights raises an error
     # ValueError: On entry to DLASCL parameter number 4 had an illegal value
-
     with pytest.raises(ValueError, match=r"Found NaNs in the coefficient matrix"):
-        fitted_model = fitter(init_model, x, y, weights=np.zeros(10))
+        with pytest.warns(
+            RuntimeWarning, match=r"invalid value encountered in.*divide"
+        ):
+            fitted_model = fitter(init_model, x, y, weights=np.zeros(10))
 
 
-@pytest.mark.filterwarnings(
-    r"ignore:invalid value encountered in.*divide:RuntimeWarning"
-)
 def test_linear_fit_model_set_weights():
     """Tests fitting multiple models simultaneously."""
 
@@ -422,13 +417,16 @@ def test_linear_fit_model_set_weights():
     # Check that using null weights raises an error
     weights[0] = 0
     with pytest.raises(ValueError, match=r"Found NaNs in the coefficient matrix"):
-        fitted_model = fitter(init_model, x, y, weights=weights)
+        with pytest.warns(
+            RuntimeWarning, match=r"invalid value encountered in.*divide"
+        ):
+            fitted_model = fitter(init_model, x, y, weights=weights)
 
     # Now we mask the values where weight is 0
-    fitted_model = fitter(
-        init_model, x, np.ma.array(y, mask=np.isclose(weights, 0)), weights=weights
-    )
-
+    with pytest.warns(RuntimeWarning, match=r"invalid value encountered in.*divide"):
+        fitted_model = fitter(
+            init_model, x, np.ma.array(y, mask=np.isclose(weights, 0)), weights=weights
+        )
     # Parameters for the first model are all NaNs
     assert np.all(np.isnan(fitted_model.param_sets[:, 0]))
     assert np.all(np.isnan(fitted_model(x, model_set_axis=False)[0]))
@@ -479,7 +477,7 @@ def test_linear_fit_flat_2d_model_set_common_weight():
     )
 
     x, y = np.mgrid[0:5, 0:5]
-    x, y = x.ravel(), y.ravel()
+    x, y = x.flatten(), y.flatten()
     zz = np.array([1 + x - 0.5 * y + 0.1 * x * x, 2 * x + y - 0.2 * y * y])
     weights = np.ones(25)
 
@@ -518,7 +516,7 @@ def test_linear_fit_flat_2d_model_set_weights():
     )
 
     x, y = np.mgrid[0:5, 0:5]
-    x, y = x.ravel(), y.ravel()
+    x, y = x.flatten(), y.flatten()
     zz = np.array([1 + x - 0.5 * y + 0.1 * x * x, 2 * x + y - 0.2 * y * y])
     weights = np.ones((2, 25))
 

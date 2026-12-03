@@ -31,8 +31,6 @@ class WebProfileRequestHandler(SAMPSimpleXMLRPCRequestHandler):
                 self.send_header("Access-Control-Allow-Methods", method)
                 self.send_header("Access-Control-Allow-Headers", "Content-Type")
                 self.send_header("Access-Control-Allow-Credentials", "true")
-                if self.headers.get("Access-Control-Request-Private-Network") == "true":
-                    self.send_header("Access-Control-Allow-Private-Network", "true")
             else:
                 # Simple method
                 self.send_header(
@@ -127,7 +125,7 @@ class WebProfileXMLRPCServer(ThreadingXMLRPCServer):
     XMLRPC server supporting the SAMP Web Profile.
     """
 
-    def __init__(  # ruff: ignore[PLR0917]
+    def __init__(
         self,
         addr,
         log=None,

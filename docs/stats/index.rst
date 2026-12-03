@@ -43,7 +43,7 @@ For example, consider the following dataset with a clear outlier::
 The mean is skewed by the outlier::
 
     >>> x.mean()
-    np.float64(11.333333333333334)
+    11.333333333333334
 
 Sigma-clipping (3 sigma by default) returns a masked array,
 and so functions like ``mean`` will ignore the outlier::
@@ -55,11 +55,11 @@ and so functions like ``mean`` will ignore the outlier::
                        False],
            fill_value=999999)
     >>> clipped.mean()
-    np.float64(0.375)
+    0.375
 
-If you need to access the original data directly, you can use the
-``data`` property. Combined with the ``mask`` property, you can get the
-original outliers, or the values that were not clipped::
+If you need to access the original data directly, you can use the ``.data``
+property. Combined with the ``.mask`` property, you can get the original
+outliers, or the values that were not clipped::
 
     >>> outliers = clipped.data[clipped.mask]
     >>> outliers
@@ -69,7 +69,7 @@ original outliers, or the values that were not clipped::
     array([1, 0, 0, 1, 0, 0, 1, 0])
 
 For more information on masked arrays, including see the
-:ref:`numpy.ma module <numpy:maskedarray.generic>`.
+:ref:`numpy:maskedarray.generic`.
 
 Examples
 --------
@@ -81,13 +81,10 @@ Examples
 To estimate the background of an image::
 
     >>> data = [1, 5, 6, 8, 100, 5, 3, 2]
-    >>> data_clipped = stats.sigma_clip(data, sigma=2, maxiters=5)
-    >>> data_clipped
+    >>> stats.sigma_clip(data, sigma=2, maxiters=5)
     masked_array(data=[1, 5, 6, 8, --, 5, 3, 2],
                  mask=[False, False, False, False,  True, False, False, False],
            fill_value=999999)
-    >>> np.mean(data_clipped)  # doctest: +FLOAT_CMP
-    np.float64(4.285714285714286)
 
 ..
   EXAMPLE END
@@ -119,7 +116,7 @@ the calculation of statistics even more convenient. For example,
 median, and standard deviation of a sigma-clipped array::
 
      >>> stats.sigma_clipped_stats(data, sigma=2, maxiters=5)  # doctest: +FLOAT_CMP
-     (np.float64(4.285714285714286), np.float64(5.0), np.float64(2.249716535431946))
+     (4.2857142857142856, 5.0, 2.2497165354319457)
 
 There are also tools for calculating :ref:`robust statistics
 <stats-robust>`, sampling the data, :ref:`circular statistics
@@ -145,8 +142,7 @@ listed below.
    robust.rst
    circ.rst
    ripley.rst
-
-Also see :ref:`astropy-visualization-hist`.
+   ../visualization/histogram.rst
 
 
 Constants
@@ -207,7 +203,4 @@ See Also
 Reference/API
 =============
 
-.. toctree::
-   :maxdepth: 2
-
-   ref_api
+.. automodapi:: astropy.stats

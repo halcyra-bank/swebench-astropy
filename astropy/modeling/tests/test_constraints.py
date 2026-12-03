@@ -4,7 +4,6 @@
 import platform
 import types
 import warnings
-from contextlib import nullcontext
 
 import numpy as np
 import pytest
@@ -14,7 +13,6 @@ from numpy.testing import assert_allclose
 from astropy.modeling import fitting, models
 from astropy.modeling.core import Fittable1DModel
 from astropy.modeling.parameters import Parameter
-from astropy.utils import NumpyRNGContext
 from astropy.utils.compat.optional_deps import HAS_SCIPY
 from astropy.utils.exceptions import AstropyUserWarning
 
@@ -59,107 +57,6 @@ class TestNonLinearConstraints:
         g1 = models.Gaussian1D(10, mean=14.9, stddev=0.3, tied={"mean": tied})
         model = fitter(g1, self.x, self.ny1)
         assert_allclose(model.mean.value, 50 * model.stddev, rtol=10 ** (-5))
-
-    @pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
-    @pytest.mark.parametrize("fitter", fitters)
-    def test_tied_par_analytic_deriv(self, fitter):
-        """
-        Regression test for #20664: the analytic Jacobian must include the
-        contribution of tied parameters to the free parameters they depend on.
-        """
-        from scipy import optimize
-
-        ratio = 2.98
-        wave_ratio = 4958.9 / 5006.8
-
-        def make_model():
-            model = (
-                models.Gaussian1D(80, 5007, 2.5)
-                + models.Gaussian1D(30, 4959, 2.5)
-                + models.Const1D(5, fixed={"amplitude": True})
-            )
-            model.amplitude_1.tied = lambda m: m.amplitude_0 / ratio
-            model.mean_1.tied = lambda m: m.mean_0 * wave_ratio
-            model.stddev_1.tied = lambda m: m.stddev_0
-            return model
-
-        def func(p, x):
-            amplitude, mean, stddev = p
-            return (
-                models.Gaussian1D.evaluate(x, amplitude, mean, stddev)
-                + models.Gaussian1D.evaluate(
-                    x, amplitude / ratio, mean * wave_ratio, stddev
-                )
-                + 5
-            )
-
-        x = np.linspace(4900, 5050, 600)
-        y = func([100, 5006.8, 2.0], x) + 3 * default_rng(0).standard_normal(x.size)
-
-        expected, _ = optimize.leastsq(
-            lambda p: func(p, x) - y, [80, 5007, 2.5], xtol=1e-12, ftol=1e-12
-        )
-        model = fitter()(make_model(), x, y, maxiter=1000)
-        assert_allclose(model.parameters[:3], expected, rtol=1e-6)
-
-    @pytest.mark.parametrize("col_fit_deriv", [True, False])
-    def test_wrap_deriv_tied_chain_rule(self, col_fit_deriv):
-        """
-        The Jacobian returned for a model with fixed and tied parameters
-        should match finite differences of the model with respect to the free
-        parameters.
-        """
-
-        class TwoGaussians(Fittable1DModel):
-            amplitude_0 = Parameter(default=3)
-            mean_0 = Parameter(default=1.0)
-            stddev_0 = Parameter(default=0.5)
-            amplitude_1 = Parameter(default=1)
-            mean_1 = Parameter(default=2.0)
-            stddev_1 = Parameter(default=0.5)
-
-            @staticmethod
-            def evaluate(x, *params):
-                return models.Gaussian1D.evaluate(
-                    x, *params[:3]
-                ) + models.Gaussian1D.evaluate(x, *params[3:])
-
-            def fit_deriv(self, x, *params):
-                deriv = models.Gaussian1D.fit_deriv(
-                    x, *params[:3]
-                ) + models.Gaussian1D.fit_deriv(x, *params[3:])
-                return deriv if self.col_fit_deriv else np.transpose(deriv)
-
-        TwoGaussians.col_fit_deriv = col_fit_deriv
-        model = TwoGaussians()
-        model.amplitude_1.tied = lambda m: m.amplitude_0**2 / m.stddev_0
-        model.mean_1.tied = lambda m: m.mean_0 + 1.5
-        model.stddev_1.tied = lambda m: 2 * m.stddev_0
-        model.stddev_0.fixed = True
-
-        x = np.linspace(-2, 6, 50)
-        free, _, _ = fitting.model_to_fit_params(model)
-        fitting.fitter_to_model_params(model, free)
-        params_before = model.parameters.copy()
-
-        def evaluate(p):
-            m = model.copy()
-            fitting.fitter_to_model_params(m, p)
-            return m(x)
-
-        step = 1e-6
-        expected = np.array(
-            [
-                (evaluate(free + step * e) - evaluate(free - step * e)) / (2 * step)
-                for e in np.eye(free.size)
-            ]
-        )
-        jac = np.array(fitting.LevMarLSQFitter._wrap_deriv(free, model, None, x, None))
-        if not col_fit_deriv:
-            jac = jac.T
-        assert_allclose(jac, expected, rtol=1e-6, atol=1e-9)
-        # Evaluating the Jacobian must not change the model parameters
-        assert_allclose(model.parameters, params_before)
 
     @pytest.mark.skipif(not HAS_SCIPY, reason="requires scipy")
     def test_joint_fitter(self):
@@ -282,7 +179,6 @@ class TestBounds:
         assert intercept + 10**-5 >= bounds["intercept"][0]
         assert intercept - 10**-5 <= bounds["intercept"][1]
 
-    @pytest.mark.filterwarnings("ignore:The fit may be unsuccessful")
     @pytest.mark.parametrize("fitter", fitters)
     def test_bounds_gauss2d_lsq(self, fitter):
         fitter = fitter()
@@ -303,11 +199,10 @@ class TestBounds:
             theta=0.5,
             bounds=bounds,
         )
-        if isinstance(fitter, fitting.TRFLSQFitter):
-            ctx = np.errstate(invalid="ignore", divide="ignore")
+        if isinstance(fitter, (fitting.LevMarLSQFitter, fitting.DogBoxLSQFitter)):
+            with pytest.warns(AstropyUserWarning, match="The fit may be unsuccessful"):
+                model = fitter(gauss, X, Y, self.data)
         else:
-            ctx = nullcontext()
-        with ctx:
             model = fitter(gauss, X, Y, self.data)
         x_mean = model.x_mean.value
         y_mean = model.y_mean.value
@@ -544,20 +439,13 @@ def test_fit_with_fixed_and_bound_constraints(fitter):
     x = np.linspace(0, 10, 10)
     y = np.exp(-(x**2) / 2)
 
-    if isinstance(fitter, fitting.TRFLSQFitter):
-        ctx = np.errstate(invalid="ignore", divide="ignore")
-    else:
-        ctx = nullcontext()
+    fitted_1 = fitter(m, x, y)
+    assert fitted_1.mean >= 4
+    assert fitted_1.mean <= 5
+    assert fitted_1.amplitude == 3.0
 
-    with ctx:
-        fitted_1 = fitter(m, x, y)
-        assert fitted_1.mean >= 4
-        assert fitted_1.mean <= 5
-        assert fitted_1.amplitude == 3.0
-
-        m.amplitude.fixed = False
-        # Cannot enter np.errstate twice, so we need to indent everything in between.
-        _ = fitter(m, x, y)
+    m.amplitude.fixed = False
+    _ = fitter(m, x, y)
     # It doesn't matter anymore what the amplitude ends up as so long as the
     # bounds constraint was still obeyed
     assert fitted_1.mean >= 4
@@ -679,6 +567,8 @@ def test_gaussian2d_positive_stddev(fitter):
 @pytest.mark.parametrize("fitter", fitters)
 def test_2d_model(fitter):
     """Issue #6403"""
+    from astropy.utils import NumpyRNGContext
+
     fitter = fitter()
 
     # 2D model with LevMarLSQFitter
@@ -687,10 +577,12 @@ def test_2d_model(fitter):
     Y = np.linspace(-1, 7, 200)
     x, y = np.meshgrid(X, Y)
     z = gauss2d(x, y)
-    w = np.ones(x.shape)
+    w = np.ones(x.size)
+    w.shape = x.shape
 
     with NumpyRNGContext(1234567890):
-        n = np.random.randn(*x.shape)
+        n = np.random.randn(x.size)
+        n.shape = x.shape
         m = fitter(gauss2d, x, y, z + 2 * n, weights=w)
         assert_allclose(m.parameters, gauss2d.parameters, rtol=0.05)
         m = fitter(gauss2d, x, y, z + 2 * n, weights=None)

@@ -6,7 +6,6 @@ import numpy as np
 import pytest
 
 from astropy.io import fits
-from astropy.io.fits.scripts import fitsheader
 from astropy.utils.misc import _NOT_OVERWRITING_MSG_MATCH
 
 from .conftest import FitsTestCase
@@ -37,7 +36,8 @@ class TestTildePaths(FitsTestCase):
         fits.getheader(self.data("tb.fits"), ext=1)
 
     def test_fits_get_set_del_val(self, home_is_temp):
-        filename = self.copy_file("test0.fits")
+        self.copy_file("test0.fits")
+        filename = self.temp("test0.fits")
         assert fits.getval(filename, "shutter") == "B"
 
         fits.setval(filename, "shutter", value="C")
@@ -54,6 +54,8 @@ class TestTildePaths(FitsTestCase):
             fits.getval(filename, "missing")
 
     def test_header_formatter(self, home_is_data):
+        from astropy.io.fits.scripts import fitsheader
+
         hf = fitsheader.HeaderFormatter(self.data("zerowidth.fits"))
         hf.close()
 
@@ -67,7 +69,7 @@ class TestTildePaths(FitsTestCase):
                 (2, "Canopys", -0.73, "F0Ib"),
                 (3, "Rigil Kent", -0.1, "G2V"),
             ],
-            formats="int16,S20,float32,S10",
+            formats="int16,a20,float32,a10",
             names="order,name,mag,Sp",
         )
         hdu = fits.BinTableHDU(bright)
@@ -91,7 +93,8 @@ class TestTildePaths(FitsTestCase):
             self.temp("data.txt"), self.temp("cdfile.txt"), self.temp("hfile.txt")
         )
 
-        with fits.open(self.copy_file("tb.fits")) as hdul:
+        self.copy_file("tb.fits")
+        with fits.open(self.temp("tb.fits")) as hdul:
             hdu = hdul[1]
             hdu.dump()
         assert os.path.exists(os.path.expanduser(self.temp("tb.txt")))
@@ -103,7 +106,7 @@ class TestTildePaths(FitsTestCase):
                 (2, "Canopys", -0.73, "F0Ib"),
                 (3, "Rigil Kent", -0.1, "G2V"),
             ],
-            formats="int16,S20,float32,S10",
+            formats="int16,a20,float32,a10",
             names="order,name,mag,Sp",
         )
         hdu = fits.BinTableHDU(bright)
@@ -120,7 +123,7 @@ class TestTildePaths(FitsTestCase):
                 (2, "Canopys", -0.73, "F0Ib"),
                 (3, "Rigil Kent", -0.1, "G2V"),
             ],
-            formats="int16,S20,float32,S10",
+            formats="int16,a20,float32,a10",
             names="order,name,mag,Sp",
         )
         hdu = fits.TableHDU.from_columns(bright, nrows=2)
@@ -131,24 +134,24 @@ class TestTildePaths(FitsTestCase):
         hdu.writeto(self.temp("table.fits"), overwrite=True)
 
     def fits_tabledump(self, home_is_temp):
-        testfile = self.copy_file("tb.fits")
+        self.copy_file("tb.fits")
 
         fits.tabledump(
-            testfile,
+            self.temp("tb.fits"),
             self.temp("data.txt"),
             self.temp("cdfile.txt"),
             self.temp("hfile.txt"),
         )
         with pytest.raises(OSError, match=_NOT_OVERWRITING_MSG_MATCH):
             fits.tabledump(
-                testfile,
+                self.temp("tb.fits"),
                 self.temp("data.txt"),
                 self.temp("cdfile.txt"),
                 self.temp("hfile.txt"),
                 overwrite=False,
             )
         fits.tabledump(
-            testfile,
+            self.temp("tb.fits"),
             self.temp("data.txt"),
             self.temp("cdfile.txt"),
             self.temp("hfile.txt"),

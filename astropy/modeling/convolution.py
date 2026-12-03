@@ -1,7 +1,6 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
 """Convolution Model."""
-
 # pylint: disable=line-too-long, too-many-lines, too-many-arguments, invalid-name
 import numpy as np
 
@@ -48,7 +47,7 @@ class Convolution(CompoundModel):
     interpolates the results from this cache.
     """
 
-    def __init__(self, operator, model, kernel, bounding_box, resolution, cache=True):  # ruff: ignore[PLR0917]
+    def __init__(self, operator, model, kernel, bounding_box, resolution, cache=True):
         super().__init__(operator, model, kernel)
 
         self.bounding_box = bounding_box

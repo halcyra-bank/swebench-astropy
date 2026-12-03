@@ -8,8 +8,7 @@ import os
 import re
 import warnings
 
-import numpy as np
-
+from astropy.utils import isiterable
 from astropy.utils.exceptions import AstropyUserWarning
 
 from ._utils import parse_header
@@ -48,6 +47,7 @@ __doctest_skip__ = [
     "Header.comments",
     "Header.fromtextfile",
     "Header.totextfile",
+    "Header.set",
     "Header.update",
 ]
 
@@ -640,8 +640,8 @@ class Header:
                     trailing = repr(trailing).lstrip("ub")
                     # TODO: Pass this warning up to the validation framework
                     warnings.warn(
-                        f"Unexpected bytes trailing END keyword: {trailing}; these "
-                        "bytes will be replaced with spaces on write.",
+                        "Unexpected bytes trailing END keyword: {}; these "
+                        "bytes will be replaced with spaces on write.".format(trailing),
                         AstropyUserWarning,
                     )
                 else:
@@ -751,8 +751,9 @@ class Header:
             actual_block_size = _block_size(sep)
             if padding and len(blocks) % actual_block_size != 0:
                 raise OSError(
-                    f"Header size ({len(blocks) - actual_block_size + BLOCK_SIZE}) "
-                    f"is not a multiple of block size ({BLOCK_SIZE})."
+                    "Header size ({}) is not a multiple of block size ({}).".format(
+                        len(blocks) - actual_block_size + BLOCK_SIZE, BLOCK_SIZE
+                    )
                 )
 
             fileobj.flush()
@@ -905,6 +906,21 @@ class Header:
             ``header[keyword] = value`` and
             ``header[keyword] = (value, comment)`` respectively.
 
+            New keywords can also be inserted relative to existing keywords
+            using, for example::
+
+                >>> header.insert('NAXIS1', ('NAXIS', 2, 'Number of axes'))
+
+            to insert before an existing keyword, or::
+
+                >>> header.insert('NAXIS', ('NAXIS1', 4096), after=True)
+
+            to insert after an existing keyword.
+
+            The only advantage of using :meth:`Header.set` is that it
+            easily replaces the old usage of :meth:`Header.update` both
+            conceptually and in terms of function signature.
+
         Parameters
         ----------
         keyword : str
@@ -1041,6 +1057,50 @@ class Header:
 
             header.update({'NAXIS1': 100, 'NAXIS2': 100})
 
+        .. warning::
+            As this method works similarly to `dict.update` it is very
+            different from the ``Header.update()`` method in Astropy v0.1.
+            Use of the old API was
+            **deprecated** for a long time and is now removed. Most uses of the
+            old API can be replaced as follows:
+
+            * Replace ::
+
+                  header.update(keyword, value)
+
+              with ::
+
+                  header[keyword] = value
+
+            * Replace ::
+
+                  header.update(keyword, value, comment=comment)
+
+              with ::
+
+                  header[keyword] = (value, comment)
+
+            * Replace ::
+
+                  header.update(keyword, value, before=before_keyword)
+
+              with ::
+
+                  header.insert(before_keyword, (keyword, value))
+
+            * Replace ::
+
+                  header.update(keyword, value, after=after_keyword)
+
+              with ::
+
+                  header.insert(after_keyword, (keyword, value),
+                                after=True)
+
+            See also :meth:`Header.set` which is a new method that provides an
+            interface similar to the old ``Header.update()`` and may help make
+            transition a little easier.
+
         """
         if args:
             other = args[0]
@@ -1054,10 +1114,10 @@ class Header:
                 card = Card(*((k,) + v))
             else:
                 raise ValueError(
-                    f"Header update value for key {k!r} is invalid; the "
+                    "Header update value for key %r is invalid; the "
                     "value must be either a scalar, a 1-tuple "
                     "containing the scalar value, or a 2-tuple "
-                    "containing the value and a comment string."
+                    "containing the value and a comment string." % k
                 )
             self._update(card)
 
@@ -1080,10 +1140,10 @@ class Header:
                     self._update(Card(*card))
                 else:
                     raise ValueError(
-                        f"Header update sequence item #{idx} is invalid; "
+                        "Header update sequence item #{} is invalid; "
                         "the item must either be a 2-tuple containing "
                         "a keyword and value, or a 3-tuple containing "
-                        "a keyword, value, and comment string."
+                        "a keyword, value, and comment string.".format(idx)
                     )
         if kwargs:
             self.update(kwargs)
@@ -1131,7 +1191,7 @@ class Header:
         elif not isinstance(card, Card):
             raise ValueError(
                 "The value appended to a Header must be either a keyword or "
-                f"(keyword, value, [comment]) tuple; got: {card!r}"
+                "(keyword, value, [comment]) tuple; got: {!r}".format(card)
             )
 
         if not end and card.is_blank:
@@ -1340,24 +1400,13 @@ class Header:
         for idx in range(start, stop, step):
             if self._cards[idx].keyword.upper() == norm_keyword:
                 return idx
-        raise ValueError(f"The keyword {keyword!r} is not in the  header.")
+        else:
+            raise ValueError(f"The keyword {keyword!r} is not in the  header.")
 
     def insert(self, key, card, useblanks=True, after=False):
         """
         Inserts a new keyword+value card into the Header at a given location,
         similar to `list.insert`.
-
-        New keywords can also be inserted relative to existing keywords
-        using, for example::
-
-            >>> header = Header({"NAXIS1": 10})
-            >>> header.insert('NAXIS1', ('NAXIS', 2, 'Number of axes'))
-
-        to insert before an existing keyword, or::
-
-            >>> header.insert('NAXIS1', ('NAXIS2', 4096), after=True)
-
-        to insert after an existing keyword.
 
         Parameters
         ----------
@@ -1409,7 +1458,7 @@ class Header:
         elif not isinstance(card, Card):
             raise ValueError(
                 "The value inserted into a Header must be either a keyword or "
-                f"(keyword, value, [comment]) tuple; got: {card!r}"
+                "(keyword, value, [comment]) tuple; got: {!r}".format(card)
             )
 
         self._cards.insert(idx, card)
@@ -1420,7 +1469,8 @@ class Header:
         # used by list.insert()
         if idx < 0:
             idx += len(self._cards) - 1
-            idx = max(idx, 0)
+            if idx < 0:
+                idx = 0
 
         # All the keyword indices above the insertion point must be updated
         self._updateindices(idx)
@@ -1432,8 +1482,8 @@ class Header:
             # There were already keywords with this same name
             if keyword not in _commentary_keywords:
                 warnings.warn(
-                    f"A {keyword!r} keyword already exists in this header.  Inserting "
-                    "duplicate keyword.",
+                    "A {!r} keyword already exists in this header.  Inserting "
+                    "duplicate keyword.".format(keyword),
                     AstropyUserWarning,
                 )
             self._keyword_indices[keyword].sort()
@@ -1643,7 +1693,9 @@ class Header:
         keyword, value, comment = card
 
         # Lookups for existing/known keywords are case-insensitive
-        keyword = keyword.strip().upper().removeprefix("HIERARCH ")
+        keyword = keyword.strip().upper()
+        if keyword.startswith("HIERARCH "):
+            keyword = keyword[9:]
 
         if keyword not in _commentary_keywords and keyword in self._keyword_indices:
             # Easy; just update the value/comment
@@ -1850,7 +1902,7 @@ class Header:
         """
         pattern = pattern.replace("*", r".*").replace("?", r".")
         pattern = pattern.replace("...", r"\S*") + "$"
-        match_pattern = re.compile(pattern, re.IGNORECASE).match
+        match_pattern = re.compile(pattern, re.I).match
         return [i for i, card in enumerate(self._cards) if match_pattern(card.keyword)]
 
     def _set_slice(self, key, value, target):
@@ -1863,7 +1915,7 @@ class Header:
             else:
                 indices = self._wildcardmatch(key)
 
-            if isinstance(value, str) or not np.iterable(value):
+            if isinstance(value, str) or not isiterable(value):
                 value = itertools.repeat(value, len(indices))
 
             for idx, val in zip(indices, value):
@@ -2081,7 +2133,7 @@ class _CardAccessor:
     def __eq__(self, other):
         # If the `other` item is a scalar we will still treat it as equal if
         # this _CardAccessor only contains one item
-        if not np.iterable(other) or isinstance(other, str):
+        if not isiterable(other) or isinstance(other, str):
             if len(self) == 1:
                 other = [other]
             else:
@@ -2109,7 +2161,7 @@ class _CardAccessor:
                 indices = range(*item.indices(len(self)))
             else:
                 indices = self._header._wildcardmatch(item)
-            if isinstance(value, str) or not np.iterable(value):
+            if isinstance(value, str) or not isiterable(value):
                 value = itertools.repeat(value, len(indices))
             for idx, val in zip(indices, value):
                 self[idx] = val
