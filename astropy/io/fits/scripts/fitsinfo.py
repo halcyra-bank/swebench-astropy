@@ -24,9 +24,9 @@ Example usage of ``fitsinfo``:
 """
 
 import argparse
-
 import astropy.io.fits as fits
-from astropy import __version__, log
+from astropy import log, __version__
+
 
 DESCRIPTION = """
 Print a summary of the HDUs in a FITS file(s).
@@ -46,28 +46,25 @@ def fitsinfo(filename):
     filename : str
         The path to a FITS file.
     """
+
     try:
         fits.info(filename)
-    except Exception as e:
+    except OSError as e:
         log.error(str(e))
+    return
 
 
 def main(args=None):
     """The main function called by the `fitsinfo` script."""
     parser = argparse.ArgumentParser(
-        description=DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter
-    )
-    # TODO: pass suggest_on_error as kwarg when PYTHON_LT_14 is dropped
-    parser.suggest_on_error = True
-
+        description=DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
-        "--version", action="version", version=f"%(prog)s {__version__}"
-    )
-    parser.add_argument(
-        "filename",
-        nargs="+",
-        help="Path to one or more FITS files. Wildcards are supported.",
-    )
+        '--version', action='version',
+        version=f'%(prog)s {__version__}')
+    parser.add_argument('filename', nargs='+',
+                        help='Path to one or more FITS files. '
+                             'Wildcards are supported.')
     args = parser.parse_args(args)
 
     for idx, filename in enumerate(args.filename):

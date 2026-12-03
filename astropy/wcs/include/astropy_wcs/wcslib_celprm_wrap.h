@@ -4,18 +4,16 @@
 #include "pyutil.h"
 #include "wcs.h"
 
-extern PyObject* CelprmType;
+extern PyTypeObject PyCelprmType;
 
 typedef struct {
-#ifndef _Py_OPAQUE_PYOBJECT
     PyObject_HEAD
-#endif
     struct celprm* x;
     int* prefcount;
     PyObject* owner;
-} Celprm;
+} PyCelprm;
 
-Celprm* Celprm_cnew(PyObject* wcsprm_obj, struct celprm* x, int* prefcount);
+PyCelprm* PyCelprm_cnew(PyObject* wcsprm_obj, struct celprm* x, int* prefcount);
 
 int _setup_celprm_type(PyObject* m);
 

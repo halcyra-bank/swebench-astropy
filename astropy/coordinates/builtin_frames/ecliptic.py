@@ -1,24 +1,17 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
 from astropy import units as u
-from astropy.coordinates import representation as r
-from astropy.coordinates.attributes import QuantityAttribute, TimeAttribute
-from astropy.coordinates.baseframe import BaseCoordinateFrame, base_doc
 from astropy.utils.decorators import format_doc
+from astropy.coordinates import representation as r
+from astropy.coordinates.baseframe import BaseCoordinateFrame, base_doc
+from astropy.coordinates.attributes import TimeAttribute, QuantityAttribute
+from .utils import EQUINOX_J2000, DEFAULT_OBSTIME
 
-from .utils import DEFAULT_OBSTIME, EQUINOX_J2000
-
-__all__ = [
-    "BarycentricMeanEcliptic",
-    "BarycentricTrueEcliptic",
-    "BaseEclipticFrame",
-    "CustomBarycentricEcliptic",
-    "GeocentricMeanEcliptic",
-    "GeocentricTrueEcliptic",
-    "HeliocentricEclipticIAU76",
-    "HeliocentricMeanEcliptic",
-    "HeliocentricTrueEcliptic",
-]
+__all__ = ['GeocentricMeanEcliptic', 'BarycentricMeanEcliptic',
+           'HeliocentricMeanEcliptic', 'BaseEclipticFrame',
+           'GeocentricTrueEcliptic', 'BarycentricTrueEcliptic',
+           'HeliocentricTrueEcliptic',
+           'HeliocentricEclipticIAU76', 'CustomBarycentricEcliptic']
 
 
 doc_components_ecl = """
@@ -32,7 +25,7 @@ doc_components_ecl = """
         The distance for this object from the {0}.
         (``representation`` must be None).
 
-    pm_lon_coslat : `~astropy.units.Quantity` ['angular speed'], optional, keyword-only
+    pm_lon_coslat : `~astropy.units.Quantity` ['angualar speed'], optional, keyword-only
         The proper motion in the ecliptic longitude (including the ``cos(lat)``
         factor) for this object (``pm_lat`` must also be given).
     pm_lat : `~astropy.units.Quantity` ['angular speed'], optional, keyword-only
@@ -43,9 +36,9 @@ doc_components_ecl = """
 """
 
 
-@format_doc(
-    base_doc, components=doc_components_ecl.format("specified location"), footer=""
-)
+@format_doc(base_doc,
+            components=doc_components_ecl.format('specified location'),
+            footer="")
 class BaseEclipticFrame(BaseCoordinateFrame):
     """
     A base class for frames that have names and conventions like that of
@@ -75,9 +68,8 @@ doc_footer_geo = """
 """
 
 
-@format_doc(
-    base_doc, components=doc_components_ecl.format("geocenter"), footer=doc_footer_geo
-)
+@format_doc(base_doc, components=doc_components_ecl.format('geocenter'),
+            footer=doc_footer_geo)
 class GeocentricMeanEcliptic(BaseEclipticFrame):
     """
     Geocentric mean ecliptic coordinates.  These origin of the coordinates are the
@@ -92,15 +84,12 @@ class GeocentricMeanEcliptic(BaseEclipticFrame):
     The frame attributes are listed under **Other Parameters**.
     """
 
-    equinox = TimeAttribute(default=EQUINOX_J2000, doc="The equinox time")
-    obstime = TimeAttribute(
-        default=DEFAULT_OBSTIME, doc="The reference time (e.g., time of observation)"
-    )
+    equinox = TimeAttribute(default=EQUINOX_J2000)
+    obstime = TimeAttribute(default=DEFAULT_OBSTIME)
 
 
-@format_doc(
-    base_doc, components=doc_components_ecl.format("geocenter"), footer=doc_footer_geo
-)
+@format_doc(base_doc, components=doc_components_ecl.format('geocenter'),
+            footer=doc_footer_geo)
 class GeocentricTrueEcliptic(BaseEclipticFrame):
     """
     Geocentric true ecliptic coordinates.  These origin of the coordinates are the
@@ -115,10 +104,8 @@ class GeocentricTrueEcliptic(BaseEclipticFrame):
     The frame attributes are listed under **Other Parameters**.
     """
 
-    equinox = TimeAttribute(default=EQUINOX_J2000, doc="The equinox time")
-    obstime = TimeAttribute(
-        default=DEFAULT_OBSTIME, doc="The reference time (e.g., time of observation)"
-    )
+    equinox = TimeAttribute(default=EQUINOX_J2000)
+    obstime = TimeAttribute(default=DEFAULT_OBSTIME)
 
 
 doc_footer_bary = """
@@ -131,9 +118,8 @@ doc_footer_bary = """
 """
 
 
-@format_doc(
-    base_doc, components=doc_components_ecl.format("barycenter"), footer=doc_footer_bary
-)
+@format_doc(base_doc, components=doc_components_ecl.format("barycenter"),
+            footer=doc_footer_bary)
 class BarycentricMeanEcliptic(BaseEclipticFrame):
     """
     Barycentric mean ecliptic coordinates.  These origin of the coordinates are the
@@ -145,12 +131,11 @@ class BarycentricMeanEcliptic(BaseEclipticFrame):
     The frame attributes are listed under **Other Parameters**.
     """
 
-    equinox = TimeAttribute(default=EQUINOX_J2000, doc="The equinox time")
+    equinox = TimeAttribute(default=EQUINOX_J2000)
 
 
-@format_doc(
-    base_doc, components=doc_components_ecl.format("barycenter"), footer=doc_footer_bary
-)
+@format_doc(base_doc, components=doc_components_ecl.format("barycenter"),
+            footer=doc_footer_bary)
 class BarycentricTrueEcliptic(BaseEclipticFrame):
     """
     Barycentric true ecliptic coordinates.  These origin of the coordinates are the
@@ -162,7 +147,7 @@ class BarycentricTrueEcliptic(BaseEclipticFrame):
     The frame attributes are listed under **Other Parameters**.
     """
 
-    equinox = TimeAttribute(default=EQUINOX_J2000, doc="The equinox time")
+    equinox = TimeAttribute(default=EQUINOX_J2000)
 
 
 doc_footer_helio = """
@@ -178,11 +163,8 @@ doc_footer_helio = """
 """
 
 
-@format_doc(
-    base_doc,
-    components=doc_components_ecl.format("sun's center"),
-    footer=doc_footer_helio,
-)
+@format_doc(base_doc, components=doc_components_ecl.format("sun's center"),
+            footer=doc_footer_helio)
 class HeliocentricMeanEcliptic(BaseEclipticFrame):
     """
     Heliocentric mean ecliptic coordinates.  These origin of the coordinates are the
@@ -198,17 +180,12 @@ class HeliocentricMeanEcliptic(BaseEclipticFrame):
 
     """
 
-    equinox = TimeAttribute(default=EQUINOX_J2000, doc="The equinox time")
-    obstime = TimeAttribute(
-        default=DEFAULT_OBSTIME, doc="The reference time (e.g., time of observation)"
-    )
+    equinox = TimeAttribute(default=EQUINOX_J2000)
+    obstime = TimeAttribute(default=DEFAULT_OBSTIME)
 
 
-@format_doc(
-    base_doc,
-    components=doc_components_ecl.format("sun's center"),
-    footer=doc_footer_helio,
-)
+@format_doc(base_doc, components=doc_components_ecl.format("sun's center"),
+            footer=doc_footer_helio)
 class HeliocentricTrueEcliptic(BaseEclipticFrame):
     """
     Heliocentric true ecliptic coordinates.  These origin of the coordinates are the
@@ -224,13 +201,12 @@ class HeliocentricTrueEcliptic(BaseEclipticFrame):
 
     """
 
-    equinox = TimeAttribute(default=EQUINOX_J2000, doc="The equinox time")
-    obstime = TimeAttribute(
-        default=DEFAULT_OBSTIME, doc="The reference time (e.g., time of observation)"
-    )
+    equinox = TimeAttribute(default=EQUINOX_J2000)
+    obstime = TimeAttribute(default=DEFAULT_OBSTIME)
 
 
-@format_doc(base_doc, components=doc_components_ecl.format("sun's center"), footer="")
+@format_doc(base_doc, components=doc_components_ecl.format("sun's center"),
+            footer="")
 class HeliocentricEclipticIAU76(BaseEclipticFrame):
     """
     Heliocentric mean (IAU 1976) ecliptic coordinates.  These origin of the coordinates are the
@@ -247,12 +223,11 @@ class HeliocentricEclipticIAU76(BaseEclipticFrame):
 
     """
 
-    obstime = TimeAttribute(
-        default=DEFAULT_OBSTIME, doc="The reference time (e.g., time of observation)"
-    )
+    obstime = TimeAttribute(default=DEFAULT_OBSTIME)
 
 
-@format_doc(base_doc, components=doc_components_ecl.format("barycenter"), footer="")
+@format_doc(base_doc, components=doc_components_ecl.format("barycenter"),
+            footer="")
 class CustomBarycentricEcliptic(BaseEclipticFrame):
     """
     Barycentric ecliptic coordinates with custom obliquity.
@@ -264,6 +239,4 @@ class CustomBarycentricEcliptic(BaseEclipticFrame):
     The frame attributes are listed under **Other Parameters**.
     """
 
-    obliquity = QuantityAttribute(
-        default=84381.448 * u.arcsec, unit=u.arcsec, doc="The obliquity of the ecliptic"
-    )
+    obliquity = QuantityAttribute(default=84381.448 * u.arcsec, unit=u.arcsec)

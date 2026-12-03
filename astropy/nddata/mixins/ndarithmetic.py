@@ -1,19 +1,16 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 # This module implements the Arithmetic mixin to the NDData class.
 
-import warnings
+
 from copy import deepcopy
-from typing import TypeVar
 
 import numpy as np
 
 from astropy.nddata.nduncertainty import NDUncertainty
-from astropy.units import Quantity, dimensionless_unscaled
+from astropy.units import dimensionless_unscaled
 from astropy.utils import format_doc, sharedmethod
-from astropy.utils.exceptions import AstropyUserWarning
-from astropy.utils.masked import Masked
 
-__all__ = ["NDArithmeticMixin"]
+__all__ = ['NDArithmeticMixin']
 
 # Global so it doesn't pollute the class dict unnecessarily:
 
@@ -101,9 +98,6 @@ _arit_doc = """
     """
 
 
-T_NDArith = TypeVar("T_NDArith", bound="NDArithmeticMixin")
-
-
 class NDArithmeticMixin:
     """
     Mixin class to add arithmetic to an NDData object.
@@ -167,19 +161,10 @@ class NDArithmeticMixin:
 
     """
 
-    def _arithmetic(  # ruff: ignore[PLR0917]
-        self,
-        operation,
-        operand,
-        propagate_uncertainties=True,
-        handle_mask=np.logical_or,
-        handle_meta=None,
-        uncertainty_correlation=0,
-        compare_wcs="first_found",
-        operation_ignores_mask=False,
-        axis=None,
-        **kwds,
-    ):
+    def _arithmetic(self, operation, operand,
+                    propagate_uncertainties=True, handle_mask=np.logical_or,
+                    handle_meta=None, uncertainty_correlation=0,
+                    compare_wcs='first_found', **kwds):
         """
         Base method which calculates the result of the arithmetic operation.
 
@@ -212,14 +197,6 @@ class NDArithmeticMixin:
         uncertainty_correlation : ``Number`` or `~numpy.ndarray`, optional
             see :meth:`NDArithmeticMixin.add`
 
-        operation_ignores_mask : bool, optional
-            When True, masked values will be excluded from operations;
-            otherwise the operation will be performed on all values,
-            including masked ones.
-
-        axis : int or tuple of ints, optional
-            axis or axes over which to perform collapse operations like min, max, sum or mean.
-
         kwargs :
             Any other parameter that should be passed to the
             different :meth:`NDArithmeticMixin._arithmetic_mask` (or wcs, ...)
@@ -238,143 +215,77 @@ class NDArithmeticMixin:
             :meth:`NDArithmeticMixin.add`.
 
         """
-        # Check for numpy keywords not supported in astropy
-        numpy_extra_kwds = ["out", "dtype"]
-
-        # Pop off problem keywords when they exist, otherwise set numpy key value to None
-        for np_kwd in numpy_extra_kwds:
-            if np_kwd not in kwds:
-                np_key_val = None
-                continue
-            else:
-                np_key_val = kwds.pop(np_kwd)
-
-            # Check if the key value is populated, error if not None
-            if np_key_val is not None:
-                raise ValueError(
-                    f"{np_kwd} key is not None, {np_kwd} parameter not supported for np.min, np.max, np.mean, and np.sum, or parameter does not exist. {np_kwd} gives {np_key_val}"
-                )
-
         # Find the appropriate keywords for the appropriate method (not sure
         # if data and uncertainty are ever used ...)
-        kwds2 = {"mask": {}, "meta": {}, "wcs": {}, "data": {}, "uncertainty": {}}
-        for i, kwd in kwds.items():
-            splitted = i.split("_", 1)
+        kwds2 = {'mask': {}, 'meta': {}, 'wcs': {},
+                 'data': {}, 'uncertainty': {}}
+        for i in kwds:
+            splitted = i.split('_', 1)
             try:
-                kwds2[splitted[0]][splitted[1]] = kwd
+                kwds2[splitted[0]][splitted[1]] = kwds[i]
             except KeyError:
-                raise KeyError(f"Unknown prefix {splitted[0]} for parameter {i}")
+                raise KeyError(f'Unknown prefix {splitted[0]} for parameter {i}')
 
         kwargs = {}
 
         # First check that the WCS allows the arithmetic operation
         if compare_wcs is None:
-            kwargs["wcs"] = None
-        elif compare_wcs in ["ff", "first_found"]:
-            if self.wcs is None and hasattr(operand, "wcs"):
-                kwargs["wcs"] = deepcopy(operand.wcs)
+            kwargs['wcs'] = None
+        elif compare_wcs in ['ff', 'first_found']:
+            if self.wcs is None:
+                kwargs['wcs'] = deepcopy(operand.wcs)
             else:
-                kwargs["wcs"] = deepcopy(self.wcs)
+                kwargs['wcs'] = deepcopy(self.wcs)
         else:
-            kwargs["wcs"] = self._arithmetic_wcs(
-                operation, operand, compare_wcs, **kwds2["wcs"]
-            )
+            kwargs['wcs'] = self._arithmetic_wcs(operation, operand,
+                                                 compare_wcs, **kwds2['wcs'])
 
-        # collapse operations on masked quantities/arrays which are supported by
-        # the astropy.utils.masked or np.ma modules should use those modules to
-        # do the arithmetic on the data and propagate masks.
-        use_masked_arith = operand is None and self.mask is not None
-        if use_masked_arith:
-            # if we're *including* masked values in the operation,
-            # use the astropy Masked module:
-            if not operation_ignores_mask:
-                # call the numpy operation on a Masked NDDataArray
-                # representation of the nddata, with units when available:
-                if self.unit is not None and not hasattr(self.data, "unit"):
-                    masked_input = Masked(self.data << self.unit, mask=self.mask)
-                else:
-                    masked_input = Masked(self.data, mask=self.mask)
-            # if we're *excluding* masked values in the operation,
-            # we use the numpy.ma module:
-            else:
-                masked_input = np.ma.masked_array(self.data, self.mask)
-            result = operation(masked_input, axis=axis)
-            # since result may be e.g. a float if operation is a sum over all axes,
-            # let's ensure that result is a masked array, since we'll assume this later:
-            if not hasattr(result, "mask"):
-                result = np.ma.masked_array(
-                    result, mask=np.zeros_like(result, dtype=bool)
-                )
-        else:
-            # Then calculate the resulting data (which can but needs not be a
-            # quantity)
-            result = self._arithmetic_data(
-                operation, operand, axis=axis, **kwds2["data"]
-            )
-
-        # preserve original units
-        if not hasattr(result, "unit") and hasattr(self, "unit"):
-            kwargs["unit"] = self.unit
+        # Then calculate the resulting data (which can but not needs to be a
+        # quantity)
+        result = self._arithmetic_data(operation, operand, **kwds2['data'])
 
         # Determine the other properties
         if propagate_uncertainties is None:
-            kwargs["uncertainty"] = None
+            kwargs['uncertainty'] = None
         elif not propagate_uncertainties:
             if self.uncertainty is None:
-                kwargs["uncertainty"] = deepcopy(operand.uncertainty)
+                kwargs['uncertainty'] = deepcopy(operand.uncertainty)
             else:
-                kwargs["uncertainty"] = deepcopy(self.uncertainty)
+                kwargs['uncertainty'] = deepcopy(self.uncertainty)
         else:
-            kwargs["uncertainty"] = self._arithmetic_uncertainty(
-                operation,
-                operand,
-                result,
-                uncertainty_correlation,
-                axis=axis,
-                **kwds2["uncertainty"],
-            )
-
-        # If both are None, there is nothing to do.
-        if self.psf is not None or (operand is not None and operand.psf is not None):
-            warnings.warn(
-                f"Not setting psf attribute during {operation.__name__}.",
-                AstropyUserWarning,
-            )
+            kwargs['uncertainty'] = self._arithmetic_uncertainty(
+                operation, operand, result, uncertainty_correlation,
+                **kwds2['uncertainty'])
 
         if handle_mask is None:
-            pass
-        elif hasattr(result, "mask"):
-            # if numpy.ma or astropy.utils.masked is being used, the constructor
-            # will pick up the mask from the masked object:
-            kwargs["mask"] = None
-        elif handle_mask in ["ff", "first_found"]:
+            kwargs['mask'] = None
+        elif handle_mask in ['ff', 'first_found']:
             if self.mask is None:
-                kwargs["mask"] = deepcopy(operand.mask)
+                kwargs['mask'] = deepcopy(operand.mask)
             else:
-                kwargs["mask"] = deepcopy(self.mask)
+                kwargs['mask'] = deepcopy(self.mask)
         else:
-            kwargs["mask"] = self._arithmetic_mask(
-                operation, operand, handle_mask, axis=axis, **kwds2["mask"]
-            )
+            kwargs['mask'] = self._arithmetic_mask(operation, operand,
+                                                   handle_mask,
+                                                   **kwds2['mask'])
 
         if handle_meta is None:
-            kwargs["meta"] = None
-        elif handle_meta in ["ff", "first_found"]:
+            kwargs['meta'] = None
+        elif handle_meta in ['ff', 'first_found']:
             if not self.meta:
-                kwargs["meta"] = deepcopy(operand.meta)
+                kwargs['meta'] = deepcopy(operand.meta)
             else:
-                kwargs["meta"] = deepcopy(self.meta)
+                kwargs['meta'] = deepcopy(self.meta)
         else:
-            kwargs["meta"] = self._arithmetic_meta(
-                operation, operand, handle_meta, **kwds2["meta"]
-            )
+            kwargs['meta'] = self._arithmetic_meta(
+                operation, operand, handle_meta, **kwds2['meta'])
 
         # Wrap the individual results into a new instance of the same class.
         return result, kwargs
 
     def _arithmetic_data(self, operation, operand, **kwds):
         """
-        Calculate the resulting data.
+        Calculate the resulting data
 
         Parameters
         ----------
@@ -395,46 +306,24 @@ class NDArithmeticMixin:
             array, but if any of the operands had a unit the return is a
             Quantity.
         """
+
         # Do the calculation with or without units
-        if self.unit is None and hasattr(operand, "data"):
-            if hasattr(operand, "unit") and operand.unit is None:
-                result = operation(self.data, operand.data)
-            else:
-                result = operation(
-                    # Convert between units if necessary. This previously used
-                    # the << operator, but that can produce unwanted type
-                    # upcasting, so we need to specify dtype=None explicitly,
-                    # effectively handing off dtype introspection to numpy at
-                    # runtime.
-                    Quantity(
-                        self.data, unit=dimensionless_unscaled, dtype=None, copy=None
-                    ),
-                    Quantity(operand.data, unit=operand.unit, dtype=None, copy=None),
-                )
-        elif hasattr(operand, "unit"):
-            if operand.unit is not None:
-                result = operation(
-                    Quantity(self.data, unit=self.unit, dtype=None, copy=None),
-                    Quantity(operand.data, unit=operand.unit, dtype=None, copy=None),
-                )
-            else:
-                result = operation(
-                    Quantity(self.data, unit=self.unit, dtype=None, copy=None),
-                    Quantity(
-                        operand.data, unit=dimensionless_unscaled, dtype=None, copy=None
-                    ),
-                )
-        elif operand is not None:
-            result = operation(
-                Quantity(self.data, unit=self.unit, dtype=None, copy=None),
-                Quantity(operand.data, unit=operand.unit, dtype=None, copy=None),
-            )
+        if self.unit is None and operand.unit is None:
+            result = operation(self.data, operand.data)
+        elif self.unit is None:
+            result = operation(self.data << dimensionless_unscaled,
+                               operand.data << operand.unit)
+        elif operand.unit is None:
+            result = operation(self.data << self.unit,
+                               operand.data << dimensionless_unscaled)
         else:
-            result = operation(self.data, axis=kwds["axis"])
+            result = operation(self.data << self.unit,
+                               operand.data << operand.unit)
 
         return result
 
-    def _arithmetic_uncertainty(self, operation, operand, result, correlation, **kwds):
+    def _arithmetic_uncertainty(self, operation, operand, result, correlation,
+                                **kwds):
         """
         Calculate the resulting uncertainty.
 
@@ -463,66 +352,51 @@ class NDArithmeticMixin:
             subclass that ``self`` had (or ``operand`` if self had no
             uncertainty). ``None`` only if both had no uncertainty.
         """
+
         # Make sure these uncertainties are NDUncertainties so this kind of
         # propagation is possible.
-        if self.uncertainty is not None and not isinstance(
-            self.uncertainty, NDUncertainty
-        ):
-            raise TypeError(
-                "Uncertainty propagation is only defined for "
-                "subclasses of NDUncertainty."
-            )
-        if (
-            operand is not None
-            and operand.uncertainty is not None
-            and not isinstance(operand.uncertainty, NDUncertainty)
-        ):
-            raise TypeError(
-                "Uncertainty propagation is only defined for "
-                "subclasses of NDUncertainty."
-            )
+        if (self.uncertainty is not None and
+                not isinstance(self.uncertainty, NDUncertainty)):
+            raise TypeError("Uncertainty propagation is only defined for "
+                            "subclasses of NDUncertainty.")
+        if (operand.uncertainty is not None and
+                not isinstance(operand.uncertainty, NDUncertainty)):
+            raise TypeError("Uncertainty propagation is only defined for "
+                            "subclasses of NDUncertainty.")
 
         # Now do the uncertainty propagation
         # TODO: There is no enforced requirement that actually forbids the
         # uncertainty to have negative entries but with correlation the
         # sign of the uncertainty DOES matter.
-        if self.uncertainty is None and (
-            not hasattr(operand, "uncertainty") or operand.uncertainty is None
-        ):
+        if self.uncertainty is None and operand.uncertainty is None:
             # Neither has uncertainties so the result should have none.
             return None
         elif self.uncertainty is None:
             # Create a temporary uncertainty to allow uncertainty propagation
             # to yield the correct results. (issue #4152)
             self.uncertainty = operand.uncertainty.__class__(None)
-            result_uncert = self.uncertainty.propagate(
-                operation, operand, result, correlation
-            )
+            result_uncert = self.uncertainty.propagate(operation, operand,
+                                                       result, correlation)
             # Delete the temporary uncertainty again.
             self.uncertainty = None
             return result_uncert
 
-        elif operand is not None and operand.uncertainty is None:
+        elif operand.uncertainty is None:
             # As with self.uncertainty is None but the other way around.
             operand.uncertainty = self.uncertainty.__class__(None)
-            result_uncert = self.uncertainty.propagate(
-                operation, operand, result, correlation
-            )
+            result_uncert = self.uncertainty.propagate(operation, operand,
+                                                       result, correlation)
             operand.uncertainty = None
             return result_uncert
 
         else:
             # Both have uncertainties so just propagate.
+            return self.uncertainty.propagate(operation, operand, result,
+                                              correlation)
 
-            # only supply the axis kwarg if one has been specified for a collapsing operation
-            axis_kwarg = dict(axis=kwds["axis"]) if "axis" in kwds else {}
-            return self.uncertainty.propagate(
-                operation, operand, result, correlation, **axis_kwarg
-            )
-
-    def _arithmetic_mask(self, operation, operand, handle_mask, axis=None, **kwds):
+    def _arithmetic_mask(self, operation, operand, handle_mask, **kwds):
         """
-        Calculate the resulting mask.
+        Calculate the resulting mask
 
         This is implemented as the piecewise ``or`` operation if both have a
         mask.
@@ -550,21 +424,17 @@ class NDArithmeticMixin:
             If neither had a mask ``None`` is returned. Otherwise
             ``handle_mask`` must create (and copy) the returned mask.
         """
+
         # If only one mask is present we need not bother about any type checks
-        if (
-            self.mask is None and operand is not None and operand.mask is None
-        ) or handle_mask is None:
+        if self.mask is None and operand.mask is None:
             return None
-        elif self.mask is None and operand is not None:
+        elif self.mask is None:
             # Make a copy so there is no reference in the result.
             return deepcopy(operand.mask)
-        elif operand is None or getattr(operand, "mask", None) is None:
-            # first condition lets through masks within collapse operations,
-            # second lets through masks when doing arithmetic on an
-            # operand without a mask:
+        elif operand.mask is None:
             return deepcopy(self.mask)
         else:
-            # Now let's calculate the resulting mask (operation enforces copy)
+            # Now lets calculate the resulting mask (operation enforces copy)
             return handle_mask(self.mask, operand.mask, **kwds)
 
     def _arithmetic_wcs(self, operation, operand, compare_wcs, **kwds):
@@ -602,7 +472,8 @@ class NDArithmeticMixin:
         result_wcs : any type
             The ``wcs`` of the first operand is returned.
         """
-        # ok, not really arithmetic but we need to check which wcs makes sense
+
+        # ok, not really arithmetics but we need to check which wcs makes sense
         # for the result and this is an ideal place to compare the two WCS,
         # too.
 
@@ -642,128 +513,40 @@ class NDArithmeticMixin:
         return handle_meta(self.meta, operand.meta, **kwds)
 
     @sharedmethod
-    @format_doc(_arit_doc, name="addition", op="+")
+    @format_doc(_arit_doc, name='addition', op='+')
     def add(self, operand, operand2=None, **kwargs):
-        return self._prepare_then_do_arithmetic(np.add, operand, operand2, **kwargs)
+        return self._prepare_then_do_arithmetic(np.add, operand, operand2,
+                                                **kwargs)
 
     @sharedmethod
-    @format_doc(_arit_doc, name="subtraction", op="-")
+    @format_doc(_arit_doc, name='subtraction', op='-')
     def subtract(self, operand, operand2=None, **kwargs):
-        return self._prepare_then_do_arithmetic(
-            np.subtract, operand, operand2, **kwargs
-        )
+        return self._prepare_then_do_arithmetic(np.subtract, operand, operand2,
+                                                **kwargs)
 
     @sharedmethod
     @format_doc(_arit_doc, name="multiplication", op="*")
     def multiply(self, operand, operand2=None, **kwargs):
-        return self._prepare_then_do_arithmetic(
-            np.multiply, operand, operand2, **kwargs
-        )
+        return self._prepare_then_do_arithmetic(np.multiply, operand, operand2,
+                                                **kwargs)
 
     @sharedmethod
     @format_doc(_arit_doc, name="division", op="/")
     def divide(self, operand, operand2=None, **kwargs):
-        return self._prepare_then_do_arithmetic(
-            np.true_divide, operand, operand2, **kwargs
-        )
+        return self._prepare_then_do_arithmetic(np.true_divide, operand,
+                                                operand2, **kwargs)
 
     @sharedmethod
-    def sum(self, **kwargs):
-        return self._prepare_then_do_arithmetic(np.sum, **kwargs)
-
-    @sharedmethod
-    def mean(self, **kwargs):
-        return self._prepare_then_do_arithmetic(np.mean, **kwargs)
-
-    @sharedmethod
-    def min(self, **kwargs):
-        # use the provided propagate_uncertainties if available, otherwise default is False:
-        propagate_uncertainties = kwargs.pop("propagate_uncertainties", None)
-        return self._prepare_then_do_arithmetic(
-            np.min, propagate_uncertainties=propagate_uncertainties, **kwargs
-        )
-
-    @sharedmethod
-    def max(self, **kwargs):
-        # use the provided propagate_uncertainties if available, otherwise default is False:
-        propagate_uncertainties = kwargs.pop("propagate_uncertainties", None)
-        return self._prepare_then_do_arithmetic(
-            np.max, propagate_uncertainties=propagate_uncertainties, **kwargs
-        )
-
-    @sharedmethod
-    def _convert_operand_class_with_suitable_dtype(
-        self_or_cls, target_cls: type[T_NDArith], operand, ref=None
-    ) -> T_NDArith:
-        """
-        Convert an operand to the target class, first converting Python scalars
-        to a NumPy dtype that preserves their expected casting behaviour under
-        arithmetic with a reference operand or dtype (see NEP 50,
-        https://numpy.org/neps/nep-0050-scalar-promotion.html).
-
-        Parameters
-        ----------
-        target_cls : class
-            Class to create an instance of, with ``operand`` as the argument.
-
-        operand : object convertible to ``target_cls`` (`~astropy.nddata.NDData`-like)
-
-        ref : ``NDData``-like, `~numpy.ndarray`-like or `~numpy.dtype`, optional
-            Reference operand/dtype with which arithmetic is to be performed.
-
-        Returns
-        -------
-        result : instance of ``target_cls``
-        """
-        # No need to do any special type conversion unless the operand is a
-        # numeric, non-numpy scalar (NB. when deprecating PYTHON_LT_3_12,
-        # "bytes" & "memoryview" *could* be replaced with "Buffer" here):
-        if (
-            ref is None
-            or not np.isscalar(operand)
-            or isinstance(operand, (np.number, str, bytes, memoryview))
-        ):
-            return target_cls(operand)
-
-        # Python scalars receive special "weak typing" treatment in NumPy 2
-        # (NEP 50) and need to be cast explicitly to the appropriate dtype
-        # before conversion to NDData, otherwise the instance just defaults to
-        # 64 bits, leading to unwanted upcasting in subsequent arithmetic,
-        # compared with NumPy. This weak typing does not apply to *lists* of
-        # Python scalars etc., which NumPy converts to arrays in the default
-        # way when doing arithmetic.
-
-        # The arg for result_type() below has to be convertible to an ndarray
-        # (including sub-classes like Quantity) or dtype, but cannot be a
-        # Python sequence (because it takes a list of args). Also, we can't do
-        # isinstance(ref, NDData) here, because it produces a circular import,
-        # but the following is at least as general:
-        if hasattr(ref, "data") and (
-            hasattr(ref.data, "__array__") or hasattr(ref.data, "__array_interface__")
-        ):
-            ref = ref.data  # grab ref array from NDData-like container
-        try:
-            dtype = np.result_type(ref, operand)
-        except TypeError:  # in case arg is a list/tuple/...
-            dtype = np.result_type(np.array(ref), operand)
-
-        # Convert scalar operand to a dtype appropriate for the ref:
-        operand = np.array(operand, dtype=dtype)
-
-        return target_cls(operand)
-
-    @sharedmethod
-    def _prepare_then_do_arithmetic(
-        self_or_cls, operation, operand=None, operand2=None, **kwargs
-    ):
-        """Intermediate method called by public arithmetic (i.e. ``add``)
+    def _prepare_then_do_arithmetic(self_or_cls, operation, operand, operand2,
+                                    **kwargs):
+        """Intermediate method called by public arithmetics (i.e. ``add``)
         before the processing method (``_arithmetic``) is invoked.
 
         .. warning::
             Do not override this method in subclasses.
 
         This method checks if it was called as instance or as class method and
-        then wraps the operands and the result from ``_arithmetic`` in the
+        then wraps the operands and the result from ``_arithmetics`` in the
         appropriate subclass.
 
         Parameters
@@ -793,6 +576,7 @@ class NDArithmeticMixin:
             # True means it was called on the instance, so self_or_cls is
             # a reference to self
             cls = self_or_cls.__class__
+
             if operand2 is None:
                 # Only one operand was given. Set operand2 to operand and
                 # operand to self so that we call the appropriate method of the
@@ -803,9 +587,7 @@ class NDArithmeticMixin:
                 # Convert the first operand to the class of this method.
                 # This is important so that always the correct _arithmetics is
                 # called later that method.
-                operand = self_or_cls._convert_operand_class_with_suitable_dtype(
-                    cls, operand, ref=operand2
-                )
+                operand = cls(operand)
 
         else:
             # It was used as classmethod so self_or_cls represents the cls
@@ -813,46 +595,22 @@ class NDArithmeticMixin:
 
             # It was called on the class so we expect two operands!
             if operand2 is None:
-                raise TypeError(
-                    "operand2 must be given when the method isn't "
-                    "called on an instance."
-                )
+                raise TypeError("operand2 must be given when the method isn't "
+                                "called on an instance.")
 
             # Convert to this class. See above comment why.
-            operand = self_or_cls._convert_operand_class_with_suitable_dtype(
-                cls, operand, ref=operand2
-            )
+            operand = cls(operand)
 
         # At this point operand, operand2, kwargs and cls are determined.
-        if operand2 is not None and not issubclass(
-            operand2.__class__, NDArithmeticMixin
-        ):
-            # Let's try to convert operand2 to the class of operand to allow for
-            # arithmetic operations with numbers, lists, numpy arrays, numpy masked
-            # arrays, astropy quantities, masked quantities and of other subclasses
-            # of NDData.
-            operand2 = self_or_cls._convert_operand_class_with_suitable_dtype(
-                cls, operand2, ref=operand.data
-            )
 
-            # Now call the _arithmetics method to do the arithmetic.
-            result, init_kwds = operand._arithmetic(operation, operand2, **kwargs)
-        elif issubclass(operand2.__class__, NDArithmeticMixin):
-            # calling as class method:
-            result, init_kwds = cls._arithmetic(
-                operand,
-                operation,
-                operand2,
-                **kwargs,
-            )
-        else:
-            # otherwise call the _arithmetic method on self for a collapse operation:
-            # for collapse operations, use astropy.utils.masked rather than handle_mask
-            result, init_kwds = self_or_cls._arithmetic(
-                operation,
-                operand2,
-                **kwargs,
-            )
+        # Let's try to convert operand2 to the class of operand to allows for
+        # arithmetic operations with numbers, lists, numpy arrays, numpy masked
+        # arrays, astropy quantities, masked quantities and of other subclasses
+        # of NDData.
+        operand2 = cls(operand2)
+
+        # Now call the _arithmetics method to do the arithmetics.
+        result, init_kwds = operand._arithmetic(operation, operand2, **kwargs)
 
         # Return a new class based on the result
         return cls(result, **init_kwds)

@@ -1,36 +1,24 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
-from __future__ import annotations
 
+import platform
 import warnings
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, Self
 
 import numpy as np
-import numpy.typing as npt
+from .index import get_index_by_names
 
 from astropy.utils.exceptions import AstropyUserWarning
 
-from ._typing import ColumnLike
-from .index import get_index_by_names
-from .row import Row
 
-if TYPE_CHECKING:
-    from .table import Table
-
-__all__ = ["ColumnGroups", "TableGroups"]
+__all__ = ['TableGroups', 'ColumnGroups']
 
 
-def table_group_by(
-    table: Table, keys: str | list[str] | tuple[str, ...] | Table | npt.NDArray
-) -> Table:
+def table_group_by(table, keys):
     # index copies are unnecessary and slow down _table_group_by
-    with table.index_mode("discard_on_copy"):
+    with table.index_mode('discard_on_copy'):
         return _table_group_by(table, keys)
 
 
-def _table_group_by(
-    table: Table, keys: str | list[str] | tuple[str, ...] | Table | npt.NDArray
-) -> Table:
+def _table_group_by(table, keys):
     """
     Get groups for ``table`` on specified ``keys``.
 
@@ -45,8 +33,8 @@ def _table_group_by(
     -------
     grouped_table : Table object with groups attr set accordingly
     """
-    from .serialize import represent_mixins_as_columns
     from .table import Table
+    from .serialize import represent_mixins_as_columns
 
     # Pre-convert string to tuple of strings, or Table to the underlying structured array
     if isinstance(keys, str):
@@ -55,11 +43,9 @@ def _table_group_by(
     if isinstance(keys, (list, tuple)):
         for name in keys:
             if name not in table.colnames:
-                raise ValueError(f"Table does not have key column {name!r}")
+                raise ValueError(f'Table does not have key column {name!r}')
             if table.masked and np.any(table[name].mask):
-                raise ValueError(
-                    f"Missing values in key column {name!r} are not allowed"
-                )
+                raise ValueError(f'Missing values in key column {name!r} are not allowed')
 
         # Make a column slice of the table without copying
         table_keys = table.__class__([table[key] for key in keys], copy=False)
@@ -71,35 +57,34 @@ def _table_group_by(
     elif isinstance(keys, (np.ndarray, Table)):
         table_keys = keys
         if len(table_keys) != len(table):
-            raise ValueError(
-                f"Input keys array length {len(table_keys)} does not match "
-                f"table length {len(table)}"
-            )
+            raise ValueError('Input keys array length {} does not match table length {}'
+                             .format(len(table_keys), len(table)))
         table_index = None
         grouped_by_table_cols = False
 
     else:
-        raise TypeError(
-            f"Keys input must be string, list, tuple, Table or numpy array, "
-            f"but got {type(keys)}"
-        )
-
-    # TODO: don't use represent_mixins_as_columns here, but instead ensure that
-    # keys_sort.argsort(kind="stable") works for all columns (including mixins).
+        raise TypeError('Keys input must be string, list, tuple, Table or numpy array, but got {}'
+                        .format(type(keys)))
 
     # If there is not already an available index and table_keys is a Table then ensure
     # that all cols (including mixins) are in a form that can sorted with the code below.
     if not table_index and isinstance(table_keys, Table):
-        table_keys_sort = represent_mixins_as_columns(table_keys)
-    else:
-        table_keys_sort = table_keys
+        table_keys = represent_mixins_as_columns(table_keys)
 
     # Get the argsort index `idx_sort`, accounting for particulars
-    # take advantage of index internal sort if possible
-    if table_index is not None:
-        idx_sort = table_index.sorted_data()
-    else:
-        idx_sort = table_keys_sort.argsort(kind="stable")
+    try:
+        # take advantage of index internal sort if possible
+        if table_index is not None:
+            idx_sort = table_index.sorted_data()
+        else:
+            idx_sort = table_keys.argsort(kind='mergesort')
+        stable_sort = True
+    except TypeError:
+        # Some versions (likely 1.6 and earlier) of numpy don't support
+        # 'mergesort' for all data types.  MacOSX (Darwin) doesn't have a stable
+        # sort by default, nor does Windows, while Linux does (or appears to).
+        idx_sort = table_keys.argsort()
+        stable_sort = platform.system() not in ('Darwin', 'Windows')
 
     # Finally do the actual sort of table_keys values
     table_keys = table_keys[idx_sort]
@@ -108,24 +93,26 @@ def _table_group_by(
     diffs = np.concatenate(([True], table_keys[1:] != table_keys[:-1], [True]))
     indices = np.flatnonzero(diffs)
 
+    # If the sort is not stable (preserves original table order) then sort idx_sort in
+    # place within each group.
+    if not stable_sort:
+        for i0, i1 in zip(indices[:-1], indices[1:]):
+            idx_sort[i0:i1].sort()
+
     # Make a new table and set the _groups to the appropriate TableGroups object.
     # Take the subset of the original keys at the indices values (group boundaries).
     out = table.__class__(table[idx_sort])
-    if len(table) == 0:
-        out_keys = table_keys
-        indices = np.array([], dtype=int)
-    else:
-        out_keys = table_keys[indices[:-1]]
+    out_keys = table_keys[indices[:-1]]
     if isinstance(out_keys, Table):
-        out_keys.meta["grouped_by_table_cols"] = grouped_by_table_cols
+        out_keys.meta['grouped_by_table_cols'] = grouped_by_table_cols
     out._groups = TableGroups(out, indices=indices, keys=out_keys)
 
     return out
 
 
-def column_group_by(column: ColumnLike, keys: Table | npt.NDArray) -> ColumnLike:
+def column_group_by(column, keys):
     """
-    Get groups for ``column`` on specified ``keys``.
+    Get groups for ``column`` on specified ``keys``
 
     Parameters
     ----------
@@ -138,30 +125,21 @@ def column_group_by(column: ColumnLike, keys: Table | npt.NDArray) -> ColumnLike
     -------
     grouped_column : Column object with groups attr set accordingly
     """
-    from .serialize import represent_mixins_as_columns
     from .table import Table
-
-    # TODO: don't use represent_mixins_as_columns here, but instead ensure that
-    # keys_sort.argsort(kind="stable") works for all columns (including mixins).
+    from .serialize import represent_mixins_as_columns
 
     if isinstance(keys, Table):
-        keys_sort = represent_mixins_as_columns(keys)
-    else:
-        keys_sort = keys
+        keys = represent_mixins_as_columns(keys)
+        keys = keys.as_array()
 
-    if len(keys_sort) != len(column):
-        raise ValueError(
-            f"Input keys array length {len(keys)} does not match "
-            f"column length {len(column)}"
-        )
+    if not isinstance(keys, np.ndarray):
+        raise TypeError(f'Keys input must be numpy array, but got {type(keys)}')
 
-    try:
-        idx_sort = keys_sort.argsort(kind="stable")
-    except AttributeError:
-        raise TypeError(
-            f"keys input ({keys.__class__.__name__}) must have an `argsort` method"
-        )
+    if len(keys) != len(column):
+        raise ValueError('Input keys array length {} does not match column length {}'
+                         .format(len(keys), len(column)))
 
+    idx_sort = keys.argsort()
     keys = keys[idx_sort]
 
     # Get all keys
@@ -176,34 +154,6 @@ def column_group_by(column: ColumnLike, keys: Table | npt.NDArray) -> ColumnLike
     return out
 
 
-def _find_table_keys_mask(keys: Table, key: Any) -> npt.NDArray:
-    """
-    Return a boolean mask of the rows of the group ``keys`` table matching ``key``.
-
-    For keys with a single column, ``key`` can be a scalar value or a length-1
-    tuple or list. For keys with multiple columns, ``key`` must be a tuple or
-    list with one value per key column. In either case ``key`` can also be a
-    `~astropy.table.Row`, for instance one of the rows of ``keys``.
-    """
-    if isinstance(key, Row):
-        key = tuple(key)
-
-    colnames = keys.colnames
-    if not isinstance(key, (tuple, list)) and len(colnames) == 1:
-        mask = keys[colnames[0]] == key
-    elif isinstance(key, (tuple, list)):
-        if len(key) != len(colnames):
-            raise ValueError(
-                f"Key tuple must have length {len(colnames)} (number of key columns)"
-            )
-        mask = np.ones(len(keys), dtype=bool)
-        for col_name, val in zip(colnames, key):
-            mask &= keys[col_name] == val
-    else:
-        raise ValueError("Key must be a tuple or list when grouped by multiple columns")
-    return mask
-
-
 class BaseGroups:
     """
     A class to represent groups within a table of heterogeneous data.
@@ -212,18 +162,15 @@ class BaseGroups:
       - ``indices``: index values in parent table or column corresponding to group boundaries
       - ``aggregate()``: method to create new table by aggregating within groups
     """
-
     @property
-    def parent(self) -> ColumnLike | Table:
-        return (
-            self.parent_column if isinstance(self, ColumnGroups) else self.parent_table
-        )
+    def parent(self):
+        return self.parent_column if isinstance(self, ColumnGroups) else self.parent_table
 
-    def __iter__(self) -> Self:
+    def __iter__(self):
         self._iter_index = 0
         return self
 
-    def next(self) -> ColumnLike | Table:
+    def next(self):
         ii = self._iter_index
         if ii < len(self.indices) - 1:
             i0, i1 = self.indices[ii], self.indices[ii + 1]
@@ -231,12 +178,9 @@ class BaseGroups:
             return self.parent[i0:i1]
         else:
             raise StopIteration
-
     __next__ = next
 
-    def __getitem__(
-        self, item: int | np.integer | slice | npt.NDArray
-    ) -> ColumnLike | Table:
+    def __getitem__(self, item):
         parent = self.parent
 
         if isinstance(item, (int, np.integer)):
@@ -248,143 +192,87 @@ class BaseGroups:
             try:
                 i0s, i1s = indices0[item], indices1[item]
             except Exception as err:
-                raise TypeError(
-                    "Index item for groups attribute must be a slice, "
-                    "numpy mask or int array"
-                ) from err
+                raise TypeError('Index item for groups attribute must be a slice, '
+                                'numpy mask or int array') from err
             mask = np.zeros(len(parent), dtype=bool)
             # Is there a way to vectorize this in numpy?
             for i0, i1 in zip(i0s, i1s):
                 mask[i0:i1] = True
             out = parent[mask]
             out.groups._keys = parent.groups.keys[item]
-            out.groups._indices = (
-                np.array([], dtype=int)  # No selected groups so no indices
-                if len(out) == 0
-                else np.concatenate([[0], np.cumsum(i1s - i0s)])
-            )
+            out.groups._indices = np.concatenate([[0], np.cumsum(i1s - i0s)])
 
         return out
 
-    def get_group(self, key: Any) -> ColumnLike | Table:
-        """
-        Find the group for a given key.
+    def __repr__(self):
+        return f'<{self.__class__.__name__} indices={self.indices}>'
 
-        Parameters
-        ----------
-        key : tuple, list, `~astropy.table.Row`, or single value
-            The key to find. If the table was grouped by multiple columns,
-            a tuple, list, or `~astropy.table.Row` (e.g. one of the rows of
-            ``keys``) should be provided.
-
-        Returns
-        -------
-        out : `~astropy.table.Table` or `~astropy.table.Column`
-            The subset of the parent table or column corresponding to the group.
-
-        Raises
-        ------
-        KeyError
-            If no group matches ``key``.
-        ValueError
-            If ``key`` does not match the number of key columns.
-        """
-        mask = self._find_group_mask(key)
-
-        idx = np.flatnonzero(mask)
-        if len(idx) == 0:
-            raise KeyError(key)
-
-        return self[idx[0]]
-
-    def _find_group_mask(self, key: Any) -> npt.NDArray:
-        raise NotImplementedError("Subclasses must implement _find_group_mask")
-
-    def __repr__(self) -> str:
-        return f"<{self.__class__.__name__} indices={self.indices}>"
-
-    def __len__(self) -> int:
-        _len = len(self.indices)
-        if _len == 1:
-            # Should never happen, indices should either have length = 0 or length >= 2.
-            raise RuntimeError("malformed groups.indices with length=1, this is a bug")
-        return _len - 1 if _len > 0 else 0
+    def __len__(self):
+        return len(self.indices) - 1
 
 
 class ColumnGroups(BaseGroups):
-    def __init__(
-        self,
-        parent_column: ColumnLike,
-        indices: npt.NDArray | None = None,
-        keys: Table | npt.NDArray | None = None,
-    ) -> None:
+    def __init__(self, parent_column, indices=None, keys=None):
         self.parent_column = parent_column  # parent Column
         self.parent_table = parent_column.info.parent_table
         self._indices = indices
         self._keys = keys
 
     @property
-    def indices(self) -> npt.NDArray:
+    def indices(self):
         # If the parent column is in a table then use group indices from table
-        if self.parent_table is not None:
+        if self.parent_table:
             return self.parent_table.groups.indices
         else:
             if self._indices is None:
-                # No explicit groups have been defined so default to a single group if
-                # the column has any rows, otherwise return an empty array of indices to
-                # match what group_by() does for an empty column.
-                _len = len(self.parent_column)
-                return np.array([0, _len]) if _len > 0 else np.array([], dtype=int)
+                return np.array([0, len(self.parent_column)])
             else:
                 return self._indices
 
     @property
-    def keys(self) -> Table | npt.NDArray | None:
+    def keys(self):
         # If the parent column is in a table then use group indices from table
-        if self.parent_table is not None:
+        if self.parent_table:
             return self.parent_table.groups.keys
         else:
             return self._keys
 
-    def _find_group_mask(self, key: Any) -> npt.NDArray:
-        from .table import Table
+    def aggregate(self, func):
+        from .column import MaskedColumn, Column
+        from astropy.utils.compat import NUMPY_LT_1_20
 
-        # The keys are a Table if the column is in a grouped table or if it was
-        # grouped by a Table, otherwise they are an array of key values.
-        keys = self.keys
-        if isinstance(keys, Table):
-            return _find_table_keys_mask(keys, key)
-
-        return keys == key
-
-    def aggregate(self, func: Callable[..., Any]) -> ColumnLike:
         i0s, i1s = self.indices[:-1], self.indices[1:]
         par_col = self.parent_column
+        masked = isinstance(par_col, MaskedColumn)
+        reduceat = hasattr(func, 'reduceat')
+        sum_case = func is np.sum
+        mean_case = func is np.mean
         try:
-            # Short-cut for cases where .reduceat is known to work well.
-            if (
-                isinstance(par_col, np.ndarray)
-                and not hasattr(par_col, "mask")
-                and (hasattr(func, "reduceat") or func is np.sum or func is np.mean)
-            ):
-                if func is np.mean:
+            if not masked and (reduceat or sum_case or mean_case):
+                # For numpy < 1.20 there is a bug where reduceat will fail to
+                # raise an exception for mixin columns that do not support the
+                # operation. For details see:
+                # https://github.com/astropy/astropy/pull/12825#issuecomment-1082412447
+                # Instead we try the function directly with a 2-element version
+                # of the column
+                if NUMPY_LT_1_20 and not isinstance(par_col, Column) and len(par_col) > 0:
+                    func(par_col[[0, 0]])
+
+                if mean_case:
                     vals = np.add.reduceat(par_col, i0s) / np.diff(self.indices)
                 else:
-                    if func is np.sum:
+                    if sum_case:
                         func = np.add
                     vals = func.reduceat(par_col, i0s)
             else:
-                # Count on class initializer to be able to concatenate lists.
-                vals = [func(par_col[i0:i1]) for i0, i1 in zip(i0s, i1s)]
+                vals = np.array([func(par_col[i0: i1]) for i0, i1 in zip(i0s, i1s)])
             out = par_col.__class__(vals)
         except Exception as err:
-            raise TypeError(
-                f"Cannot aggregate column '{par_col.info.name}' "
-                f"with type '{par_col.info.dtype}': {err}"
-            ) from err
+            raise TypeError("Cannot aggregate column '{}' with type '{}': {}"
+                            .format(par_col.info.name, par_col.info.dtype, err)) from err
 
         out_info = out.info
-        for attr in ("name", "unit", "format", "description", "meta"):
+        for attr in ('name', 'unit', 'format', 'description', 'meta'):
             try:
                 setattr(out_info, attr, getattr(par_col.info, attr))
             except AttributeError:
@@ -392,7 +280,7 @@ class ColumnGroups(BaseGroups):
 
         return out
 
-    def filter(self, func: Callable[[ColumnLike], bool]) -> ColumnLike:
+    def filter(self, func):
         """
         Filter groups in the Column based on evaluating function ``func`` on each
         group sub-table.
@@ -427,18 +315,13 @@ class ColumnGroups(BaseGroups):
 
 
 class TableGroups(BaseGroups):
-    def __init__(
-        self,
-        parent_table: Table,
-        indices: npt.NDArray | None = None,
-        keys: Table | npt.NDArray | None = None,
-    ) -> None:
+    def __init__(self, parent_table, indices=None, keys=None):
         self.parent_table = parent_table  # parent Table
         self._indices = indices
         self._keys = keys
 
     @property
-    def key_colnames(self) -> list[str] | tuple[str, ...]:
+    def key_colnames(self):
         """
         Return the names of columns in the parent table that were used for grouping.
         """
@@ -446,23 +329,17 @@ class TableGroups(BaseGroups):
         # differently in aggregation.  In this case keys will be a Table with
         # keys.meta['grouped_by_table_cols'] == True.  Keys might not be a Table so we
         # need to handle this.
-        grouped_by_table_cols = getattr(self.keys, "meta", {}).get(
-            "grouped_by_table_cols", False
-        )
+        grouped_by_table_cols = getattr(self.keys, 'meta', {}).get('grouped_by_table_cols', False)
         return self.keys.colnames if grouped_by_table_cols else ()
 
     @property
-    def indices(self) -> npt.NDArray:
+    def indices(self):
         if self._indices is None:
-            # No explicit groups have been defined so default to a single group if
-            # the table has any rows, otherwise return an empty array of indices to
-            # match what group_by() does for an empty table.
-            _len = len(self.parent_table)
-            return np.array([0, _len]) if _len > 0 else np.array([], dtype=int)
+            return np.array([0, len(self.parent_table)])
         else:
             return self._indices
 
-    def aggregate(self, func: Callable[..., Any]) -> Table:
+    def aggregate(self, func):
         """
         Aggregate each group in the Table into a single row by applying the reduction
         function ``func`` to group values in each column.
@@ -477,6 +354,7 @@ class TableGroups(BaseGroups):
         out : Table
             New table with the aggregated rows.
         """
+
         i0s = self.indices[:-1]
         out_cols = []
         parent_table = self.parent_table
@@ -496,9 +374,7 @@ class TableGroups(BaseGroups):
 
         return parent_table.__class__(out_cols, meta=parent_table.meta)
 
-    def filter(
-        self, func: Callable[[Table, list[str] | tuple[str, ...]], bool]
-    ) -> Table:
+    def filter(self, func):
         """
         Filter groups in the Table based on evaluating function ``func`` on each
         group sub-table.
@@ -536,8 +412,5 @@ class TableGroups(BaseGroups):
         return self[mask]
 
     @property
-    def keys(self) -> Table | npt.NDArray | None:
+    def keys(self):
         return self._keys
-
-    def _find_group_mask(self, key: Any) -> npt.NDArray:
-        return _find_table_keys_mask(self.keys, key)

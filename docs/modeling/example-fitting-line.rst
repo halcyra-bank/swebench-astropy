@@ -27,11 +27,11 @@ a realistic example.
     # generate x, y data non-uniformly spaced in x
     # add noise to y measurements
     npts = 30
-    rng = np.random.default_rng(10)
-    x = rng.uniform(0.0, 10.0, npts)
+    np.random.seed(10)
+    x = np.random.uniform(0.0, 10.0, npts)
     y = line_orig(x)
-    yunc = np.absolute(rng.normal(0.5, 2.5, npts))
-    y += rng.normal(0.0, yunc, npts)
+    yunc = np.absolute(np.random.normal(0.5, 2.5, npts))
+    y += np.random.normal(0.0, yunc, npts)
 
     # initialize a linear fitter
     fit = fitting.LinearLSQFitter()
@@ -43,12 +43,13 @@ a realistic example.
     fitted_line = fit(line_init, x, y)
 
     # plot
-    fig, ax = plt.subplots()
-    ax.plot(x, y, 'ko', label='Data')
-    ax.plot(x, line_orig(x), 'b-', label='Simulation Model')
-    ax.plot(x, fitted_line(x), 'k-', label='Fitted Model')
-    ax.set(xlabel='x', ylabel='y')
-    ax.legend()
+    plt.figure()
+    plt.plot(x, y, 'ko', label='Data')
+    plt.plot(x, line_orig(x), 'b-', label='Simulation Model')
+    plt.plot(x, fitted_line(x), 'k-', label='Fitted Model')
+    plt.xlabel('x')
+    plt.ylabel('y')
+    plt.legend()
 
 Fit using uncertainties
 -----------------------
@@ -70,11 +71,11 @@ Gaussian errors, the weights to pass to the fitting are 1/unc.
     # generate x, y data non-uniformly spaced in x
     # add noise to y measurements
     npts = 30
-    rng = np.random.default_rng(10)
-    x = rng.uniform(0.0, 10.0, npts)
+    np.random.seed(10)
+    x = np.random.uniform(0.0, 10.0, npts)
     y = line_orig(x)
-    yunc = np.absolute(rng.normal(0.5, 2.5, npts))
-    y += rng.normal(0.0, yunc, npts)
+    yunc = np.absolute(np.random.normal(0.5, 2.5, npts))
+    y += np.random.normal(0.0, yunc, npts)
 
     # initialize a linear fitter
     fit = fitting.LinearLSQFitter()
@@ -86,12 +87,13 @@ Gaussian errors, the weights to pass to the fitting are 1/unc.
     fitted_line = fit(line_init, x, y, weights=1.0/yunc)
 
     # plot
-    fig, ax = plt.subplots()
-    ax.errorbar(x, y, yerr=yunc, fmt='ko', label='Data')
-    ax.plot(x, line_orig(x), 'b-', label='Simulation Model')
-    ax.plot(x, fitted_line(x), 'k-', label='Fitted Model')
-    ax.set(xlabel='x', ylabel='y')
-    ax.legend()
+    plt.figure()
+    plt.errorbar(x, y, yerr=yunc, fmt='ko', label='Data')
+    plt.plot(x, line_orig(x), 'b-', label='Simulation Model')
+    plt.plot(x, fitted_line(x), 'k-', label='Fitted Model')
+    plt.xlabel('x')
+    plt.ylabel('y')
+    plt.legend()
 
 Iterative fitting using sigma clipping
 --------------------------------------
@@ -116,11 +118,11 @@ have the same uncertainties for the sigma clipping decision.
     # generate x, y data non-uniformly spaced in x
     # add noise to y measurements
     npts = 30
-    rng = np.random.default_rng(10)
-    x = rng.uniform(0.0, 10.0, npts)
+    np.random.seed(10)
+    x = np.random.uniform(0.0, 10.0, npts)
     y = line_orig(x)
-    yunc = np.absolute(rng.normal(0.5, 2.5, npts))
-    y += rng.normal(0.0, yunc, npts)
+    yunc = np.absolute(np.random.normal(0.5, 2.5, npts))
+    y += np.random.normal(0.0, yunc, npts)
 
     # make true outliers
     y[3] = line_orig(x[3]) + 6 * yunc[3]
@@ -140,10 +142,11 @@ have the same uncertainties for the sigma clipping decision.
     filtered_data = np.ma.masked_array(y, mask=mask)
 
     # plot
-    fig, ax = plt.subplots()
-    ax.errorbar(x, y, yerr=yunc, fmt="ko", fillstyle="none", label="Clipped Data")
-    ax.plot(x, filtered_data, "ko", label="Fitted Data")
-    ax.plot(x, line_orig(x), 'b-', label='Simulation Model')
-    ax.plot(x, fitted_line(x), 'k-', label='Fitted Model')
-    ax.set(xlabel='x', ylabel='y')
-    ax.legend()
+    plt.figure()
+    plt.errorbar(x, y, yerr=yunc, fmt="ko", fillstyle="none", label="Clipped Data")
+    plt.plot(x, filtered_data, "ko", label="Fitted Data")
+    plt.plot(x, line_orig(x), 'b-', label='Simulation Model')
+    plt.plot(x, fitted_line(x), 'k-', label='Fitted Model')
+    plt.xlabel('x')
+    plt.ylabel('y')
+    plt.legend()

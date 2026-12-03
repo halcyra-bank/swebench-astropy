@@ -1,13 +1,12 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
-from astropy.coordinates.attributes import TimeAttribute
-from astropy.coordinates.baseframe import base_doc
 from astropy.utils.decorators import format_doc
-
-from .baseradec import BaseRADecFrame, doc_components
+from astropy.coordinates.attributes import TimeAttribute
 from .utils import DEFAULT_OBSTIME
+from astropy.coordinates.baseframe import base_doc
+from .baseradec import BaseRADecFrame, doc_components
 
-__all__ = ["HCRS"]
+__all__ = ['HCRS']
 
 
 doc_footer = """
@@ -40,9 +39,6 @@ class HCRS(BaseRADecFrame):
     The frame attributes are listed under **Other Parameters**.
     """
 
-    obstime = TimeAttribute(
-        default=DEFAULT_OBSTIME, doc="The reference time (e.g., time of observation)"
-    )
-
+    obstime = TimeAttribute(default=DEFAULT_OBSTIME)
 
 # Transformations are defined in icrs_circ_transforms.py

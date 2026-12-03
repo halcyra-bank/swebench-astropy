@@ -89,15 +89,16 @@ an overlapping wavelength region from 4 to 6.
    >>> amp2 = area / np.sqrt(2.0 * math.pi * sigma2 ** 2)
 
    >>> # segment 1
-   >>> rng = np.random.default_rng(147)
+   >>> np.random.seed(0)
    >>> x1 = np.linspace(1.0, 6.0, 200)
    >>> y1 = amp1 * np.exp(-0.5 * (x1 - mean) ** 2 / sigma1 ** 2)
-   >>> y1 += rng.normal(0.0, noise, x1.shape)
+   >>> y1 += np.random.normal(0.0, noise, x1.shape)
 
    >>> # segment 2
+   >>> np.random.seed(0)
    >>> x2 = np.linspace(4.0, 10.0, 200)
    >>> y2 = amp2 * np.exp(-0.5 * (x2 - mean) ** 2 / sigma2 ** 2)
-   >>> y2 += rng.normal(0.0, noise, x2.shape)
+   >>> y2 += np.random.normal(0.0, noise, x2.shape)
 
 Now define the models to be fit and fitter to use.  Then fit the two simulated
 datasets.
@@ -128,7 +129,7 @@ AreaGaussian1 parameters
    >>> print(gjf1.param_names)
    ('area', 'mean', 'stddev')
    >>> print(gjf1.parameters)
-   [1.49824019 5.10494804 0.19918175]
+   [1.48697226 5.09826068 0.19761087]
 
 AreaGaussian2 parameters
 
@@ -137,7 +138,7 @@ AreaGaussian2 parameters
    >>> print(gjf1.param_names)
    ('area', 'mean', 'stddev')
    >>> print(gjf2.parameters)
-   [1.49824019 5.10494804 0.39860611]
+   [1.48697226 5.09826068 0.4015368 ]
 
 
 The simulated data and best fit models can be plotted showing good agreement
@@ -199,15 +200,16 @@ between the two AreaGaussian1D models and the two spectral segments.
    amp2 = area / np.sqrt(2.0 * math.pi * sigma2 ** 2)
 
    # segment 1
-   rng = np.random.default_rng(147)
+   np.random.seed(0)
    x1 = np.linspace(1.0, 6.0, 200)
    y1 = amp1 * np.exp(-0.5 * (x1 - mean) ** 2 / sigma1 ** 2)
-   y1 += rng.normal(0.0, noise, x1.shape)
+   y1 += np.random.normal(0.0, noise, x1.shape)
 
    # segment 2
+   np.random.seed(0)
    x2 = np.linspace(4.0, 10.0, 200)
    y2 = amp2 * np.exp(-0.5 * (x2 - mean) ** 2 / sigma2 ** 2)
-   y2 += rng.normal(0.0, noise, x2.shape)
+   y2 += np.random.normal(0.0, noise, x2.shape)
 
    # define the two models to be fit
    gjf1 = AreaGaussian1D(area=1.0, mean=5.0, stddev=1.0)
@@ -222,10 +224,11 @@ between the two AreaGaussian1D models and the two spectral segments.
    g12 = fit_joint(x1, y1, x2, y2)
 
    # Plot the data with the best-fit models
-   fig, ax = plt.subplots(figsize=(8, 5))
-   ax.plot(x1, y1, "bo", alpha=0.25)
-   ax.plot(x2, y2, "go", alpha=0.25)
-   ax.plot(x1, gjf1(x1), "b--", label="AreaGaussian1")
-   ax.plot(x2, gjf2(x2), "g--", label="AreaGaussian2")
-   ax.set(xlabel="Wavelength", ylabel="Flux")
-   ax.legend(loc=2)
+   plt.figure(figsize=(8, 5))
+   plt.plot(x1, y1, "bo", alpha=0.25)
+   plt.plot(x2, y2, "go", alpha=0.25)
+   plt.plot(x1, gjf1(x1), "b--", label="AreaGaussian1")
+   plt.plot(x2, gjf2(x2), "g--", label="AreaGaussian2")
+   plt.xlabel("Wavelength")
+   plt.ylabel("Flux")
+   plt.legend(loc=2)

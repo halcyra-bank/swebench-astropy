@@ -20,7 +20,7 @@ For the example in the following page we start from the example introduced in
 
     import matplotlib.pyplot as plt
 
-    fig, ax = plt.subplots(subplot_kw=dict(projection=wcs))
+    ax = plt.subplot(projection=wcs)
     ax.imshow(hdu.data, vmin=-2.e-5, vmax=2.e-4, origin='lower')
 
 .. _coordinateobjects:
@@ -161,32 +161,11 @@ The syntax for the format string is the following:
 ``'%d'``              ``'15'``
 ==================== ====================
 
-All the ``h...``, ``d...``, ``m...``, and ``s...`` formats should be used for
+All the ``h...``, ``d...``, ``m...``, and ``s...`` formats can be used for
 angular coordinate axes, while the ``x...`` format or valid Python formats
 (see `String Formatting Operations
 <https://docs.python.org/3/library/stdtypes.html#string-formatting>`_) should
 be used for non-angular coordinate axes.
-
-For decimal formats, such as ``d.dd`` or ``x.xxx``, the units are shown by
-default, and can be disabled by using ``show_decimal_unit``, e.g.:
-
-.. plot::
-   :context:
-   :include-source:
-   :align: center
-
-    lon.set_major_formatter('d.dd', show_decimal_unit=False)
-    lat.set_major_formatter('d.ddd')
-
-For any of the angular coordinate formats, one can prefix the format string
-with ``+`` to specify that the sign be included even for positive values, e.g.:
-
-==================== ====================
-       format              result
-==================== ====================
-``'+dd:mm:ss'``       ``'+15d23m32s'``
-``'+s.ss'``           ``'+55412.03'``
-==================== ====================
 
 The separators for angular coordinate tick labels can also be set by
 specifying a string or a tuple.
@@ -243,23 +222,10 @@ We can apply this to the previous example:
    :align: center
 
     from astropy import units as u
-    lon.set_ticks(spacing=10 * u.arcmin, color='yellow')
-    lat.set_ticks(spacing=10 * u.arcmin, color='orange')
+    lon.set_ticks(spacing=10 * u.arcmin, color='white')
+    lat.set_ticks(spacing=10 * u.arcmin, color='white')
     lon.set_ticklabel(exclude_overlapping=True)
     lat.set_ticklabel(exclude_overlapping=True)
-
-By default, repeated parts of tick labels (e.g., the whole degrees or hour
-angle) are omitted to keep the tick labels shorter.  If this simplification
-results in confusing tick labels, this behavior can be disabled by specifying
-``simplify=False``:
-
-.. plot::
-   :context:
-   :include-source:
-   :align: center
-
-   lon.set_ticklabel(simplify=False)
-   lat.set_ticklabel(simplify=False)
 
 Minor ticks
 ***********
@@ -282,19 +248,15 @@ specified.
 Tick, tick label, and axis label position
 *****************************************
 
-By default, WCSAxes automatically decides which coordinates to show on which axes
-in order to minimize cases where some coordinates have no or too few tick labels.
-In addition, in the cases of 2-d WCS and rectangular frames the ticks for both coordinates are shown on all axes.
-
-However, this automated behavior can be overridden and positions can be
-explicitly specified for different coordinates using the
-:meth:`~astropy.visualization.wcsaxes.coordinate_helpers.CoordinateHelper.set_ticks_position`,
-:meth:`~astropy.visualization.wcsaxes.coordinate_helpers.CoordinateHelper.set_ticklabel_position`, and
-:meth:`~astropy.visualization.wcsaxes.coordinate_helpers.CoordinateHelper.set_axislabel_position` methods,
-which each
-take a string or sequence that can contain any or several of ``l``, ``b``, ``r``, or ``t``
+By default, the tick and axis labels for the first coordinate are shown on the
+x-axis, and the tick and axis labels for the second coordinate are shown on
+the y-axis. In addition, the ticks for both coordinates are shown on all axes.
+This can be customized using the
+:meth:`~astropy.visualization.wcsaxes.coordinate_helpers.CoordinateHelper.set_ticks_position` and
+:meth:`~astropy.visualization.wcsaxes.coordinate_helpers.CoordinateHelper.set_ticklabel_position` methods, which each
+take a string that can contain any or several of ``l``, ``b``, ``r``, or ``t``
 (indicating the ticks or tick labels should be shown on the left, bottom,
-right, or top axes respectively), e.g:
+right, or top axes respectively):
 
 .. plot::
    :context:
@@ -308,42 +270,25 @@ right, or top axes respectively), e.g:
     lat.set_ticklabel_position('lr')
     lat.set_axislabel_position('lr')
 
-In practice, in the above example you should be able to specify just the tick label positions:
-
-.. plot::
-   :context:
-   :nofigs:
-   :include-source:
-   :align: center
-
-    lon.set_ticklabel_position('bt')
-    lat.set_ticklabel_position('lr')
-
-because the ticks and axis labels default to being shown on the same axes as the
-tick labels.
-
-If you want to switch back to automated positioning, you can specify a string with
-a single ``#``:
+We can set the defaults back using:
 
 .. plot::
    :context:
    :include-source:
    :align: center
 
-    lon.set_ticks_position('#')
-    lon.set_ticklabel_position('#')
-    lon.set_axislabel_position('#')
-    lat.set_ticks_position('#')
-    lat.set_ticklabel_position('#')
-    lat.set_axislabel_position('#')
-
-The ``#`` indicates that the positions should be re-assigned dynamically every
-time the axes are drawn.
+    lon.set_ticks_position('all')
+    lon.set_ticklabel_position('b')
+    lon.set_axislabel_position('b')
+    lat.set_ticks_position('all')
+    lat.set_ticklabel_position('l')
+    lat.set_axislabel_position('l')
 
 On plots with elliptical frames, three alternate tick positions are supported:
 ``c`` for the outer circular or elliptical border, ``h`` for the horizontal
 axis (which is usually the major axis of the ellipse), and ``v`` for the
 vertical axis (which is usually the minor axis of the ellipse).
+
 
 Hiding ticks and tick labels
 ****************************
@@ -387,7 +332,19 @@ Coordinate grid
 
 Since the properties of a coordinate grid are linked to the properties of the
 ticks and labels, grid lines 'belong' to the coordinate objects described
-above.  You can draw the grid for all coordinates at once:
+above. For example, you can show a grid with yellow lines for RA and orange lines
+for declination with:
+
+.. plot::
+   :context:
+   :include-source:
+   :align: center
+
+    lon.grid(color='yellow', alpha=0.5, linestyle='solid')
+    lat.grid(color='orange', alpha=0.5, linestyle='solid')
+
+For convenience, you can also simply draw a grid for all the coordinates in
+one command:
 
 .. plot::
    :context:
@@ -398,35 +355,3 @@ above.  You can draw the grid for all coordinates at once:
 
 .. note:: If you use the pyplot interface, you can also plot the grid using
           ``plt.grid()``.
-
-Alternatively, you can draw the grid with different colors for the different
-coordinates.  For example, you can show a grid with yellow lines for RA and
-orange lines for declination with:
-
-.. plot::
-   :context:
-   :include-source:
-   :align: center
-
-    lon.grid(color='yellow', alpha=0.5, linestyle='solid')
-    lat.grid(color='orange', alpha=0.5, linestyle='solid')
-
-
-Interior ticks and tick labels
-******************************
-
-The default locations of ticks and tick labels for the rectangular frame are the
-edges of the frame.  To place ticks or tick labels in the interior of the plot,
-one needs to add a "tickable" gridline.  Here we create one called ``i`` at the
-constant longitude of -10 arcmin, and then specify that it should have latitude
-ticks.
-
-.. plot::
-   :context:
-   :include-source:
-   :align: center
-
-    lon.add_tickable_gridline('i', -10*u.arcmin)
-
-    lat.set_ticks_position('li')
-    lat.set_ticklabel_position('li')

@@ -3,7 +3,8 @@ A simple class to manage a piece of global science state.  See
 :ref:`astropy:config-developer` for more details.
 """
 
-__all__ = ["ScienceState"]
+
+__all__ = ['ScienceState']
 
 
 class _ScienceStateContext:
@@ -36,6 +37,7 @@ class ScienceState:
 
     Examples
     --------
+
     ::
 
         class MyState(ScienceState):

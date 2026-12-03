@@ -4,24 +4,19 @@ This package contains functions for reading and writing QDP tables that are
 not meant to be used directly, but instead are available as readers/writers in
 `astropy.table`. See :ref:`astropy:table_io` for more details.
 """
-
-import copy
-import os
 import re
-import warnings
+import copy
 from collections.abc import Iterable
-from pathlib import Path
-
 import numpy as np
-
-from astropy.table import Table
+import warnings
 from astropy.utils.exceptions import AstropyUserWarning
+from astropy.table import Table
 
-from . import basic, core
+from . import core, basic
 
 
 def _line_type(line, delimiter=None):
-    """Interpret a QDP file line.
+    """Interpret a QDP file line
 
     Parameters
     ----------
@@ -62,34 +57,34 @@ def _line_type(line, delimiter=None):
         ...
     ValueError: Unrecognized QDP line...
     """
-    _decimal_re = r"[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?"
-    _command_re = r"READ [TS]ERR(\s+[0-9]+)+"
+    _decimal_re = r'[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?'
+    _command_re = r'READ [TS]ERR(\s+[0-9]+)+'
 
     sep = delimiter
     if delimiter is None:
-        sep = r"\s+"
-    _new_re = rf"NO({sep}NO)+"
-    _data_re = rf"({_decimal_re}|NO|[-+]?nan)({sep}({_decimal_re}|NO|[-+]?nan))*)"
-    _type_re = rf"^\s*((?P<command>{_command_re})|(?P<new>{_new_re})|(?P<data>{_data_re})?\s*(\!(?P<comment>.*))?\s*$"
-    _line_type_re = re.compile(_type_re, re.IGNORECASE)
+        sep = r'\s+'
+    _new_re = rf'NO({sep}NO)+'
+    _data_re = rf'({_decimal_re}|NO|[-+]?nan)({sep}({_decimal_re}|NO|[-+]?nan))*)'
+    _type_re = rf'^\s*((?P<command>{_command_re})|(?P<new>{_new_re})|(?P<data>{_data_re})?\s*(\!(?P<comment>.*))?\s*$'
+    _line_type_re = re.compile(_type_re)
     line = line.strip()
     if not line:
-        return "comment"
+        return 'comment'
     match = _line_type_re.match(line)
 
     if match is None:
-        raise ValueError(f"Unrecognized QDP line: {line}")
+        raise ValueError(f'Unrecognized QDP line: {line}')
     for type_, val in match.groupdict().items():
         if val is None:
             continue
-        if type_ == "data":
-            return f"data,{len(val.split(sep=delimiter))}"
+        if type_ == 'data':
+            return f'data,{len(val.split(sep=delimiter))}'
         else:
             return type_
 
 
 def _get_type_from_list_of_lines(lines, delimiter=None):
-    """Read through the list of QDP file lines and label each line by type.
+    """Read through the list of QDP file lines and label each line by type
 
     Parameters
     ----------
@@ -122,15 +117,16 @@ def _get_type_from_list_of_lines(lines, delimiter=None):
         ...
     ValueError: Inconsistent number of columns
     """
+
     types = [_line_type(line, delimiter=delimiter) for line in lines]
     current_ncol = None
     for type_ in types:
-        if type_.startswith("data,"):
+        if type_.startswith('data', ):
             ncol = int(type_[5:])
             if current_ncol is None:
                 current_ncol = ncol
             elif ncol != current_ncol:
-                raise ValueError("Inconsistent number of columns")
+                raise ValueError('Inconsistent number of columns')
 
     return types, current_ncol
 
@@ -138,19 +134,19 @@ def _get_type_from_list_of_lines(lines, delimiter=None):
 def _get_lines_from_file(qdp_file):
     if "\n" in qdp_file:
         lines = qdp_file.split("\n")
-    elif isinstance(qdp_file, (str, os.PathLike)):
+    elif isinstance(qdp_file, str):
         with open(qdp_file) as fobj:
-            lines = [line.strip() for line in fobj]
+            lines = [line.strip() for line in fobj.readlines()]
     elif isinstance(qdp_file, Iterable):
         lines = qdp_file
     else:
-        raise ValueError("invalid value of qdb_file")
+        raise ValueError('invalid value of qdb_file')
 
     return lines
 
 
 def _interpret_err_lines(err_specs, ncols, names=None):
-    """Give list of column names from the READ SERR and TERR commands.
+    """Give list of column names from the READ SERR and TERR commands
 
     Parameters
     ----------
@@ -193,6 +189,7 @@ def _interpret_err_lines(err_specs, ncols, names=None):
         ...
     ValueError: Inconsistent number of input colnames
     """
+
     colnames = ["" for i in range(ncols)]
     if err_specs is None:
         serr_cols = terr_cols = []
@@ -238,7 +235,7 @@ def _interpret_err_lines(err_specs, ncols, names=None):
 
 
 def _get_tables_from_qdp_file(qdp_file, input_colnames=None, delimiter=None):
-    """Get all tables from a QDP file.
+    """Get all tables from a QDP file
 
     Parameters
     ----------
@@ -258,6 +255,7 @@ def _get_tables_from_qdp_file(qdp_file, input_colnames=None, delimiter=None):
     list of `~astropy.table.Table`
         List containing all the tables present inside the QDP file
     """
+
     lines = _get_lines_from_file(qdp_file)
     contents, ncol = _get_type_from_list_of_lines(lines, delimiter=delimiter)
 
@@ -271,10 +269,10 @@ def _get_tables_from_qdp_file(qdp_file, input_colnames=None, delimiter=None):
     current_rows = None
 
     for line, datatype in zip(lines, contents):
-        line = line.strip().lstrip("!")
+        line = line.strip().lstrip('!')
         # Is this a comment?
         if datatype == "comment":
-            comment_text += line + "\n"
+            comment_text += line + '\n'
             continue
 
         if datatype == "command":
@@ -287,29 +285,32 @@ def _get_tables_from_qdp_file(qdp_file, input_colnames=None, delimiter=None):
             if err_specs != {}:
                 warnings.warn(
                     "This file contains multiple command blocks. Please verify",
-                    AstropyUserWarning,
+                    AstropyUserWarning
                 )
-            command_lines += line + "\n"
+            command_lines += line + '\n'
             continue
 
         if datatype.startswith("data"):
             # The first time I find data, I define err_specs
             if err_specs == {} and command_lines != "":
-                for cline in command_lines.strip().split("\n"):
+                for cline in command_lines.strip().split('\n'):
                     command = cline.strip().split()
                     # This should never happen, but just in case.
                     if len(command) < 3:
                         continue
-                    err_specs[command[1].lower()] = [int(c) for c in command[2:]]
+                    err_specs[command[1].lower()] = [int(c) for c in
+                                                     command[2:]]
             if colnames is None:
-                colnames = _interpret_err_lines(err_specs, ncol, names=input_colnames)
+                colnames = _interpret_err_lines(
+                    err_specs, ncol, names=input_colnames
+                )
 
             if current_rows is None:
                 current_rows = []
 
             values = []
             for v in line.split(delimiter):
-                if v.upper() == "NO":
+                if v == "NO":
                     values.append(np.ma.masked)
                 else:
                     # Understand if number is int or float
@@ -324,9 +325,7 @@ def _get_tables_from_qdp_file(qdp_file, input_colnames=None, delimiter=None):
             # Save table to table_list and reset
             if current_rows is not None:
                 new_table = Table(names=colnames, rows=current_rows)
-                new_table.meta["initial_comments"] = initial_comments.strip().split(
-                    "\n"
-                )
+                new_table.meta["initial_comments"] = initial_comments.strip().split("\n")
                 new_table.meta["comments"] = comment_text.strip().split("\n")
                 # Reset comments
                 comment_text = ""
@@ -346,7 +345,7 @@ def _get_tables_from_qdp_file(qdp_file, input_colnames=None, delimiter=None):
 
 
 def _understand_err_col(colnames):
-    """Get which column names are error columns.
+    """Get which column names are error columns
 
     Examples
     --------
@@ -377,16 +376,16 @@ def _understand_err_col(colnames):
             shift += 1
         elif col.endswith("_perr"):
             terr.append(i - shift)
-            if len(colnames) == i + 1 or not colnames[i + 1].endswith("_nerr"):
+            if len(colnames) == i + 1 or not colnames[i + 1].endswith('_nerr'):
                 raise ValueError("Missing negative error")
             shift += 2
-        elif col.endswith("_nerr") and not colnames[i - 1].endswith("_perr"):
+        elif col.endswith("_nerr") and not colnames[i - 1].endswith('_perr'):
             raise ValueError("Missing positive error")
     return serr, terr
 
 
 def _read_table_qdp(qdp_file, names=None, table_id=None, delimiter=None):
-    """Read a table from a QDP file.
+    """Read a table from a QDP file
 
     Parameters
     ----------
@@ -412,21 +411,17 @@ def _read_table_qdp(qdp_file, names=None, table_id=None, delimiter=None):
         List containing all the tables present inside the QDP file
     """
     if table_id is None:
-        warnings.warn(
-            "table_id not specified. Reading the first available table",
-            AstropyUserWarning,
-        )
+        warnings.warn("table_id not specified. Reading the first available "
+                      "table", AstropyUserWarning)
         table_id = 0
 
-    tables = _get_tables_from_qdp_file(
-        qdp_file, input_colnames=names, delimiter=delimiter
-    )
+    tables = _get_tables_from_qdp_file(qdp_file, input_colnames=names, delimiter=delimiter)
 
     return tables[table_id]
 
 
 def _write_table_qdp(table, filename=None, err_specs=None):
-    """Write a table to a QDP file.
+    """Write a table to a QDP file
 
     Parameters
     ----------
@@ -441,20 +436,12 @@ def _write_table_qdp(table, filename=None, err_specs=None):
         Dictionary of the format {'serr': [1], 'terr': [2, 3]}, specifying
         which columns have symmetric and two-sided errors (see QDP format
         specification)
-
-    Returns
-    -------
-    list[str]
-        List of QDP-formatted string representations of the table. Each string
-        represents a line in the QDP format, including headers, commands, and
-        data rows.
     """
     import io
-
     fobj = io.StringIO()
 
-    if "initial_comments" in table.meta and table.meta["initial_comments"] != []:
-        for line in table.meta["initial_comments"]:
+    if 'initial_comments' in table.meta and table.meta['initial_comments'] != []:
+        for line in table.meta['initial_comments']:
             line = line.strip()
             if not line.startswith("!"):
                 line = "!" + line
@@ -472,8 +459,8 @@ def _write_table_qdp(table, filename=None, err_specs=None):
         col_string = " ".join([str(val) for val in terr_cols])
         print(f"READ TERR {col_string}", file=fobj)
 
-    if "comments" in table.meta and table.meta["comments"] != []:
-        for line in table.meta["comments"]:
+    if 'comments' in table.meta and table.meta['comments'] != []:
+        for line in table.meta['comments']:
             line = line.strip()
             if not line.startswith("!"):
                 line = "!" + line
@@ -495,24 +482,23 @@ def _write_table_qdp(table, filename=None, err_specs=None):
     fobj.close()
 
     if filename is not None:
-        Path(filename).write_text(full_string)
+        with open(filename, 'w') as fobj:
+            print(full_string, file=fobj)
 
     return full_string.split("\n")
 
 
 class QDPSplitter(core.DefaultSplitter):
     """
-    Split on space for QDP tables.
+    Split on space for QDP tables
     """
-
-    delimiter = " "
+    delimiter = ' '
 
 
 class QDPHeader(basic.CommentedHeaderHeader):
     """
-    Header that uses the :class:`astropy.io.ascii.basic.QDPSplitter`.
+    Header that uses the :class:`astropy.io.ascii.basic.QDPSplitter`
     """
-
     splitter_class = QDPSplitter
     comment = "!"
     write_comment = "!"
@@ -520,11 +506,10 @@ class QDPHeader(basic.CommentedHeaderHeader):
 
 class QDPData(basic.BasicData):
     """
-    Data that uses the :class:`astropy.io.ascii.basic.CsvSplitter`.
+    Data that uses the :class:`astropy.io.ascii.basic.CsvSplitter`
     """
-
     splitter_class = QDPSplitter
-    fill_values = [(core.masked, "NO")]
+    fill_values = [(core.masked, 'NO')]
     comment = "!"
     write_comment = None
 
@@ -560,7 +545,7 @@ class QDP(basic.Basic):
         READ SERR 3
 
     which mean that after data column 1 there will be two error columns
-    containing its positive and negative error bars, then data column 2 without
+    containing its positive and engative error bars, then data column 2 without
     error bars, then column 3, then a column with the symmetric error of column
     3, then the remaining data columns.
 
@@ -620,11 +605,10 @@ class QDP(basic.Basic):
     Note how the ``terr`` and ``serr`` commands are passed to the writer.
 
     """
-
-    _format_name = "qdp"
+    _format_name = 'qdp'
     _io_registry_can_write = True
-    _io_registry_suffix = ".qdp"
-    _description = "Quick and Dandy Plotter"
+    _io_registry_suffix = '.qdp'
+    _description = 'Quick and Dandy Plotter'
 
     header_class = QDPHeader
     data_class = QDPData
@@ -638,28 +622,10 @@ class QDP(basic.Basic):
 
     def read(self, table):
         self.lines = self.inputter.get_lines(table, newline="\n")
-        return _read_table_qdp(
-            self.lines,
-            table_id=self.table_id,
-            names=self.names,
-            delimiter=self.delimiter,
-        )
+        return _read_table_qdp(self.lines, table_id=self.table_id,
+                               names=self.names, delimiter=self.delimiter)
 
     def write(self, table):
-        """
-        Write an astropy table to QDP format.
-
-        Parameters
-        ----------
-        table : :class:`~astropy.table.Table`
-            Input table to be written.
-
-        Returns
-        -------
-        list[str]
-            List of QDP-formatted string representations of the table.
-            Each string represents a line in the QDP format, including headers,
-            commands, and data rows.
-        """
         self._check_multidim_table(table)
-        return _write_table_qdp(table, err_specs=self.err_specs)
+        lines = _write_table_qdp(table, err_specs=self.err_specs)
+        return lines

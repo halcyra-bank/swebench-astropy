@@ -14,30 +14,30 @@
 # review requests for specific sub-packages below:
 
 # astropy/constants
-astropy/convolution         @larrybradley
+# astropy/convolution
 # astropy/coordinates
 astropy/cosmology           @astropy/cosmology
 astropy/io/ascii            @taldcroft          @dhomeier
 astropy/io/fits             @saimn
-astropy/io/misc             @WilliamJamieson    @matteobachetti    @neutrinoceros
-astropy/io/registry         @nstarman           @neutrinoceros
+astropy/io/misc             @WilliamJamieson    @matteobachetti
+astropy/io/registry         @nstarman
 # astropy/io/votable
 astropy/modeling            @astropy/modeling
 # astropy/nddata
 # astropy/samp
-astropy/stats               @larrybradley
+# astropy/stats
 astropy/table               @taldcroft
 astropy/time                @taldcroft
 # astropy/timeseries
 # astropy/uncertainty
 # astropy/units
 # astropy/utils
-astropy/visualization       @astrofrog     @larrybradley
-astropy/wcs                 @mcara
-astropy/wcs/wcsapi          @astrofrog
+astropy/visualization       @astrofrog          @Cadair
+# astropy/wcs
+astropy/wcs/wcsapi          @astrofrog          @Cadair
 
 # docs/constants
-docs/convolution            @larrybradley
+# docs/convolution
 # docs/coordinates
 docs/cosmology              @astropy/cosmology
 docs/io/ascii               @taldcroft          @dhomeier
@@ -46,21 +46,12 @@ docs/io/fits                @saimn
 docs/modeling               @astropy/modeling
 # docs/nddata
 # docs/samp
-docs/stats                  @larrybradley
-docs/table                  @taldcroft    @neutrinoceros
+# docs/stats
+docs/table                  @taldcroft
 docs/time                   @taldcroft
 # docs/timeseries
 # docs/uncertainty
 # docs/units
 # docs/utils
-docs/visualization          @astrofrog      @larrybradley
-docs/wcs                    @mcara
-
-scripts/*                   @neutrinoceros
-pyproject.toml              @neutrinoceros
-setup.py                    @neutrinoceros
-MANIFEST.in                 @neutrinoceros
-tox.ini                     @neutrinoceros
-*.git*                      @neutrinoceros # git files and .github dir
-.pre-commit-config.yaml     @WilliamJamieson    @nstarman    @neutrinoceros
-.ruff.toml                  @WilliamJamieson    @nstarman    @neutrinoceros
+docs/visualization          @astrofrog          @Cadair
+# docs/wcs

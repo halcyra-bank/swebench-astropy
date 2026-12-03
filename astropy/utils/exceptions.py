@@ -5,15 +5,20 @@ astropy. Exceptions that are specific to a given subpackage should *not* be
 here, but rather in the particular subpackage.
 """
 
+# TODO: deprecate these.  This cannot be trivially done with
+# astropy.utils.decorators.deprecate, since that module needs the exceptions
+# here, leading to circular import problems.
+from erfa import ErfaError, ErfaWarning  # noqa
+
+
 __all__ = [
-    "AstropyBackwardsIncompatibleChangeWarning",
-    "AstropyDeprecationWarning",
-    "AstropyPendingDeprecationWarning",
-    "AstropyUserWarning",
-    "AstropyWarning",
-    "DuplicateRepresentationWarning",
-    "NoValue",
-]
+    'AstropyWarning',
+    'AstropyUserWarning',
+    'AstropyDeprecationWarning',
+    'AstropyPendingDeprecationWarning',
+    'AstropyBackwardsIncompatibleChangeWarning',
+    'DuplicateRepresentationWarning',
+    'NoValue']
 
 
 class AstropyWarning(Warning):
@@ -56,7 +61,7 @@ class AstropyBackwardsIncompatibleChangeWarning(AstropyWarning):
 
 class DuplicateRepresentationWarning(AstropyWarning):
     """
-    A warning class indicating a representation name was already registered.
+    A warning class indicating a representation name was already registered
     """
 
 
@@ -67,28 +72,8 @@ class _NoValue:
     deprecated keyword in order to check if it has been given a user
     defined value.
     """
-
     def __repr__(self):
-        return "astropy.utils.exceptions.NoValue"
+        return 'astropy.utils.exceptions.NoValue'
 
 
 NoValue = _NoValue()
-
-
-def __getattr__(name: str):
-    if name in ("ErfaError", "ErfaWarning"):
-        import warnings
-
-        warnings.warn(
-            f"Importing {name} from astropy.utils.exceptions was deprecated "
-            "in version 6.1 and will stop working in a future version. "
-            f"Instead, please use\nfrom erfa import {name}\n\n",
-            category=AstropyDeprecationWarning,
-            stacklevel=1,
-        )
-
-        import erfa
-
-        return getattr(erfa, name)
-
-    raise AttributeError(f"Module {__name__!r} has no attribute {name!r}.")

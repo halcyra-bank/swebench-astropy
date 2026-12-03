@@ -11,13 +11,12 @@ import numpy as np
 
 from astropy import units as u
 from astropy.utils.exceptions import AstropyWarning
-
 from .angles import Angle
 
-__all__ = ["Distance"]
+__all__ = ['Distance']
 
 
-__doctest_requires__ = {"*": ["scipy"]}
+__doctest_requires__ = {'*': ['scipy']}
 
 
 class Distance(u.SpecificTypeQuantity):
@@ -50,7 +49,7 @@ class Distance(u.SpecificTypeQuantity):
     distmod : float or `~astropy.units.Quantity`
         The distance modulus for this distance. Note that if ``unit`` is not
         provided, a guess will be made at the unit between AU, pc, kpc, and Mpc.
-    parallax : angle-like
+    parallax : `~astropy.units.Quantity` or `~astropy.coordinates.Angle`
         The parallax in angular units.
     dtype : `~numpy.dtype`, optional
         See `~astropy.units.Quantity`.
@@ -100,32 +99,17 @@ class Distance(u.SpecificTypeQuantity):
     _equivalent_unit = u.m
     _include_easy_conversion_members = True
 
-    def __new__(  # ruff: ignore[PLR0917]
-        cls,
-        value=None,
-        unit=None,
-        z=None,
-        cosmology=None,
-        distmod=None,
-        parallax=None,
-        dtype=np.inexact,
-        copy=True,
-        order=None,
-        subok=False,
-        ndmin=0,
-        allow_negative=False,
-    ):
+    def __new__(cls, value=None, unit=None, z=None, cosmology=None,
+                distmod=None, parallax=None, dtype=np.inexact, copy=True,
+                order=None, subok=False, ndmin=0, allow_negative=False):
+
         n_not_none = sum(x is not None for x in [value, z, distmod, parallax])
         if n_not_none == 0:
-            raise ValueError(
-                "none of `value`, `z`, `distmod`, or `parallax` "
-                "were given to Distance constructor"
-            )
-        if n_not_none > 1:
-            raise ValueError(
-                "more than one of `value`, `z`, `distmod`, or "
-                "`parallax` were given to Distance constructor"
-            )
+            raise ValueError('none of `value`, `z`, `distmod`, or `parallax` '
+                             'were given to Distance constructor')
+        elif n_not_none > 1:
+            raise ValueError('more than one of `value`, `z`, `distmod`, or '
+                             '`parallax` were given to Distance constructor')
 
         if value is None:
             # If something else but `value` was provided then a new array will
@@ -135,76 +119,69 @@ class Distance(u.SpecificTypeQuantity):
         if z is not None:
             if cosmology is None:
                 from astropy.cosmology import default_cosmology
-
                 cosmology = default_cosmology.get()
 
             value = cosmology.luminosity_distance(z)
 
         elif cosmology is not None:
-            raise ValueError(
-                "a `cosmology` was given but `z` was not "
-                "provided in Distance constructor"
-            )
+            raise ValueError('a `cosmology` was given but `z` was not '
+                             'provided in Distance constructor')
 
         elif distmod is not None:
             value = cls._distmod_to_pc(distmod)
             if unit is None:
-                # if the output unit is not specified, convert `value`
-                # based on the mean of the log of the distance.
-                # Leaving `unit=None` is fine for the `super().__new__()` call below.
+                # if the unit is not specified, guess based on the mean of
+                # the log of the distance
                 meanlogval = np.log10(value.value).mean()
                 if meanlogval > 6:
-                    value <<= u.Mpc
+                    unit = u.Mpc
                 elif meanlogval > 3:
-                    value <<= u.kpc
+                    unit = u.kpc
                 elif meanlogval < -3:  # ~200 AU
-                    value <<= u.AU
+                    unit = u.AU
+                else:
+                    unit = u.pc
 
         elif parallax is not None:
-            parallax = u.Quantity(parallax, copy=None, subok=True)
-            value = parallax.to(unit or u.pc, equivalencies=u.parallax())
+            if unit is None:
+                unit = u.pc
+            value = parallax.to_value(unit, equivalencies=u.parallax())
 
             if np.any(parallax < 0):
-                if not allow_negative:
+                if allow_negative:
+                    warnings.warn(
+                        "negative parallaxes are converted to NaN "
+                        "distances even when `allow_negative=True`, "
+                        "because negative parallaxes cannot be transformed "
+                        "into distances. See the discussion in this paper: "
+                        "https://arxiv.org/abs/1507.02105", AstropyWarning)
+                else:
                     raise ValueError(
                         "some parallaxes are negative, which are not "
                         "interpretable as distances. See the discussion in "
                         "this paper: https://arxiv.org/abs/1507.02105 . You "
                         "can convert negative parallaxes to NaN distances by "
-                        "providing the `allow_negative=True` argument."
-                    )
-                warnings.warn(
-                    "negative parallaxes are converted to NaN distances even when"
-                    " `allow_negative=True`, because negative parallaxes cannot be"
-                    " transformed into distances. See the discussion in this paper:"
-                    " https://arxiv.org/abs/1507.02105",
-                    AstropyWarning,
-                )
-            allow_negative = True  # No need to check twice.
+                        "providing the `allow_negative=True` argument.")
 
         # now we have arguments like for a Quantity, so let it do the work
         distance = super().__new__(
-            cls,
-            value,
-            unit,
-            dtype=dtype,
-            copy=copy,
-            order=order,
-            subok=subok,
-            ndmin=ndmin,
-        )
+            cls, value, unit, dtype=dtype, copy=copy, order=order,
+            subok=subok, ndmin=ndmin)
 
-        if not allow_negative and np.any(distance.value < 0):
-            raise ValueError(
-                "distance must be >= 0. Use the argument "
-                "`allow_negative=True` to allow negative values."
-            )
+        # This invalid catch block can be removed when the minimum numpy
+        # version is >= 1.19 (NUMPY_LT_1_19)
+        with np.errstate(invalid='ignore'):
+            any_negative = np.any(distance.value < 0)
+
+        if not allow_negative and any_negative:
+            raise ValueError("distance must be >= 0. Use the argument "
+                             "`allow_negative=True` to allow negative values.")
 
         return distance
 
     @property
     def z(self):
-        """Short for ``self.compute_z()``."""
+        """Short for ``self.compute_z()``"""
         return self.compute_z()
 
     def compute_z(self, cosmology=None, **atzkw):
@@ -243,24 +220,23 @@ class Distance(u.SpecificTypeQuantity):
 
         if cosmology is None:
             from astropy.cosmology import default_cosmology
-
             cosmology = default_cosmology.get()
 
-        atzkw.setdefault("ztol", 1.0e-10)
+        atzkw.setdefault("ztol", 1.e-10)
         return z_at_value(cosmology.luminosity_distance, self, **atzkw)
 
     @property
     def distmod(self):
-        """The distance modulus as a `~astropy.units.Quantity`."""
-        val = 5.0 * np.log10(self.to_value(u.pc)) - 5.0
-        return u.Quantity(val, u.mag, copy=None)
+        """The distance modulus as a `~astropy.units.Quantity`"""
+        val = 5. * np.log10(self.to_value(u.pc)) - 5.
+        return u.Quantity(val, u.mag, copy=False)
 
     @classmethod
     def _distmod_to_pc(cls, dm):
         dm = u.Quantity(dm, u.mag)
-        return cls(10 ** ((dm.value + 5) / 5.0), u.pc, copy=None)
+        return cls(10 ** ((dm.value + 5) / 5.), u.pc, copy=False)
 
     @property
     def parallax(self):
-        """The parallax angle as an `~astropy.coordinates.Angle` object."""
+        """The parallax angle as an `~astropy.coordinates.Angle` object"""
         return Angle(self.to(u.milliarcsecond, u.parallax()))

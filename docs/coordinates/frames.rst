@@ -1,5 +1,12 @@
+.. We call EarthLocation.of_site here first to force the downloading
+.. of sites.json so that future doctest output isn't cluttered with
+.. "Downloading ... [done]". This can be removed once we have a better
+.. way of ignoring output lines based on pattern-matching, e.g.:
+.. https://github.com/astropy/pytest-doctestplus/issues/11
+
 .. testsetup::
-    >>> from astropy.coordinates.sites import _GREENWICH as greenwich
+    >>> from astropy.coordinates import EarthLocation
+    >>> EarthLocation.of_site('greenwich') # doctest: +IGNORE_OUTPUT +IGNORE_WARNINGS
 
 Using and Designing Coordinate Frames
 *************************************
@@ -35,16 +42,11 @@ is first created::
     >>> FK5()  # uses default equinox
     <FK5 Frame (equinox=J2000.000)>
 
-The specific names of attributes available for a particular frame are available
-as the keys of the ``frame_attributes`` dictionary::
+The specific names of attributes available for a particular frame (and
+their default values) are available as the class method
+``get_frame_attr_names``::
 
-    >>> FK5.frame_attributes.keys()
-    dict_keys(['equinox'])
-
-The defaults of the frame attributes are available as:
-:meth:`~astropy.coordinates.BaseCoordinateFrame.get_frame_attr_defaults`::
-
-    >>> FK5.get_frame_attr_defaults()
+    >>> FK5.get_frame_attr_names()
     {'equinox': <Time object: scale='tt' format='jyear_str' value=J2000.000>}
 
 You can access any of the attributes on a frame by using standard Python
@@ -89,7 +91,7 @@ These same attributes can be used to access the data in the frames as
     >>> coo.ra  # doctest: +FLOAT_CMP
     <Longitude 1.1 deg>
     >>> coo.ra.value  # doctest: +FLOAT_CMP
-    np.float64(1.1)
+    1.1
     >>> coo.ra.to(u.hourangle)  # doctest: +FLOAT_CMP
     <Longitude 0.07333333 hourangle>
 
@@ -103,7 +105,7 @@ frame to the attribute name on the representation class::
     >>> import astropy.units as u
     >>> icrs = ICRS(1*u.deg, 2*u.deg)
     >>> icrs.representation_type
-    <class 'astropy.coordinates...SphericalRepresentation'>
+    <class 'astropy.coordinates.representation.SphericalRepresentation'>
     >>> icrs.representation_component_names
     {'ra': 'lon', 'dec': 'lat', 'distance': 'distance'}
 
@@ -176,8 +178,9 @@ if it is present, it can be accessed from the ``data`` attribute::
     <UnitSphericalRepresentation (lon, lat) in deg
         (1.1, 2.2)>
 
-All of the above methods can also accept array data (in the form of |Quantity|,
-or other Python sequences) to create arrays of coordinates::
+All of the above methods can also accept array data (in the form of
+class:`~astropy.units.Quantity`, or other Python sequences) to create arrays of
+coordinates::
 
     >>> ICRS(ra=[1.5, 2.5]*u.deg, dec=[3.5, 4.5]*u.deg)  # doctest: +FLOAT_CMP
     <ICRS Coordinate: (ra, dec) in deg
@@ -194,11 +197,9 @@ Similar broadcasting happens if you transform to another frame. For example::
 
     >>> import numpy as np
     >>> from astropy.coordinates import EarthLocation, AltAz
-    >>> greenwich = EarthLocation.of_site('greenwich')  # doctest: +SKIP
     >>> coo = ICRS(ra=180.*u.deg, dec=51.477811*u.deg)
-    >>> lf = AltAz(
-    ...     location=greenwich, obstime=['2012-03-21T00:00:00', '2012-06-21T00:00:00']
-    ... )
+    >>> lf = AltAz(location=EarthLocation.of_site('greenwich'),
+    ...            obstime=['2012-03-21T00:00:00', '2012-06-21T00:00:00'])
     >>> lcoo = coo.transform_to(lf)  # this can load finals2000A.all # doctest: +REMOTE_DATA +IGNORE_OUTPUT
     >>> lcoo  # doctest: +REMOTE_DATA +FLOAT_CMP
     <AltAz Coordinate (obstime=['2012-03-21T00:00:00.000' '2012-06-21T00:00:00.000'], location=(3980608.9024681724, -102.47522910648239, 4966861.273100675) m, pressure=0.0 hPa, temperature=0.0 deg_C, relative_humidity=0.0, obswl=1.0 micron): (az, alt) in deg
@@ -225,10 +226,10 @@ set of coordinates, you will need to make sure that the shapes allow this::
       '2012-03-21T00:00:00.000']
      ['2012-06-21T00:00:00.000' '2012-06-21T00:00:00.000'
       '2012-06-21T00:00:00.000']], location=(3980608.90246817, -102.47522911, 4966861.27310068) m, pressure=0.0 hPa, temperature=0.0 deg_C, relative_humidity=0.0, obswl=1.0 micron): (az, alt) in deg
-        [[( 93.09845155, 89.21613119), (126.85789646, 25.46600543),
-          ( 51.37993224, 37.1853252 )],
-         [(307.71713691, 37.99437664), (231.37407858, 26.36768334),
-          ( 85.42187562, 89.6929799 )]]>
+        [[( 93.09845183, 89.21613128), (126.85789664, 25.4660055 ),
+          ( 51.37993234, 37.18532527)],
+         [(307.71713698, 37.99437658), (231.3740787 , 26.36768329),
+          ( 85.42187236, 89.69297998)]]>
 
 .. Note::
    Frames without data have a ``shape`` that is determined by their frame
@@ -236,7 +237,7 @@ set of coordinates, you will need to make sure that the shapes allow this::
    any non-scalar attributes are broadcast to have matching shapes
    (as can be seen for ``obstime`` in the last line above).
 
-Coordinate values in an array-valued frame object can be modified in-place
+Coordinate values in a array-valued frame object can be modified in-place
 (added in astropy 4.1). This requires that the new values be set from an
 another frame object that is equivalent in all ways except for the actual
 coordinate data values. In this way, no frame transformations are required and
@@ -702,5 +703,4 @@ user-created frames.
 .. topic:: Examples:
 
     See also :ref:`sphx_glr_generated_examples_coordinates_plot_sgr-coordinate-frame.py`
-    and :ref:`sphx_glr_generated_examples_coordinates_plot_mars-coordinate-frame.py`
     for a more annotated example of defining a new coordinate frame.

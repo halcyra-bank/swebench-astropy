@@ -3,26 +3,15 @@
 import concurrent.futures
 import inspect
 import pickle
-import sys
 
 import pytest
 
-from astropy.tests.helper import _skip_docstring_tests_with_optimized_python
-from astropy.utils.decorators import (
-    classproperty,
-    deprecated,
-    deprecated_attribute,
-    deprecated_renamed_argument,
-    format_doc,
-    future_keyword_only,
-    lazyproperty,
-    sharedmethod,
-)
-from astropy.utils.exceptions import (
-    AstropyDeprecationWarning,
-    AstropyPendingDeprecationWarning,
-    AstropyUserWarning,
-)
+from astropy.utils.decorators import (deprecated_attribute, deprecated,
+                                      sharedmethod, classproperty, lazyproperty,
+                                      format_doc, deprecated_renamed_argument)
+from astropy.utils.exceptions import (AstropyDeprecationWarning,
+                                      AstropyPendingDeprecationWarning,
+                                      AstropyUserWarning)
 
 
 class NewDeprecationWarning(AstropyDeprecationWarning):
@@ -32,95 +21,61 @@ class NewDeprecationWarning(AstropyDeprecationWarning):
     """
 
 
-class NewPendingDeprecationWarning(AstropyPendingDeprecationWarning):
-    """
-    New Warning subclass to be used to test the deprecated decorator's
-    ``pending_warning_type`` parameter.
-    """
-
-
 def test_deprecated_attribute():
     class DummyClass:
         def __init__(self):
-            self.other = [42]
             self._foo = 42
             self._bar = 4242
-            self._message = "42"
+            self._message = '42'
+            self._alternative = [42]
             self._pending = {42}
-            self._pending_custom = {42}
 
-        foo = deprecated_attribute("foo", "0.2")
+        def set_private(self):
+            self._foo = 100
+            self._bar = 1000
+            self._message = '100'
+            self._alternative = [100]
+            self._pending = {100}
 
-        bar = deprecated_attribute("bar", "0.2", warning_type=NewDeprecationWarning)
+        foo = deprecated_attribute('foo', '0.2')
 
-        alternative = deprecated_attribute("alternative", "0.2", alternative="other")
+        bar = deprecated_attribute('bar', '0.2',
+                                   warning_type=NewDeprecationWarning)
 
-        message = deprecated_attribute("message", "0.2", message="MSG")
+        alternative = deprecated_attribute('alternative', '0.2',
+                                           alternative='other')
 
-        pending = deprecated_attribute("pending", "0.2", pending=True)
+        message = deprecated_attribute('message', '0.2', message='MSG')
 
-        pending_custom = deprecated_attribute(
-            "pending_custom",
-            "0.2",
-            pending=True,
-            pending_warning_type=NewPendingDeprecationWarning,
-        )
+        pending = deprecated_attribute('pending', '0.2', pending=True)
 
     dummy = DummyClass()
 
-    default_msg = (
-        r"^The {} attribute is deprecated and may be removed in a future version\.$"
-    )
-
-    # Test getters and setters.
-    msg = default_msg.format("foo")
-    with pytest.warns(AstropyDeprecationWarning, match=msg) as w:
-        assert dummy.foo == 42
+    with pytest.warns(AstropyDeprecationWarning, match="The foo attribute is "
+                      "deprecated and may be removed in a future version.") as w:
+        dummy.foo
     assert len(w) == 1
-    with pytest.warns(AstropyDeprecationWarning, match=msg):
-        dummy.foo = 24
-    # Handling ``_foo`` should not cause deprecation warnings.
-    assert dummy._foo == 24
-    dummy._foo = 13
-    assert dummy._foo == 13
 
-    msg = default_msg.format("bar")
-    with pytest.warns(NewDeprecationWarning, match=msg) as w:
-        assert dummy.bar == 4242
+    with pytest.warns(NewDeprecationWarning, match="The bar attribute is "
+                      "deprecated and may be removed in a future version.") as w:
+        dummy.bar
     assert len(w) == 1
-    with pytest.warns(NewDeprecationWarning, match=msg):
-        dummy.bar = 2424
 
-    with pytest.warns(AstropyDeprecationWarning, match="^MSG$"):
-        assert dummy.message == "42"
-    with pytest.warns(AstropyDeprecationWarning, match="^MSG$"):
-        dummy.message = "24"
+    with pytest.warns(AstropyDeprecationWarning, match="MSG"):
+        dummy.message
 
-    msg = default_msg.format("alternative")[:-1] + r"\n        Use other instead\.$"
-    with pytest.warns(AstropyDeprecationWarning, match=msg):
-        assert dummy.alternative == [42]
-    with pytest.warns(AstropyDeprecationWarning, match=msg):
-        dummy.alternative = [24]
-    # ``other`` is not deprecated.
-    assert dummy.other == [24]
-    dummy.other = [31]
+    with pytest.warns(AstropyDeprecationWarning, match=r"Use other instead\."):
+        dummy.alternative
 
-    msg = r"^The pending attribute will be deprecated in a future version\.$"
-    with pytest.warns(AstropyPendingDeprecationWarning, match=msg):
-        assert dummy.pending == {42}
-    with pytest.warns(AstropyPendingDeprecationWarning, match=msg):
-        dummy.pending = {24}
+    with pytest.warns(AstropyPendingDeprecationWarning):
+        dummy.pending
 
-    msg = r"^The pending_custom attribute will be deprecated in a future version\.$"
-    with pytest.warns(NewPendingDeprecationWarning, match=msg):
-        assert dummy.pending_custom == {42}
-    with pytest.warns(NewPendingDeprecationWarning, match=msg):
-        dummy.pending_custom = {24}
+    dummy.set_private()
 
 
 # This needs to be defined outside of the test function, because we
 # want to try to pickle it.
-@deprecated("100.0")
+@deprecated('100.0')
 class TA:
     """
     This is the class docstring.
@@ -130,56 +85,45 @@ class TA:
         """
         This is the __init__ docstring
         """
+        pass
 
 
 class TMeta(type):
     metaclass_attr = 1
 
 
-@deprecated("100.0")
+@deprecated('100.0')
 class TB(metaclass=TMeta):
     pass
 
 
-@deprecated("100.0", warning_type=NewDeprecationWarning)
+@deprecated('100.0', warning_type=NewDeprecationWarning)
 class TC:
     """
     This class has the custom warning.
     """
+    pass
 
 
 def test_deprecated_class():
     orig_A = TA.__bases__[0]
 
     # The only thing that should be different about the new class
-    # is __doc__, __init__, __bases__, __subclasshook__,
-    # and __init_subclass__.
+    # is __doc__, __init__, __bases__ and __subclasshook__.
+    # and __init_subclass__ for Python 3.6+.
     for x in dir(orig_A):
-        if x not in (
-            "__doc__",
-            "__init__",
-            "__bases__",
-            "__dict__",
-            "__subclasshook__",
-            "__init_subclass__",
-        ):
+        if x not in ('__doc__', '__init__', '__bases__', '__dict__',
+                     '__subclasshook__', '__init_subclass__'):
             assert getattr(TA, x) == getattr(orig_A, x)
 
     with pytest.warns(AstropyDeprecationWarning) as w:
         TA()
     assert len(w) == 1
     if TA.__doc__ is not None:
-        assert "function" not in TA.__doc__
-        assert "deprecated" in TA.__doc__
-        assert "function" not in TA.__init__.__doc__
-        assert "deprecated" in TA.__init__.__doc__
-
-    # Test that the ``__deprecated__`` attribute is set
-    # See https://peps.python.org/pep-0702/ for more information
-    assert (
-        TA.__deprecated__
-        == "The TA class is deprecated and may be removed in a future version."
-    )
+        assert 'function' not in TA.__doc__
+        assert 'deprecated' in TA.__doc__
+        assert 'function' not in TA.__init__.__doc__
+        assert 'deprecated' in TA.__init__.__doc__
 
     # Make sure the object is picklable
     pickle.dumps(TA)
@@ -196,8 +140,7 @@ def test_deprecated_class_with_new_method():
     This previously failed because the deprecated decorator would wrap objects
     __init__ which takes no arguments.
     """
-
-    @deprecated("1.0")
+    @deprecated('1.0')
     class A:
         def __new__(cls, a):
             return super().__new__(cls)
@@ -207,7 +150,7 @@ def test_deprecated_class_with_new_method():
         A(1)
     assert len(w) == 1
 
-    @deprecated("1.0")
+    @deprecated('1.0')
     class B:
         def __new__(cls, a):
             return super().__new__(cls)
@@ -228,7 +171,7 @@ def test_deprecated_class_with_super():
     MRO.
     """
 
-    @deprecated("100.0")
+    @deprecated('100.0')
     class TB:
         def __init__(self, a, b):
             super().__init__()
@@ -237,10 +180,10 @@ def test_deprecated_class_with_super():
         TB(1, 2)
     assert len(w) == 1
     if TB.__doc__ is not None:
-        assert "function" not in TB.__doc__
-        assert "deprecated" in TB.__doc__
-        assert "function" not in TB.__init__.__doc__
-        assert "deprecated" in TB.__init__.__doc__
+        assert 'function' not in TB.__doc__
+        assert 'deprecated' in TB.__doc__
+        assert 'function' not in TB.__init__.__doc__
+        assert 'deprecated' in TB.__init__.__doc__
 
 
 def test_deprecated_class_with_custom_metaclass():
@@ -267,12 +210,12 @@ def test_deprecated_static_and_classmethod():
     class A:
         """Docstring"""
 
-        @deprecated("1.0")
+        @deprecated('1.0')
         @staticmethod
         def B():
             pass
 
-        @deprecated("1.0")
+        @deprecated('1.0')
         @classmethod
         def C(cls):
             pass
@@ -281,60 +224,40 @@ def test_deprecated_static_and_classmethod():
         A.B()
     assert len(w) == 1
     if A.__doc__ is not None:
-        assert "deprecated" in A.B.__doc__
-
-    # Test that the ``__deprecated__`` attribute is set
-    # See https://peps.python.org/pep-0702/ for more information
-    assert (
-        A.B.__deprecated__
-        == "The B method is deprecated and may be removed in a future version."
-    )
-    # And that it is not set on the original function which doesn't have
-    # the deprecation warning.
-    assert not hasattr(A.B.__wrapped__, "__deprecated__")
+        assert 'deprecated' in A.B.__doc__
 
     with pytest.warns(AstropyDeprecationWarning) as w:
         A.C()
     assert len(w) == 1
     if A.__doc__ is not None:
-        assert "deprecated" in A.C.__doc__
-
-    # Test that the ``__deprecated__`` attribute is set
-    # See https://peps.python.org/pep-0702/ for more information
-    assert (
-        A.C.__deprecated__
-        == "The C method is deprecated and may be removed in a future version."
-    )
-    # And that it is not set on the original function which doesn't have
-    # the deprecation warning.
-    assert not hasattr(A.C.__wrapped__, "__deprecated__")
+        assert 'deprecated' in A.C.__doc__
 
 
 def test_deprecated_argument():
     # Tests the decorator with function, method, staticmethod and classmethod.
 
     class Test:
+
         @classmethod
-        @deprecated_renamed_argument("clobber", "overwrite", "1.3")
+        @deprecated_renamed_argument('clobber', 'overwrite', '1.3')
         def test1(cls, overwrite):
             return overwrite
 
         @staticmethod
-        @deprecated_renamed_argument("clobber", "overwrite", "1.3")
+        @deprecated_renamed_argument('clobber', 'overwrite', '1.3')
         def test2(overwrite):
             return overwrite
 
-        @deprecated_renamed_argument("clobber", "overwrite", "1.3")
+        @deprecated_renamed_argument('clobber', 'overwrite', '1.3')
         def test3(self, overwrite):
             return overwrite
 
-        @deprecated_renamed_argument(
-            "clobber", "overwrite", "1.3", warning_type=NewDeprecationWarning
-        )
+        @deprecated_renamed_argument('clobber', 'overwrite', '1.3',
+                                     warning_type=NewDeprecationWarning)
         def test4(self, overwrite):
             return overwrite
 
-    @deprecated_renamed_argument("clobber", "overwrite", "1.3", relax=False)
+    @deprecated_renamed_argument('clobber', 'overwrite', '1.3', relax=False)
     def test1(overwrite):
         return overwrite
 
@@ -349,8 +272,8 @@ def test_deprecated_argument():
         with pytest.warns(AstropyDeprecationWarning, match=r"1\.3") as w:
             assert method(clobber=1) == 1
         assert len(w) == 1
-        assert "test_decorators.py" in str(w[0].filename)
-        if method.__name__ == "test4":
+        assert 'test_decorators.py' in str(w[0].filename)
+        if method.__name__ == 'test4':
             assert issubclass(w[0].category, NewDeprecationWarning)
 
         # Using both. Both keyword
@@ -362,20 +285,20 @@ def test_deprecated_argument():
 
 
 def test_deprecated_argument_custom_message():
-    @deprecated_renamed_argument("foo", "bar", "4.0", message="Custom msg")
+    @deprecated_renamed_argument('foo', 'bar', '4.0', message='Custom msg')
     def test(bar=0):
         pass
-
-    with pytest.warns(AstropyDeprecationWarning, match="Custom msg"):
+    with pytest.warns(AstropyDeprecationWarning, match='Custom msg'):
         test(foo=0)
 
 
 def test_deprecated_argument_in_kwargs():
     # To rename an argument that is consumed by "kwargs" the "arg_in_kwargs"
     # parameter is used.
-    @deprecated_renamed_argument("clobber", "overwrite", "1.3", arg_in_kwargs=True)
+    @deprecated_renamed_argument('clobber', 'overwrite', '1.3',
+                                 arg_in_kwargs=True)
     def test(**kwargs):
-        return kwargs["overwrite"]
+        return kwargs['overwrite']
 
     # As positional argument only
     with pytest.raises(TypeError):
@@ -388,7 +311,7 @@ def test_deprecated_argument_in_kwargs():
     with pytest.warns(AstropyDeprecationWarning, match=r"1\.3") as w:
         assert test(clobber=1) == 1
     assert len(w) == 1
-    assert "test_decorators.py" in str(w[0].filename)
+    assert 'test_decorators.py' in str(w[0].filename)
 
     # Using both. Both keyword
     with pytest.raises(TypeError), pytest.warns(AstropyDeprecationWarning):
@@ -401,7 +324,7 @@ def test_deprecated_argument_in_kwargs():
 def test_deprecated_argument_relaxed():
     # Relax turns the TypeError if both old and new keyword are used into
     # a warning.
-    @deprecated_renamed_argument("clobber", "overwrite", "1.3", relax=True)
+    @deprecated_renamed_argument('clobber', 'overwrite', '1.3', relax=True)
     def test(overwrite):
         return overwrite
 
@@ -417,14 +340,14 @@ def test_deprecated_argument_relaxed():
     assert len(w) == 1
 
     # Using both. Both keyword
-    with pytest.warns(AstropyDeprecationWarning), pytest.warns(AstropyUserWarning) as w:
+    with pytest.warns(AstropyUserWarning) as w:
         assert test(clobber=2, overwrite=1) == 1
     assert len(w) == 2
     assert '"clobber" was deprecated' in str(w[0].message)
     assert '"clobber" and "overwrite" keywords were set' in str(w[1].message)
 
     # One positional, one keyword
-    with pytest.warns(AstropyDeprecationWarning), pytest.warns(AstropyUserWarning) as w:
+    with pytest.warns(AstropyUserWarning) as w:
         assert test(1, clobber=2) == 1
     assert len(w) == 2
     assert '"clobber" was deprecated' in str(w[0].message)
@@ -434,7 +357,7 @@ def test_deprecated_argument_relaxed():
 def test_deprecated_argument_pending():
     # Relax turns the TypeError if both old and new keyword are used into
     # a warning.
-    @deprecated_renamed_argument("clobber", "overwrite", "1.3", pending=True)
+    @deprecated_renamed_argument('clobber', 'overwrite', '1.3', pending=True)
     def test(overwrite):
         return overwrite
 
@@ -455,9 +378,8 @@ def test_deprecated_argument_pending():
 
 
 def test_deprecated_argument_multi_deprecation():
-    @deprecated_renamed_argument(
-        ["x", "y", "z"], ["a", "b", "c"], [1.3, 1.2, 1.3], relax=True
-    )
+    @deprecated_renamed_argument(['x', 'y', 'z'], ['a', 'b', 'c'],
+                                 [1.3, 1.2, 1.3], relax=True)
     def test(a, b, c):
         return a, b, c
 
@@ -466,35 +388,34 @@ def test_deprecated_argument_multi_deprecation():
     assert len(w) == 3
 
     # Make sure relax is valid for all arguments
-    with pytest.warns(AstropyDeprecationWarning), pytest.warns(AstropyUserWarning) as w:
+    with pytest.warns(AstropyUserWarning) as w:
         assert test(x=1, y=2, z=3, b=3) == (1, 3, 3)
     assert len(w) == 4
 
-    with pytest.warns(AstropyDeprecationWarning), pytest.warns(AstropyUserWarning) as w:
+    with pytest.warns(AstropyUserWarning) as w:
         assert test(x=1, y=2, z=3, a=3) == (3, 2, 3)
     assert len(w) == 4
 
-    with pytest.warns(AstropyDeprecationWarning), pytest.warns(AstropyUserWarning) as w:
+    with pytest.warns(AstropyUserWarning) as w:
         assert test(x=1, y=2, z=3, c=5) == (1, 2, 5)
     assert len(w) == 4
 
 
 def test_deprecated_argument_multi_deprecation_2():
-    @deprecated_renamed_argument(
-        ["x", "y", "z"], ["a", "b", "c"], [1.3, 1.2, 1.3], relax=[True, True, False]
-    )
+    @deprecated_renamed_argument(['x', 'y', 'z'], ['a', 'b', 'c'],
+                                 [1.3, 1.2, 1.3], relax=[True, True, False])
     def test(a, b, c):
         return a, b, c
 
-    with pytest.warns(AstropyDeprecationWarning), pytest.warns(AstropyUserWarning) as w:
+    with pytest.warns(AstropyUserWarning) as w:
         assert test(x=1, y=2, z=3, b=3) == (1, 3, 3)
     assert len(w) == 4
 
-    with pytest.warns(AstropyDeprecationWarning), pytest.warns(AstropyUserWarning) as w:
+    with pytest.warns(AstropyUserWarning) as w:
         assert test(x=1, y=2, z=3, a=3) == (3, 2, 3)
     assert len(w) == 4
 
-    with pytest.raises(TypeError), pytest.warns(AstropyDeprecationWarning):
+    with pytest.raises(TypeError), pytest.warns(AstropyUserWarning):
         assert test(x=1, y=2, z=3, c=5) == (1, 2, 5)
 
 
@@ -502,28 +423,25 @@ def test_deprecated_argument_not_allowed_use():
     # If the argument is supposed to be inside the kwargs one needs to set the
     # arg_in_kwargs parameter. Without it it raises a TypeError.
     with pytest.raises(TypeError):
-
-        @deprecated_renamed_argument("clobber", "overwrite", "1.3")
+        @deprecated_renamed_argument('clobber', 'overwrite', '1.3')
         def test1(**kwargs):
-            return kwargs["overwrite"]
+            return kwargs['overwrite']
 
     # Cannot replace "*args".
     with pytest.raises(TypeError):
-
-        @deprecated_renamed_argument("overwrite", "args", "1.3")
+        @deprecated_renamed_argument('overwrite', 'args', '1.3')
         def test2(*args):
             return args
 
     # Cannot replace "**kwargs".
     with pytest.raises(TypeError):
-
-        @deprecated_renamed_argument("overwrite", "kwargs", "1.3")
+        @deprecated_renamed_argument('overwrite', 'kwargs', '1.3')
         def test3(**kwargs):
             return kwargs
 
 
 def test_deprecated_argument_remove():
-    @deprecated_renamed_argument("x", None, "2.0", alternative="astropy.y")
+    @deprecated_renamed_argument('x', None, '2.0', alternative='astropy.y')
     def test(dummy=11, x=3):
         return dummy, x
 
@@ -535,100 +453,12 @@ def test_deprecated_argument_remove():
         assert test(x=1, dummy=10) == (10, 1)
     assert len(w) == 1
 
-    with pytest.warns(AstropyDeprecationWarning, match=r"Use astropy\.y instead"):
-        test(121, 1) == (121, 1)  # noqa: B015
+    with pytest.warns(AstropyDeprecationWarning, match=r'Use astropy\.y instead'):
+        test(121, 1) == (121, 1)
 
     assert test() == (11, 3)
     assert test(121) == (121, 3)
     assert test(dummy=121) == (121, 3)
-
-
-def test_future_kwo_invalid_since():
-    with pytest.raises(
-        ValueError,
-        match=(
-            "Expected names and since values with "
-            r"identical length. Got len\(names\)=3 "
-            r"and len\(since\)=2"
-        ),
-    ):
-        future_keyword_only(["a", "b", "c"], since=["7.1", "7.1"])(lambda a, b, c: ...)
-
-
-def test_future_kwo_invalid_names():
-    with pytest.raises(
-        ValueError,
-        match=(
-            "The following arguments cannot be marked as future keyword-only "
-            "because they were not found in the decorated function's signature: a"
-        ),
-    ):
-        future_keyword_only(["a"], since=["7.1"])(lambda b: ...)
-
-
-@pytest.mark.parametrize(
-    "input_func",
-    [
-        pytest.param(lambda a, /: ..., id="arg-is-positional-only"),
-        pytest.param(lambda *, a: ..., id="arg-is-keyword-only"),
-        pytest.param(lambda *a: ..., id="arg-is-var-positional"),
-        pytest.param(lambda **a: ..., id="arg-is-var-keyword"),
-    ],
-)
-def test_future_kwo_not_pos_or_kw(input_func):
-    with pytest.raises(
-        ValueError,
-        match=(
-            "The following arguments cannot be marked as future keyword-only "
-            "because they are not currently positional-or-keyword: a"
-        ),
-    ):
-        future_keyword_only(["a"], since=["7.1"])(input_func)
-
-
-def test_future_kwo_broken_pos_allowed():
-    with pytest.raises(
-        ValueError,
-        match=(
-            "The following positionally-allowed arguments were not marked as "
-            "future keyword-only and would be broken under future keyword-only "
-            r"requirements: c, d"
-        ),
-    ):
-        future_keyword_only(["b"], since=["7.1"])(lambda a, b, c, d=None: ...)
-
-
-def test_future_kwo_warn_if_and_only_if_needed():
-    func = future_keyword_only(["b", "c", "d"], since=["7.1", "7.1", "7.2"])(
-        lambda a, b, c=None, d=None: ...
-    )
-    with pytest.warns(
-        AstropyDeprecationWarning,
-        match=(
-            "The following arguments were received positionally, which "
-            "will be disallowed in a future release: b, c, d\n"
-            "Pass them as keywords to suppress this warning. "
-            r"\(deprecated since 7\.1, 7\.1, 7\.2, respectively\)"
-        ),
-    ):
-        func(1, 2, 3, 4)
-
-    # also check the warning if all arguments were marked at the same time
-    with pytest.warns(
-        AstropyDeprecationWarning,
-        match=(
-            "The following arguments were received positionally, which "
-            "will be disallowed in a future release: b, c\n"
-            "Pass them as keywords to suppress this warning. "
-            r"\(deprecated since 7\.1\)"
-        ),
-    ):
-        func(1, 2, 3, d=4)
-
-    # check no warning is emitted if future constraints are already honored
-    func(1, b=2, c=3, d=4)
-    func(1, b=2, c=3)
-    func(1, b=2)
 
 
 def test_sharedmethod_reuse_on_subclasses():
@@ -687,20 +517,15 @@ def test_classproperty_docstring():
 
             return 1
 
-    expected_doc = "The foo." if sys.flags.optimize < 2 else None
-    assert inspect.getdoc(A.__dict__["foo"]) == expected_doc
+    assert A.__dict__['foo'].__doc__ == "The foo."
 
     class B:
         # Use doc passed to classproperty constructor
-        def _get_foo(cls):
-            return 1
+        def _get_foo(cls): return 1
 
         foo = classproperty(_get_foo, doc="The foo.")
 
-    # we should *always* get a string back by setting the doc argument.
-    # As of Python 3.13, this is in line with how the builtin @property decorator
-    # interacts with PYTHONOPTIMIZE=2
-    assert inspect.getdoc(B.__dict__["foo"]) == "The foo."
+    assert B.__dict__['foo'].__doc__ == "The foo."
 
 
 @pytest.mark.slow
@@ -712,7 +537,7 @@ def test_classproperty_lazy_threadsafe(fast_thread_switching):
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
         # This is testing for race conditions, so try many times in the
         # hope that we'll get the timing right.
-        for _ in range(10000):
+        for p in range(10000):
 
             class A:
                 @classproperty(lazy=True)
@@ -750,7 +575,7 @@ def test_lazyproperty_threadsafe(fast_thread_switching):
 
     workers = 8
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
-        for _ in range(10000):
+        for p in range(10000):
             a = A()
             futures = [executor.submit(lambda: a.foo) for i in range(workers)]
             values = [future.result() for future in futures]
@@ -759,189 +584,188 @@ def test_lazyproperty_threadsafe(fast_thread_switching):
             assert values == [a.foo] * workers
 
 
-@_skip_docstring_tests_with_optimized_python
 def test_format_doc_stringInput_simple():
     # Simple tests with string input
-    docstring = "test"
+
+    docstring_fail = ''
+
+    # Raises an valueerror if input is empty
+    with pytest.raises(ValueError):
+        @format_doc(docstring_fail)
+        def testfunc_fail():
+            pass
+
+    docstring = 'test'
 
     # A first test that replaces an empty docstring
     @format_doc(docstring)
     def testfunc_1():
         pass
-
-    assert inspect.getdoc(testfunc_1) == "test"
+    assert inspect.getdoc(testfunc_1) == docstring
 
     # Test that it replaces an existing docstring
     @format_doc(docstring)
     def testfunc_2():
-        """not test"""
+        '''not test'''
+        pass
+    assert inspect.getdoc(testfunc_2) == docstring
 
-    assert inspect.getdoc(testfunc_2) == "test"
 
-
-@_skip_docstring_tests_with_optimized_python
 def test_format_doc_stringInput_format():
     # Tests with string input and formatting
 
-    docstring = "yes {0} no {opt}"
+    docstring = 'yes {0} no {opt}'
+
+    # Raises an indexerror if not given the formatted args and kwargs
+    with pytest.raises(IndexError):
+        @format_doc(docstring)
+        def testfunc1():
+            pass
 
     # Test that the formatting is done right
-    @format_doc(docstring, "/", opt="= life")
+    @format_doc(docstring, '/', opt='= life')
     def testfunc2():
         pass
-
-    assert inspect.getdoc(testfunc2) == "yes / no = life"
+    assert inspect.getdoc(testfunc2) == 'yes / no = life'
 
     # Test that we can include the original docstring
 
-    docstring2 = "yes {0} no {__doc__}"
+    docstring2 = 'yes {0} no {__doc__}'
 
-    @format_doc(docstring2, "/")
+    @format_doc(docstring2, '/')
     def testfunc3():
-        """= 2 / 2 * life"""
-
-    assert inspect.getdoc(testfunc3) == "yes / no = 2 / 2 * life"
+        '''= 2 / 2 * life'''
+        pass
+    assert inspect.getdoc(testfunc3) == 'yes / no = 2 / 2 * life'
 
 
 def test_format_doc_objectInput_simple():
     # Simple tests with object input
 
+    def docstring_fail():
+        pass
+
+    # Self input while the function has no docstring raises an error
+    with pytest.raises(ValueError):
+        @format_doc(docstring_fail)
+        def testfunc_fail():
+            pass
+
     def docstring0():
-        """test"""
+        '''test'''
+        pass
 
     # A first test that replaces an empty docstring
     @format_doc(docstring0)
     def testfunc_1():
         pass
-
     assert inspect.getdoc(testfunc_1) == inspect.getdoc(docstring0)
 
     # Test that it replaces an existing docstring
     @format_doc(docstring0)
     def testfunc_2():
-        """not test"""
-
+        '''not test'''
+        pass
     assert inspect.getdoc(testfunc_2) == inspect.getdoc(docstring0)
 
 
-@_skip_docstring_tests_with_optimized_python
 def test_format_doc_objectInput_format():
     # Tests with object input and formatting
 
     def docstring():
-        """test {0} test {opt}"""
-
-    # Test that the formatting is done right
-    @format_doc(docstring, "+", opt="= 2 * test")
-    def testfunc2():
+        '''test {0} test {opt}'''
         pass
 
-    assert inspect.getdoc(testfunc2) == "test + test = 2 * test"
+    # Raises an indexerror if not given the formatted args and kwargs
+    with pytest.raises(IndexError):
+        @format_doc(docstring)
+        def testfunc_fail():
+            pass
+
+    # Test that the formatting is done right
+    @format_doc(docstring, '+', opt='= 2 * test')
+    def testfunc2():
+        pass
+    assert inspect.getdoc(testfunc2) == 'test + test = 2 * test'
 
     # Test that we can include the original docstring
 
     def docstring2():
-        """test {0} test {__doc__}"""
+        '''test {0} test {__doc__}'''
+        pass
 
-    @format_doc(docstring2, "+")
+    @format_doc(docstring2, '+')
     def testfunc3():
-        """= 4 / 2 * test"""
+        '''= 4 / 2 * test'''
+        pass
+    assert inspect.getdoc(testfunc3) == 'test + test = 4 / 2 * test'
 
-    assert inspect.getdoc(testfunc3) == "test + test = 4 / 2 * test"
 
-
-@_skip_docstring_tests_with_optimized_python
 def test_format_doc_selfInput_simple():
     # Simple tests with self input
+
+    # Self input while the function has no docstring raises an error
+    with pytest.raises(ValueError):
+        @format_doc(None)
+        def testfunc_fail():
+            pass
 
     # Test that it keeps an existing docstring
     @format_doc(None)
     def testfunc_1():
-        """not test"""
+        '''not test'''
+        pass
+    assert inspect.getdoc(testfunc_1) == 'not test'
 
-    assert inspect.getdoc(testfunc_1) == "not test"
 
-
-@_skip_docstring_tests_with_optimized_python
 def test_format_doc_selfInput_format():
     # Tests with string input which is '__doc__' (special case) and formatting
 
-    # Test that the formatting is done right
-    @format_doc(None, "di", opt="da dum")
-    def testfunc1():
-        """dum {0} dum {opt}"""
+    # Raises an indexerror if not given the formatted args and kwargs
+    with pytest.raises(IndexError):
+        @format_doc(None)
+        def testfunc_fail():
+            '''dum {0} dum {opt}'''
+            pass
 
-    assert inspect.getdoc(testfunc1) == "dum di dum da dum"
+    # Test that the formatting is done right
+    @format_doc(None, 'di', opt='da dum')
+    def testfunc1():
+        '''dum {0} dum {opt}'''
+        pass
+    assert inspect.getdoc(testfunc1) == 'dum di dum da dum'
 
     # Test that we cannot recursively insert the original documentation
 
-    @format_doc(None, "di")
+    @format_doc(None, 'di')
     def testfunc2():
-        """dum {0} dum {__doc__}"""
+        '''dum {0} dum {__doc__}'''
+        pass
+    assert inspect.getdoc(testfunc2) == 'dum di dum '
 
-    assert inspect.getdoc(testfunc2) == "dum di dum "
 
-
-@_skip_docstring_tests_with_optimized_python
 def test_format_doc_onMethod():
     # Check if the decorator works on methods too, to spice it up we try double
     # decorator
-    docstring = "what we do {__doc__}"
+    docstring = 'what we do {__doc__}'
 
     class TestClass:
         @format_doc(docstring)
-        @format_doc(None, "strange.")
+        @format_doc(None, 'strange.')
         def test_method(self):
-            """is {0}"""
+            '''is {0}'''
+            pass
 
-    assert inspect.getdoc(TestClass.test_method) == "what we do is strange."
+    assert inspect.getdoc(TestClass.test_method) == 'what we do is strange.'
 
 
-@_skip_docstring_tests_with_optimized_python
 def test_format_doc_onClass():
     # Check if the decorator works on classes too
-    docstring = "what we do {__doc__} {0}{opt}"
+    docstring = 'what we do {__doc__} {0}{opt}'
 
-    @format_doc(docstring, "strange", opt=".")
+    @format_doc(docstring, 'strange', opt='.')
     class TestClass:
-        """is"""
+        '''is'''
+        pass
 
-    assert inspect.getdoc(TestClass) == "what we do is strange."
-
-
-@_skip_docstring_tests_with_optimized_python
-@pytest.mark.parametrize(
-    "docstring, expected_exception",
-    [
-        # Raises an valueerror if input is empty
-        pytest.param("", ValueError, id="empty string"),
-        # Raises an indexerror if not given the formatted args and kwargs
-        pytest.param("yes {0} no {opt}", IndexError, id="missing args or kwargs (str)"),
-        # Self input while the function has no docstring raises an error
-        pytest.param(lambda: None, ValueError, id="function without a docstring"),
-        # Self input while the function has no docstring raises an error
-        pytest.param(None, ValueError, id="None"),
-    ],
-)
-def test_format_doc_exceptions(docstring, expected_exception):
-    with pytest.raises(expected_exception):
-
-        @format_doc(docstring)
-        def testfunc_fail():
-            pass
-
-
-@_skip_docstring_tests_with_optimized_python
-def test_format_doc_indexerrors():
-    def _FUNC_WITH_TEMPLATE_DOCSTRING():
-        """test {0} test {opt}"""
-
-    # Raises an indexerror if not given the formatted args and kwargs
-    with pytest.raises(IndexError):
-
-        @format_doc(_FUNC_WITH_TEMPLATE_DOCSTRING)
-        def testfunc_fail():
-            pass
-
-    with pytest.raises(IndexError):
-        format_doc(None)(_FUNC_WITH_TEMPLATE_DOCSTRING)
+    assert inspect.getdoc(TestClass) == 'what we do is strange.'

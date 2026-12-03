@@ -9,28 +9,22 @@
 import abc
 
 import numpy as np
+
 from matplotlib.path import Path
 from matplotlib.transforms import Transform
 
 from astropy import units as u
-from astropy.coordinates import (
-    BaseCoordinateFrame,
-    SkyCoord,
-    UnitSphericalRepresentation,
-    frame_transform_graph,
-)
+from astropy.coordinates import (SkyCoord, frame_transform_graph,
+                                 UnitSphericalRepresentation,
+                                 BaseCoordinateFrame)
 
-__all__ = [
-    "CoordinateTransform",
-    "CurvedTransform",
-    "Pixel2WorldTransform",
-    "World2PixelTransform",
-]
+__all__ = ['CurvedTransform', 'CoordinateTransform',
+           'World2PixelTransform', 'Pixel2WorldTransform']
 
 
 class CurvedTransform(Transform, metaclass=abc.ABCMeta):
     """
-    Abstract base class for non-affine curved transforms.
+    Abstract base class for non-affine curved transforms
     """
 
     input_dims = 2
@@ -39,12 +33,12 @@ class CurvedTransform(Transform, metaclass=abc.ABCMeta):
 
     def transform_path(self, path):
         """
-        Transform a Matplotlib Path.
+        Transform a Matplotlib Path
 
         Parameters
         ----------
         path : :class:`~matplotlib.path.Path`
-            The path to transform.
+            The path to transform
 
         Returns
         -------
@@ -63,15 +57,13 @@ class CurvedTransform(Transform, metaclass=abc.ABCMeta):
 
 
 class CoordinateTransform(CurvedTransform):
+
     has_inverse = True
 
-    def __init__(self, input_system, input_units, output_system, output_units):
+    def __init__(self, input_system, output_system):
         super().__init__()
         self._input_system_name = input_system
         self._output_system_name = output_system
-        self._input_units = [u.Unit(unit) for unit in input_units]
-        self._output_units = [u.Unit(unit) for unit in output_units]
-        self.same_units = input_units == output_units
 
         if isinstance(self._input_system_name, str):
             frame_cls = frame_transform_graph.lookup_name(self._input_system_name)
@@ -82,10 +74,7 @@ class CoordinateTransform(CurvedTransform):
         elif isinstance(self._input_system_name, BaseCoordinateFrame):
             self.input_system = self._input_system_name
         else:
-            raise TypeError(
-                "input_system should be a WCS instance, string, or a coordinate frame"
-                " instance"
-            )
+            raise TypeError("input_system should be a WCS instance, string, or a coordinate frame instance")
 
         if isinstance(self._output_system_name, str):
             frame_cls = frame_transform_graph.lookup_name(self._output_system_name)
@@ -97,10 +86,7 @@ class CoordinateTransform(CurvedTransform):
         elif isinstance(self._output_system_name, BaseCoordinateFrame):
             self.output_system = self._output_system_name
         else:
-            raise TypeError(
-                "output_system should be a WCS instance, string, or a coordinate frame"
-                " instance"
-            )
+            raise TypeError("output_system should be a WCS instance, string, or a coordinate frame instance")
 
         if self.output_system == self.input_system:
             self.same_frames = True
@@ -117,39 +103,25 @@ class CoordinateTransform(CurvedTransform):
 
     def transform(self, input_coords):
         """
-        Transform one set of coordinates to another.
-
-        Parameters
-        ----------
-        input_coords : (N, 2) array
-            The longitude and latitude values in the input coordinate system,
-            in the units given by ``input_units``.
+        Transform one set of coordinates to another
         """
-        if self.same_frames and self.same_units:
+        if self.same_frames:
             return input_coords
 
-        x_in = input_coords[:, 0] * u.Unit(self._input_units[0])
-        y_in = input_coords[:, 1] * u.Unit(self._input_units[1])
+        input_coords = input_coords*u.deg
+        x_in, y_in = input_coords[:, 0], input_coords[:, 1]
 
-        if self.same_frames:
-            lon = x_in
-            lat = y_in
-        else:
-            c_in = SkyCoord(
-                UnitSphericalRepresentation(x_in, y_in), frame=self.input_system
-            )
+        c_in = SkyCoord(UnitSphericalRepresentation(x_in, y_in),
+                        frame=self.input_system)
 
-            # We often need to transform arrays that contain NaN values, and filtering
-            # out the NaN values would have a performance hit, so instead we just pass
-            # on all values and just ignore Numpy warnings
-            with np.errstate(all="ignore"):
-                c_out = c_in.transform_to(self.output_system)
+        # We often need to transform arrays that contain NaN values, and filtering
+        # out the NaN values would have a performance hit, so instead we just pass
+        # on all values and just ignore Numpy warnings
+        with np.errstate(all='ignore'):
+            c_out = c_in.transform_to(self.output_system)
 
-            lon = c_out.spherical.lon
-            lat = c_out.spherical.lat
-
-        lon = lon.to_value(self._output_units[0])
-        lat = lat.to_value(self._output_units[1])
+        lon = c_out.spherical.lon.deg
+        lat = c_out.spherical.lat.deg
 
         return np.concatenate((lon[:, np.newaxis], lat[:, np.newaxis]), axis=1)
 
@@ -157,19 +129,14 @@ class CoordinateTransform(CurvedTransform):
 
     def inverted(self):
         """
-        Return the inverse of the transform.
+        Return the inverse of the transform
         """
-        return CoordinateTransform(
-            self._output_system_name,
-            self._output_units,
-            self._input_system_name,
-            self._input_units,
-        )
+        return CoordinateTransform(self._output_system_name, self._input_system_name)
 
 
 class World2PixelTransform(CurvedTransform, metaclass=abc.ABCMeta):
     """
-    Base transformation from world to pixel coordinates.
+    Base transformation from world to pixel coordinates
     """
 
     has_inverse = True
@@ -179,7 +146,7 @@ class World2PixelTransform(CurvedTransform, metaclass=abc.ABCMeta):
     @abc.abstractmethod
     def input_dims(self):
         """
-        The number of input world dimensions.
+        The number of input world dimensions
         """
 
     @abc.abstractmethod
@@ -189,23 +156,18 @@ class World2PixelTransform(CurvedTransform, metaclass=abc.ABCMeta):
         where N is the number of points to transform, and M is the number of
         dimensions. This then returns the (x, y) pixel coordinates
         as a Nx2 array.
-
-        Parameters
-        ----------
-        world : (N, M) array
-            The world coordinates to transform.
         """
 
     @abc.abstractmethod
     def inverted(self):
         """
-        Return the inverse of the transform.
+        Return the inverse of the transform
         """
 
 
 class Pixel2WorldTransform(CurvedTransform, metaclass=abc.ABCMeta):
     """
-    Base transformation from pixel to world coordinates.
+    Base transformation from pixel to world coordinates
     """
 
     has_inverse = True
@@ -215,7 +177,7 @@ class Pixel2WorldTransform(CurvedTransform, metaclass=abc.ABCMeta):
     @abc.abstractmethod
     def output_dims(self):
         """
-        The number of output world dimensions.
+        The number of output world dimensions
         """
 
     @abc.abstractmethod
@@ -224,15 +186,10 @@ class Pixel2WorldTransform(CurvedTransform, metaclass=abc.ABCMeta):
         Transform pixel to world coordinates. You should pass in a Nx2 array
         of (x, y) pixel coordinates to transform to world coordinates. This
         will then return an NxM array where M is the number of dimensions.
-
-        Parameters
-        ----------
-        pixel : (N, 2) array
-            The (x, y) pixel coordinates to transform.
         """
 
     @abc.abstractmethod
     def inverted(self):
         """
-        Return the inverse of the transform.
+        Return the inverse of the transform
         """

@@ -1,9 +1,9 @@
-import abc
 import os
+import abc
 
 import numpy as np
 
-__all__ = ["BaseLowLevelWCS", "validate_physical_types"]
+__all__ = ['BaseLowLevelWCS', 'validate_physical_types']
 
 
 class BaseLowLevelWCS(metaclass=abc.ABCMeta):
@@ -11,7 +11,7 @@ class BaseLowLevelWCS(metaclass=abc.ABCMeta):
     Abstract base class for the low-level WCS interface.
 
     This is described in `APE 14: A shared Python interface for World Coordinate
-    Systems <https://zenodo.org/records/11566733>`_.
+    Systems <https://doi.org/10.5281/zenodo.1188875>`_.
     """
 
     @property
@@ -64,7 +64,7 @@ class BaseLowLevelWCS(metaclass=abc.ABCMeta):
         `~astropy.wcs.wcsapi.BaseLowLevelWCS.world_n_dim` scalars or arrays in units given by
         `~astropy.wcs.wcsapi.BaseLowLevelWCS.world_axis_units`. Note that pixel coordinates are
         assumed to be 0 at the center of the first pixel in each dimension. If a
-        pixel is in a region where the WCS is not defined, NaN should be returned.
+        pixel is in a region where the WCS is not defined, NaN can be returned.
         The coordinates should be specified in the ``(x, y)`` order, where for
         an image, ``x`` is the horizontal coordinate and ``y`` is the vertical
         coordinate.
@@ -72,12 +72,6 @@ class BaseLowLevelWCS(metaclass=abc.ABCMeta):
         If `~astropy.wcs.wcsapi.BaseLowLevelWCS.world_n_dim` is ``1``, this
         method returns a single scalar or array, otherwise a tuple of scalars or
         arrays is returned.
-
-        Parameters
-        ----------
-        *pixel_arrays : float or array-like
-            The pixel coordinates, one scalar or array for each pixel dimension,
-            in ``(x, y)`` order.
         """
 
     def array_index_to_world_values(self, *index_arrays):
@@ -92,12 +86,6 @@ class BaseLowLevelWCS(metaclass=abc.ABCMeta):
         If `~astropy.wcs.wcsapi.BaseLowLevelWCS.world_n_dim` is ``1``, this
         method returns a single scalar or array, otherwise a tuple of scalars or
         arrays is returned.
-
-        Parameters
-        ----------
-        *index_arrays : int or array-like
-            The array indices, one scalar or array for each pixel dimension,
-            in ``(i, j)`` order.
         """
         return self.pixel_to_world_values(*index_arrays[::-1])
 
@@ -111,20 +99,13 @@ class BaseLowLevelWCS(metaclass=abc.ABCMeta):
         `~astropy.wcs.wcsapi.BaseLowLevelWCS.pixel_n_dim` scalars or arrays. Note that pixel
         coordinates are assumed to be 0 at the center of the first pixel in each
         dimension. If a world coordinate does not have a matching pixel
-        coordinate, NaN should be returned.  The coordinates should be returned in
+        coordinate, NaN can be returned.  The coordinates should be returned in
         the ``(x, y)`` order, where for an image, ``x`` is the horizontal
         coordinate and ``y`` is the vertical coordinate.
 
         If `~astropy.wcs.wcsapi.BaseLowLevelWCS.pixel_n_dim` is ``1``, this
         method returns a single scalar or array, otherwise a tuple of scalars or
         arrays is returned.
-
-        Parameters
-        ----------
-        *world_arrays : float or array-like
-            The world coordinates, one scalar or array for each world dimension,
-            in units given by
-            `~astropy.wcs.wcsapi.BaseLowLevelWCS.world_axis_units`.
         """
 
     def world_to_array_index_values(self, *world_arrays):
@@ -140,22 +121,13 @@ class BaseLowLevelWCS(metaclass=abc.ABCMeta):
         If `~astropy.wcs.wcsapi.BaseLowLevelWCS.pixel_n_dim` is ``1``, this
         method returns a single scalar or array, otherwise a tuple of scalars or
         arrays is returned.
-
-        Parameters
-        ----------
-        *world_arrays : float or array-like
-            The world coordinates, one scalar or array for each world dimension,
-            in units given by
-            `~astropy.wcs.wcsapi.BaseLowLevelWCS.world_axis_units`.
         """
         pixel_arrays = self.world_to_pixel_values(*world_arrays)
         if self.pixel_n_dim == 1:
             pixel_arrays = (pixel_arrays,)
         else:
             pixel_arrays = pixel_arrays[::-1]
-        array_indices = tuple(
-            np.asarray(np.floor(pixel + 0.5), dtype=int) for pixel in pixel_arrays
-        )
+        array_indices = tuple(np.asarray(np.floor(pixel + 0.5), dtype=np.int_) for pixel in pixel_arrays)
         return array_indices[0] if self.pixel_n_dim == 1 else array_indices
 
     @property
@@ -188,7 +160,7 @@ class BaseLowLevelWCS(metaclass=abc.ABCMeta):
 
         See the document
         `APE 14: A shared Python interface for World Coordinate Systems
-        <https://zenodo.org/records/11566733>`_ for examples.
+        <https://doi.org/10.5281/zenodo.1188875>`_ for examples.
         """
 
     @property
@@ -209,7 +181,7 @@ class BaseLowLevelWCS(metaclass=abc.ABCMeta):
         * The second element, should be a tuple specifying the positional
           arguments required to initialize the class. If
           `~astropy.wcs.wcsapi.BaseLowLevelWCS.world_axis_object_components` specifies that the
-          world coordinates should be passed as a positional argument, this
+          world coordinates should be passed as a positional argument, this this
           tuple should include `None` placeholders for the world coordinates.
 
         * The third tuple element must be a dictionary with the keyword
@@ -244,7 +216,7 @@ class BaseLowLevelWCS(metaclass=abc.ABCMeta):
 
         See the document
         `APE 14: A shared Python interface for World Coordinate Systems
-        <https://zenodo.org/records/11566733>`_ for examples.
+        <https://doi.org/10.5281/zenodo.1188875>`_ for examples .
         """
 
     # The following three properties have default fallback implementations, so
@@ -300,9 +272,6 @@ class BaseLowLevelWCS(metaclass=abc.ABCMeta):
         within a certain range of pixel values, for example when defining a
         WCS that includes fitted distortions. This is an optional property,
         and it should return `None` if a shape is not known or relevant.
-
-        The bounds can be a mix of values along dimensions where bounds exist,
-        and None for other dimensions, e.g. ``[(xmin, xmax), None]``.
         """
         return None
 
@@ -316,7 +285,7 @@ class BaseLowLevelWCS(metaclass=abc.ABCMeta):
         override this property). Note that these names are just for display
         purposes and are not standardized.
         """
-        return [""] * self.pixel_n_dim
+        return [''] * self.pixel_n_dim
 
     @property
     def world_axis_names(self):
@@ -329,7 +298,7 @@ class BaseLowLevelWCS(metaclass=abc.ABCMeta):
         purposes and are not standardized. For standardized axis types, see
         `~astropy.wcs.wcsapi.BaseLowLevelWCS.world_axis_physical_types`.
         """
-        return [""] * self.world_n_dim
+        return [''] * self.world_n_dim
 
     @property
     def axis_correlation_matrix(self):
@@ -354,9 +323,9 @@ class BaseLowLevelWCS(metaclass=abc.ABCMeta):
         return False
 
     def _as_mpl_axes(self):
-        """Compatibility hook for Matplotlib and WCSAxes.
-
-        With this method, one can do::
+        """
+        Compatibility hook for Matplotlib and WCSAxes. With this method, one can
+        do::
 
             from astropy.wcs import WCS
             import matplotlib.pyplot as plt
@@ -369,39 +338,24 @@ class BaseLowLevelWCS(metaclass=abc.ABCMeta):
         axes.
         """
         from astropy.visualization.wcsaxes import WCSAxes
+        return WCSAxes, {'wcs': self}
 
-        return WCSAxes, {"wcs": self}
 
-
-UCDS_FILE = os.path.join(os.path.dirname(__file__), "data", "ucds.txt")
+UCDS_FILE = os.path.join(os.path.dirname(__file__), 'data', 'ucds.txt')
 with open(UCDS_FILE) as f:
     VALID_UCDS = {x.strip() for x in f.read().splitlines()[1:]}
 
 
 def validate_physical_types(physical_types):
     """
-    Validate a list of physical types against the UCD1+ standard.
-
-    Parameters
-    ----------
-    physical_types : iterable of str or None
-        The physical types to validate. Each must be `None`, a valid UCD1+
-        physical type, or a string starting with ``custom:``.
-
-    Raises
-    ------
-    ValueError
-        If any of the physical types is not valid.
+    Validate a list of physical types against the UCD1+ standard
     """
     for physical_type in physical_types:
-        if (
-            physical_type is not None
-            and physical_type not in VALID_UCDS
-            and not physical_type.startswith("custom:")
-        ):
+        if (physical_type is not None and
+            physical_type not in VALID_UCDS and
+                not physical_type.startswith('custom:')):
             raise ValueError(
-                f"'{physical_type}' is not a valid IOVA UCD1+ physical type. It must be"
-                " a string specified in the list"
-                " (http://www.ivoa.net/documents/latest/UCDlist.html) or if no"
-                " matching type exists it can be any string prepended with 'custom:'."
+                f"'{physical_type}' is not a valid IOVA UCD1+ physical type. "
+                "It must be a string specified in the list (http://www.ivoa.net/documents/latest/UCDlist.html) "
+                "or if no matching type exists it can be any string prepended with 'custom:'."
             )

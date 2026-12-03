@@ -1,17 +1,13 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
-from astropy.coordinates.attributes import EarthLocationAttribute, TimeAttribute
-from astropy.coordinates.baseframe import BaseCoordinateFrame, base_doc
-from astropy.coordinates.earth import EarthLocation
-from astropy.coordinates.representation import (
-    CartesianDifferential,
-    CartesianRepresentation,
-)
 from astropy.utils.decorators import format_doc
-
+from astropy.coordinates.representation import CartesianRepresentation, CartesianDifferential
+from astropy.coordinates.baseframe import BaseCoordinateFrame, base_doc
+from astropy.coordinates.attributes import (TimeAttribute,
+                                            EarthLocationAttribute)
 from .utils import DEFAULT_OBSTIME, EARTH_CENTER
 
-__all__ = ["ITRS"]
+__all__ = ['ITRS']
 
 doc_footer = """
     Other parameters
@@ -58,7 +54,7 @@ class ITRS(BaseCoordinateFrame):
     ephemerides), then this is the way to go.
 
     Note to ILRS ephemeris users: Astropy does not currently consider relativistic
-    effects of the Earth's gravitational field. Nor do the `~astropy.coordinates.AltAz`
+    effects of the Earth's gravatational field. Nor do the `~astropy.coordinates.AltAz`
     or `~astropy.coordinates.HADec` refraction corrections compute the change in the
     range due to the curved path of light through the atmosphere, so Astropy is no
     substitute for the ILRS software in these respects.
@@ -68,25 +64,18 @@ class ITRS(BaseCoordinateFrame):
     default_representation = CartesianRepresentation
     default_differential = CartesianDifferential
 
-    obstime = TimeAttribute(
-        default=DEFAULT_OBSTIME, doc="The reference time (e.g., time of observation)"
-    )
-    location = EarthLocationAttribute(
-        default=EARTH_CENTER, doc="The location on Earth of the observer"
-    )
+    obstime = TimeAttribute(default=DEFAULT_OBSTIME)
+    location = EarthLocationAttribute(default=EARTH_CENTER)
 
     @property
     def earth_location(self):
         """
         The data in this frame as an `~astropy.coordinates.EarthLocation` class.
         """
-        cart = self.represent_as(CartesianRepresentation)
-        return EarthLocation(
-            x=cart.x + self.location.x,
-            y=cart.y + self.location.y,
-            z=cart.z + self.location.z,
-        )
+        from astropy.coordinates.earth import EarthLocation
 
+        cart = self.represent_as(CartesianRepresentation)
+        return EarthLocation(x=cart.x, y=cart.y, z=cart.z)
 
 # Self-transform is in intermediate_rotation_transforms.py with all the other
 # ITRS transforms
